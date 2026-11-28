@@ -673,3 +673,25 @@ fn a_rejected_service_config_blocks_every_write_except_a_return_to_stock() {
     assert!(reports.iter().all(|r| r.all_applied()), "{reports:#?}");
     assert_eq!(a.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
 }
+
+#[test]
+fn sol_fan_auto_returns_fans_to_firmware_on_an_unverified_gpu_while_the_config_is_rejected() {
+    // What the installed service runs with once its config is rejected: the default policy,
+    // which doesn't allow unverified writes, and nothing in the matrix verified.
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut cfg = options(dir.path());
+    cfg.policy = SafetyPolicy::default();
+    cfg.config_rejected = Some("config.toml: tick_ms = 10 must be in 250..=5000".into());
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
+    gpu.clone().set_fan_duty(Percent::clamped(70.0)).unwrap();
+    assert!(!gpu.fans_on_firmware());
+
+    let Response::Applied { reports } =
+        svc.handle(Request::SetFan { device: None, setting: FanSetting::Auto, allow_unverified: false })
+    else {
+        panic!()
+    };
+    assert!(reports.iter().all(|r| r.all_applied()), "{reports:#?}");
+    assert!(gpu.fans_on_firmware());
+}
