@@ -119,7 +119,7 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 
 | ID | Requirement | Pri | Status |
 | --- | --- | --- | --- |
-| SAF-1 | Every write is range-checked, matrix-gated, then read back; outcomes are Applied / NotEnforced / Rejected / Blocked / Failed | P0 | Done |
+| SAF-1 | Every write is range-checked, matrix-gated, then read back; outcomes are Applied / NotEnforced / Rejected / Blocked / Failed. Returning to stock is the exception to the gate: a reset (TUN-3) and handing the fans back to firmware are never blocked by the matrix | P0 | Done |
 | SAF-2 | Crash guard: a profile that didn't survive its stability window is not re-applied at boot | P0 | Done |
 | SAF-3 | Warn when other tuning tools are running (and refuse self-test) | P0 | Done |
 | SAF-4 | Run as a Windows service with automatic restart, so a killed process doesn't strand fans | P0 | Done |
