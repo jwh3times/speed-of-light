@@ -158,14 +158,17 @@ already started (docs-updater, `open-pr`): reconcile those rather than duplicati
 Run the `docs-updater` skill on the session's work, in a subagent where the harness has one, told to
 follow `.agents/skills/docs-updater/SKILL.md`; otherwise follow it yourself. A subagent cannot ask
 the user, so complete its settings first, here, by following its step 0. Use `fix` mode for work not
-yet merged, and `check` mode for work `open-pr` already refreshed and merged, recording any drift it
-reports as new work, as step 3 does. Merged work whose `open-pr` report owed a wiki search gets one
-more run in `fix` mode, limited to the wikis: those stale references are fixed, not filed.
+yet merged, and `check` mode for work `open-pr` already refreshed and merged. Drift either run
+reports in a file outside its scope's diff goes through **Filing drift**, under `## Procedure` in
+`.agents/skills/end-session/settings/issue-tracker.md`; the rest of the drift a `check` run
+reports is recorded as new work, as step 3 does. Merged work whose `open-pr` report owed a wiki
+search gets one more run in `fix` mode, limited to the wikis: those stale references are fixed,
+not filed.
 Tell it this is `end-session`, and give it the session's discoveries as a list of changes beside
 the diff: decisions and findings land in the `Doc map`
 documents whose **when** they match, honoring each one's marker. Run step 4's procedure for any
 human actions it returns. Its edits come back uncommitted, and join step 6's question about
-uncommitted work. Keep its report for step 7.
+uncommitted work. Keep its report for step 7, its **drift fixed outside the change** list too.
 
 - **Companion.** When the `Private companion` is set and its checkout exists, inspect it from its
   own root: the outer repository's `git log`, `git show` and `git diff` cannot see inside it. When
@@ -303,7 +306,9 @@ Then print this template, every section every time, with `none` where there is n
 ### Docs
 - Searched: <documents checked, the terms searched for, and where, from docs-updater's report>
 - Updated: <documents and their commit state, the companion's too, or that it was absent>
+- Drift fixed outside the change: <docs-updater's list from a scoped fix run, or none>
 - Drift reported, not fixed: <list>
+- Drift filed: <each record Filing drift filed or added to, by number, or none>
 
 ### Repository status
 | | Public | Private companion |
