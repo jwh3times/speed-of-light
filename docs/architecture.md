@@ -32,7 +32,8 @@
    pure, so nothing is written.
 3. `Service::apply` arms the crash guard if power or clocks are involved.
 4. `tuner::execute` checks each action against the compat matrix (`Blocked` if it fails),
-   writes it, and reads it back (`Applied`, `NotEnforced`, or `Failed`).
+   writes it, and reads it back (`Applied`, `NotEnforced`, or `Failed`). Handing the fans back
+   to firmware skips the matrix check: a return to stock is never blocked.
 5. A fan curve, if present and allowed, becomes a `FanController` run by `Service::tick`.
 6. The client gets one `ApplyReport` per device, with a line per item.
 
