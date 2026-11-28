@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.3.3] - 2026-11-28
+
+### Changed
+
+- The PRD's SAF-1 (every write is range-checked, matrix-gated and read back) now names its one
+  exception to the gate: returning to stock. Neither a reset (TUN-3) nor handing the fans back to
+  firmware is ever blocked by the compatibility matrix, as v0.3.2 made `sol fan auto` do (#51)
+
 ## [0.3.2] - 2026-11-28
 
 ### Fixed
