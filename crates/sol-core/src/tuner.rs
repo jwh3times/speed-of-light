@@ -322,7 +322,8 @@ fn unreadable() -> Outcome {
     }
 }
 
-/// Apply a plan to a device. Every action is gated, written, and read back.
+/// Apply a plan to a device. Every action is gated, written, and read back, except handing
+/// the fans back to firmware, which the matrix never blocks.
 pub fn execute(
     device: &mut dyn GpuDevice,
     profile_name: &str,
@@ -367,7 +368,9 @@ fn execute_with(
     let mut items = plan.rejected.clone();
     for action in &plan.actions {
         let feature = action.feature();
-        let outcome = match gate(feature) {
+        // Handing fans back to firmware is a return to stock, like `reset`: never blocked.
+        let gated = if *action == Action::FansAuto { Ok(()) } else { gate(feature) };
+        let outcome = match gated {
             Err(reason) => Outcome::Blocked { reason },
             Ok(()) => write_and_verify(device, action),
         };
@@ -459,6 +462,34 @@ mod tests {
         let caps = gpu.capabilities().unwrap();
         let report = execute(&mut gpu, "t", &plan(&p, &caps, &allow()), &matrix, &allow());
         assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }));
+    }
+
+    #[test]
+    fn handing_fans_back_to_firmware_is_never_blocked_by_the_matrix() {
+        let fans_auto = profile("[fan]\nmode = \"auto\"\n");
+        let fixed = profile("[fan]\nmode = \"fixed\"\nduty = 60\n");
+
+        // Unverified, without the opt-in: auto goes through, a fixed duty doesn't.
+        let mut gpu = SimulatedGpu::new(SimConfig::default());
+        let report = run(&mut gpu, &fixed, &SafetyPolicy::default());
+        assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }), "{report:#?}");
+        gpu.set_fan_duty(Percent::clamped(70.0)).unwrap();
+        let report = run(&mut gpu, &fans_auto, &SafetyPolicy::default());
+        assert!(report.all_applied(), "{report:#?}");
+        assert!(gpu.fans_on_firmware());
+
+        // Known broken, even with the opt-in: the same.
+        let matrix = CompatMatrix::from_toml(
+            "[[entry]]\nvendor = \"simulated\"\nfeature = \"fan_control\"\nstatus = \"broken\"\nnote = \"sim\"\nevidence = \"test\"\n",
+        )
+        .unwrap();
+        let caps = gpu.capabilities().unwrap();
+        let report = execute(&mut gpu, "t", &plan(&fixed, &caps, &allow()), &matrix, &allow());
+        assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }), "{report:#?}");
+        gpu.set_fan_duty(Percent::clamped(70.0)).unwrap();
+        let report = execute(&mut gpu, "t", &plan(&fans_auto, &caps, &allow()), &matrix, &allow());
+        assert!(report.all_applied(), "{report:#?}");
+        assert!(gpu.fans_on_firmware());
     }
 
     #[test]
