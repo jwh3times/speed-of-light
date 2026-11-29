@@ -50,9 +50,9 @@
   Add one when a decision is hard to reverse and would surprise a reader; supersede rather than
   rewrite.
 - `AGENTS.md`: guidance for every coding agent: what this is, commands, layout, the rules for every
-  change, the area guides, the development flow and the agent skills. Update when a command, a crate
-  or a rule changes, or `.claude/settings.json` does. The `shared:` blocks are written by
-  `scripts/sync-agents.mjs`; never edit them here.
+  change, the area guides, the development flow and the agent skills. Update when a command, a crate,
+  a top-level folder (`assets/`) or a rule changes, or `.claude/settings.json` does. The `shared:`
+  blocks are written by `scripts/sync-agents.mjs`; never edit them here.
 - `CLAUDE.md`: imports `AGENTS.md` for Claude Code. `owner-only`.
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process
   changes, or the `main` or tag rulesets do (`open-pr.md` lists the `main` rules, `merging.md`
