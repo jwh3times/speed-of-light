@@ -63,6 +63,9 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
+- `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
+  `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.
+  Nothing in the build uses them yet.
 
 ## Rules for every change
 

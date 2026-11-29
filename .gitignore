@@ -3,3 +3,6 @@
 report.json
 node_modules/
 .claude/settings.local.json
+# Temporary files assets/brand/make-icons.mjs makes and removes
+assets/brand/.edge-profile/
+assets/brand/.wrap-*.html
