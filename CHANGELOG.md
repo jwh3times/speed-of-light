@@ -15,6 +15,15 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.3.5] - 2026-11-28
+
+### Added
+
+- An app icon in `assets/brand/`: a tuning gauge whose needle stops short of the end of the dial.
+  `sol-icon.svg` is the master, and `make-icons.mjs` regenerates the `.ico` (16 to 256 px) and the
+  PNGs (16 to 512 px) from it. Nothing uses it yet; it is for the settings app and a future download
+  site.
+
 ## [0.3.4] - 2026-11-28
 
 ### Changed
