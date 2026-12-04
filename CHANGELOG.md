@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.3.8] - 2026-12-04
+
+### Changed
+
+- build(deps): Bump `windows-sys` from `0.61.2` to `0.101.0` (#57)
+
 ## [0.3.7] - 2026-11-30
 
 ### Changed
