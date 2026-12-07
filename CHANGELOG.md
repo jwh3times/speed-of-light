@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.3.9] - 2026-12-07
+
+### Changed
+
+- ci(deps): Bump `actions/setup-node` from `7.1.0` to `7.2.0` in the actions-minor-and-patch group (#59)
+
 ## [0.3.8] - 2026-12-04
 
 ### Changed
