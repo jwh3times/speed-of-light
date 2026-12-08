@@ -19,6 +19,15 @@
   - It serves the pipe from the moment it starts. Until a GPU is ready (the driver can still
     be loading at boot), it re-opens the backends with backoff, and `status` says what it is
     waiting for.
+  - `status` also says what the service did with its startup profile at this start, and which
+    policy caps are in force (each `null` when uncapped). The startup profile is `none` (not
+    set), `pending` (waiting for a GPU), `applied` (with `all_applied` false when it reached no
+    GPU or any item was refused or failed), `skipped` (with a `cause`: `crash_guard`,
+    `writes_blocked` or `no_gpu`) or `rejected` (with a `cause`: `untrusted`, `unreadable` or
+    `invalid`), each with a `reason` in words where there is one. It describes this start:
+    clearing the crash guard doesn't apply a skipped profile until the service starts again.
+    Clients learn both from the service, never from its files (protocol 3,
+    [ADR 0004](adr/0004-the-gui-is-tauri.md)).
 - **Clients** (`sol`, a future GUI, Stream Deck plugins, scripts) talk to the service over a
   named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
   `selftest` (evidence gathering).

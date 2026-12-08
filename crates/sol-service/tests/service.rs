@@ -8,7 +8,10 @@ use sol_core::profile::{FanSetting, Profile};
 use sol_core::sim::{SimConfig, SimulatedGpu};
 use sol_core::tuner::{Outcome, SafetyPolicy};
 use sol_core::units::{MhzOffset, Percent};
-use sol_ipc::{BackendState, BackendStatus, FanModeView, PROTOCOL_VERSION, Request, Response};
+use sol_ipc::{
+    BackendState, BackendStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause, Request, Response,
+    SkipCause, StartupProfileStatus,
+};
 use sol_service::backends::Opened;
 use sol_service::config::ServiceConfig;
 use sol_service::{DeviceSource, Service, ServiceOptions, StartupProfile};
@@ -365,8 +368,10 @@ fn a_rejected_startup_profile_is_not_applied_and_a_notice_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());
     let mut cfg = options(dir.path());
-    cfg.startup_profile =
-        Some(StartupProfile::Rejected("non-administrators can change it (BUILTIN\\Users)".into()));
+    cfg.startup_profile = Some(StartupProfile::Rejected {
+        cause: RejectCause::Untrusted,
+        reason: "non-administrators can change it (BUILTIN\\Users)".into(),
+    });
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
     assert!(
         notices(&mut svc)
@@ -694,4 +699,206 @@ fn sol_fan_auto_returns_fans_to_firmware_on_an_unverified_gpu_while_the_config_i
     };
     assert!(reports.iter().all(|r| r.all_applied()), "{reports:#?}");
     assert!(gpu.fans_on_firmware());
+}
+
+/// What `status` says about the startup profile.
+fn startup_state(svc: &mut Service) -> StartupProfileStatus {
+    match svc.handle(Request::Status) {
+        Response::Status { startup_profile, .. } => startup_profile,
+        other => panic!("expected Status, got {other:?}"),
+    }
+}
+
+/// The policy caps `status` reports.
+fn policy_caps(svc: &mut Service) -> PolicyCaps {
+    match svc.handle(Request::Status) {
+        Response::Status { policy_caps, .. } => policy_caps,
+        other => panic!("expected Status, got {other:?}"),
+    }
+}
+
+/// The name, cause and reason of a skipped startup profile.
+fn skipped(svc: &mut Service) -> (String, SkipCause, String) {
+    match startup_state(svc) {
+        StartupProfileStatus::Skipped { name, cause, reason } => (name, cause, reason),
+        other => panic!("expected Skipped, got {other:?}"),
+    }
+}
+
+fn applied(name: &str, all_applied: bool) -> StartupProfileStatus {
+    StartupProfileStatus::Applied { name: name.into(), all_applied }
+}
+
+#[test]
+fn status_says_no_startup_profile_is_set_and_nothing_is_capped() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut svc = service(dir.path(), &gpu);
+    assert_eq!(startup_state(&mut svc), StartupProfileStatus::None);
+    assert_eq!(
+        policy_caps(&mut svc),
+        PolicyCaps { max_power_percent: None, max_core_offset_mhz: None, max_memory_offset_mhz: None }
+    );
+}
+
+#[test]
+fn status_names_the_applied_startup_profile_and_the_caps_from_the_service_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let config = ServiceConfig::from_toml(
+        "schema = 1\nallow_unverified = true\nmax_power_percent = 95\nmax_memory_offset_mhz = 400\n",
+    )
+    .unwrap();
+    let quiet = profile_named("quiet", "[clocks]\ncore_offset_mhz = 50\n");
+    let opts = ServiceOptions::from_config(
+        dir.path().to_path_buf(),
+        &config,
+        Some(StartupProfile::Trusted(quiet)),
+        None,
+    );
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
+    assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(50)));
+    assert_eq!(startup_state(&mut svc), applied("quiet", true));
+    assert_eq!(
+        policy_caps(&mut svc),
+        PolicyCaps {
+            max_power_percent: Some(95.0),
+            max_core_offset_mhz: None,
+            max_memory_offset_mhz: Some(400)
+        }
+    );
+}
+
+#[test]
+fn status_says_when_a_policy_cap_refused_part_of_the_startup_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let config =
+        ServiceConfig::from_toml("schema = 1\nallow_unverified = true\nmax_core_offset_mhz = 100\n").unwrap();
+    let oc = profile_named("oc", "[clocks]\ncore_offset_mhz = 150\nmemory_offset_mhz = 300\n");
+    let opts = ServiceOptions::from_config(
+        dir.path().to_path_buf(),
+        &config,
+        Some(StartupProfile::Trusted(oc)),
+        None,
+    );
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
+    assert_eq!(gpu.tuning_state().unwrap().memory_offset, Some(MhzOffset(300)));
+    assert_eq!(startup_state(&mut svc), applied("oc", false));
+}
+
+#[test]
+fn status_says_the_startup_profile_is_pending_until_a_gpu_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let (source, polled) = slow_driver(1, &gpu);
+    let mut cfg = options(dir.path());
+    cfg.startup_profile =
+        Some(StartupProfile::Trusted(profile_named("oc", "[clocks]\ncore_offset_mhz = 100\n")));
+    let mut svc = Service::new(source, cfg, CompatMatrix::default());
+    assert_eq!(startup_state(&mut svc), StartupProfileStatus::Pending { name: "oc".into() });
+
+    svc.tick(sol_service::RETRY_FIRST);
+    assert_eq!(polls(&polled), 2);
+    assert_eq!(startup_state(&mut svc), applied("oc", true));
+}
+
+#[test]
+fn status_says_the_startup_profile_was_skipped_when_no_gpu_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = || Opened { devices: Vec::new(), statuses: vec![backend(BackendState::NotPresent)] };
+    let mut cfg = options(dir.path());
+    cfg.startup_profile =
+        Some(StartupProfile::Trusted(profile_named("oc", "[clocks]\ncore_offset_mhz = 100\n")));
+    let mut svc = Service::new(source, cfg, CompatMatrix::default());
+    let (name, cause, _) = skipped(&mut svc);
+    assert_eq!((name.as_str(), cause), ("oc", SkipCause::NoGpu));
+}
+
+#[test]
+fn status_says_a_tripped_crash_guard_skipped_the_startup_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let oc = profile_named("oc", "[clocks]\ncore_offset_mhz = 150\n");
+    let boot = |dir: &Path| {
+        let mut cfg = options(dir);
+        cfg.startup_profile = Some(StartupProfile::Trusted(oc.clone()));
+        let gpu = SimulatedGpu::new(SimConfig::default());
+        (Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default()), gpu)
+    };
+    // The first boot applies it, then the PC "crashes" inside the stability window.
+    drop(boot(dir.path()));
+
+    let (mut svc, gpu) = boot(dir.path());
+    assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
+    let (name, cause, reason) = skipped(&mut svc);
+    assert_eq!((name.as_str(), cause), ("oc", SkipCause::CrashGuard));
+    assert!(reason.contains("sol guard clear"), "{reason}");
+
+    // Once the guard is cleared and the profile applied again, status says so.
+    assert!(matches!(svc.handle(Request::GuardClear), Response::Ok { .. }));
+    svc.startup().unwrap();
+    assert_eq!(startup_state(&mut svc), applied("oc", true));
+}
+
+#[test]
+fn status_says_why_the_startup_profile_was_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut cfg = options(dir.path());
+    let why = "startup-profile.toml: non-administrators can change it (BUILTIN\\Users)";
+    cfg.startup_profile =
+        Some(StartupProfile::Rejected { cause: RejectCause::Untrusted, reason: why.into() });
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
+    assert_eq!(
+        startup_state(&mut svc),
+        StartupProfileStatus::Rejected { cause: RejectCause::Untrusted, reason: why.into() }
+    );
+}
+
+#[test]
+fn status_says_the_startup_profile_was_skipped_while_writes_are_blocked() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut cfg = options(dir.path());
+    cfg.config_rejected = Some("config.toml: tick_ms = 1 must be in 250..=5000".into());
+    cfg.startup_profile =
+        Some(StartupProfile::Trusted(profile_named("oc", "[clocks]\ncore_offset_mhz = 100\n")));
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
+    let (name, cause, reason) = skipped(&mut svc);
+    assert_eq!((name.as_str(), cause), ("oc", SkipCause::WritesBlocked));
+    assert!(reason.contains("tick_ms = 1"), "{reason}");
+}
+
+#[test]
+fn blocked_writes_are_the_skip_cause_even_when_the_crash_guard_also_tripped() {
+    // Clearing the guard alone wouldn't let the profile apply, so the config is what to fix first.
+    let dir = tempfile::tempdir().unwrap();
+    let oc = profile_named("oc", "[clocks]\ncore_offset_mhz = 150\n");
+    let boot = |dir: &Path, config_rejected: Option<String>| {
+        let mut cfg = options(dir);
+        cfg.startup_profile = Some(StartupProfile::Trusted(oc.clone()));
+        cfg.config_rejected = config_rejected;
+        let gpu = SimulatedGpu::new(SimConfig::default());
+        Service::with_devices(vec![Box::new(gpu)], cfg, CompatMatrix::default())
+    };
+    // The first boot applies it, then the PC "crashes" inside the stability window.
+    drop(boot(dir.path(), None));
+
+    let mut svc = boot(dir.path(), Some("config.toml: tick_ms = 1 must be in 250..=5000".into()));
+    assert!(svc.tripped().is_some());
+    let (_, cause, reason) = skipped(&mut svc);
+    assert_eq!(cause, SkipCause::WritesBlocked);
+    assert!(reason.contains("tick_ms = 1"), "{reason}");
+}
+
+#[test]
+fn status_says_a_startup_profile_that_matched_no_gpu_was_not_all_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut cfg = options(dir.path());
+    let elsewhere = "[target]\nname_contains = \"4090\"\n[clocks]\ncore_offset_mhz = 100\n";
+    cfg.startup_profile = Some(StartupProfile::Trusted(profile_named("4090 oc", elsewhere)));
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
+    assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
+    assert_eq!(startup_state(&mut svc), applied("4090 oc", false));
 }
