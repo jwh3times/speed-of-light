@@ -50,9 +50,10 @@ hysteresis drop below the curve, makes them fail.
 
 A profile that touches power or clocks arms a sentinel file in the state directory. It
 disarms after the stability window (default 120 s), or on graceful shutdown. If the sentinel
-is present at start, the startup profile is skipped until `sol guard clear`. That includes a
-restart after the service itself was killed inside the window: it can't tell that from a PC
-crash, and skipping fails safe. Guarded by
+is present at start, the startup profile is skipped, and `status` reports it skipped by the
+crash guard. `sol guard clear` removes the sentinel; the profile applies again at the next start,
+not at the clear. That includes a restart after the service itself was killed inside the window:
+it can't tell that from a PC crash, and skipping fails safe. Guarded by
 `service::crash_guard_blocks_the_startup_profile_after_a_crash` and
 `service::guard_disarms_once_the_stability_window_passes`. An unreadable sentinel counts as
 tripped (`crashguard::tests::corrupt_sentinel_still_counts_as_armed`).

@@ -199,10 +199,23 @@ mod tests {
             policy_caps_line(&caps),
             "policy caps: power 95%, core offset uncapped, memory offset ±400 MHz"
         );
-        let clocks_only = PolicyCaps { max_core_offset_mhz: Some(100), ..PolicyCaps::default() };
-        assert_eq!(
-            policy_caps_line(&clocks_only),
-            "policy caps: power uncapped, core offset ±100 MHz, memory offset uncapped"
-        );
+        // Any one cap alone is still shown: none of them is the one "none" depends on.
+        let none = PolicyCaps::default();
+        for (one_cap, line) in [
+            (
+                PolicyCaps { max_power_percent: Some(90.0), ..none },
+                "policy caps: power 90%, core offset uncapped, memory offset uncapped",
+            ),
+            (
+                PolicyCaps { max_core_offset_mhz: Some(100), ..none },
+                "policy caps: power uncapped, core offset ±100 MHz, memory offset uncapped",
+            ),
+            (
+                PolicyCaps { max_memory_offset_mhz: Some(400), ..none },
+                "policy caps: power uncapped, core offset uncapped, memory offset ±400 MHz",
+            ),
+        ] {
+            assert_eq!(policy_caps_line(&one_cap), line);
+        }
     }
 }
