@@ -73,7 +73,8 @@
 
 - The service runs elevated and parses input from other processes. Memory safety matters there.
 - Backend FFI is small and isolated (`sol-nvidia` uses `nvml-wrapper`, Win32 calls live in
-  `sol-ipc::pipe`, `sol-service::conflicts`, `sol-service::trust` and `sol-service::winsvc`).
+  `sol-ipc::pipe`, `sol-service::conflicts`, `sol-service::trust` and `sol-service::winsvc`, plus
+  the message box `sol-gui` shows when it can't start).
 - `Service` has no I/O of its own, so the whole control loop runs deterministically in tests
   against `SimulatedGpu`, with simulated time.
 

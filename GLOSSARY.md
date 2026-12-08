@@ -10,7 +10,7 @@ The one elevated process that owns the GPUs and makes every write. Every client 
 _Avoid_: daemon, server, agent
 
 **Client**:
-Any program that talks to the service: the `sol` command, a future GUI, a script.
+Any program that talks to the service: the `sol` command, the GUI (`sol-gui`), a script.
 _Avoid_: frontend, app
 
 **GUI**:

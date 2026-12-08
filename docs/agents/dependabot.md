@@ -7,14 +7,18 @@ and in the scheduled review. These facts apply to this repository only.
 
 - **The Rust workspace** (`Cargo.toml`, `Cargo.lock`, `crates/*`): a Windows GPU tuning tool.
   `nvml-wrapper` binds NVIDIA's NVML (`sol-nvidia`); `windows-sys` covers the named pipe, its DACL
-  (`sol-ipc`), and the process scan, the state folder's ACL and the elevation check
-  (`sol-service`); `windows-service` registers and runs the Windows service; `tokio` runs the
-  service and its pipe; `clap` parses the CLI; `serde`, `serde_json` and `toml` carry the IPC wire
-  format, the profiles and the compiled-in compat matrix; `thiserror` and `anyhow` the errors;
-  `tracing` the logs, and `tracing-appender` the installed service's log files; `proptest`
-  and `tempfile` are test-only. `nvml-wrapper-sys` and `libloading` are declared in
-  `[workspace.dependencies]` for the backends to come, but no crate uses them yet, so their bumps
-  only move `Cargo.toml`.
+  (`sol-ipc`), the process scan, the state folder's ACL and the elevation check
+  (`sol-service`), and the message box `sol-gui` shows when it can't start; `windows-service`
+  registers and runs the Windows service; `tauri` (with `tray-icon`) and
+  `tauri-plugin-single-instance` make the tray client's window, tray icon and single-instance
+  handover, and the build dependency `tauri-build` embeds its frontend and icon (`sol-gui`, declared
+  in `crates/sol-gui/Cargo.toml` rather than `[workspace.dependencies]`, Windows-only); `tokio`
+  runs the service, its pipe and the GUI's poll; `clap` parses the command lines; `serde`,
+  `serde_json` and `toml` carry the IPC wire format, the profiles and the compiled-in compat
+  matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and `tracing-appender` the
+  installed service's log files; `proptest` and `tempfile` are test-only. `nvml-wrapper-sys` and
+  `libloading` are declared in `[workspace.dependencies]` for the backends to come, but no crate
+  uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the
   MSRV). Dependabot does not bump it.
 - **Node 22** (`.nvmrc`) runs the repository scripts, which have no dependencies and no
@@ -40,6 +44,10 @@ and in the scheduled review. These facts apply to this repository only.
   tests use fakes, so a green CI does not show the mapping is still right.
 - **`windows-sys`, on any bump.** The pipe's security descriptor (`crates/sol-ipc/src/pipe.rs`)
   depends on its types and feature names; a minor can rename a feature the workspace enables.
+- **`tauri`, `tauri-plugin-single-instance` or `tauri-build`, on any bump.** CI builds the GUI's
+  shell but runs none of it: the tray, the window and the single-instance handover have no
+  automated test (`docs/testing.md`), so a green CI does not show they still work. Ask the
+  maintainer to run the GUI's manual smoke check against `sol-service run --simulate 2 --pipe …`.
 - **A dependency whose new version raises its own `rust-version` above 1.88.** CI builds on 1.88,
   so it goes red; that is the MSRV holding, not a flake (Grounding facts).
 
@@ -61,6 +69,10 @@ and in the scheduled review. These facts apply to this repository only.
   `crates/sol-core/src/profile.rs` and `compat.rs` (toml), `crates/sol-cli/src/main.rs` and
   `crates/sol-service/src/cli.rs` (clap), `crates/sol-cli/src/main.rs` and
   `crates/sol-service/src/main.rs` and `host.rs` (tokio).
+- `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
+  feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
+  tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the
+  config schema a Tauri major can change).
 - `clippy.toml` and `rustfmt.toml`, for a toolchain-adjacent change.
 - The `with:` inputs in `ci.yml` and `release.yml`.
 
