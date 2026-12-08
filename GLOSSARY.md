@@ -13,6 +13,11 @@ _Avoid_: daemon, server, agent
 Any program that talks to the service: the `sol` command, a future GUI, a script.
 _Avoid_: frontend, app
 
+**GUI**:
+The optional, unelevated tray client for people who don't use the command line. It is a client
+like any other: closing it changes nothing the service is doing.
+_Avoid_: app, frontend, tray app, dashboard (the dashboard is one of its screens)
+
 **Backend**:
 The thin translation layer between the service and one vendor's API.
 _Avoid_: driver, plugin, provider

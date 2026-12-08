@@ -22,7 +22,8 @@
 - **Clients** (`sol`, a future GUI, Stream Deck plugins, scripts) talk to the service over a
   named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
   `selftest` (evidence gathering).
-- Closing the GUI doesn't stop fan curves, and the GUI uses no resources while you play.
+- Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
+  while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 
 ## Data flow for an apply
 
@@ -47,8 +48,10 @@
 
 ## Why JSON lines over a named pipe
 
-Language-neutral and debuggable. The GUI can be written in anything (Tauri, WinUI, Avalonia)
-without linking Rust code, and third-party integrations get a stable, documented protocol.
+Language-neutral and debuggable. A client can be written in anything without linking Rust code,
+and third-party integrations get a stable, documented protocol. The GUI is a Tauri app
+([ADR 0004](adr/0004-the-gui-is-tauri.md)): its Rust side uses `sol-ipc`'s client, but only the
+same documented protocol.
 `PROTOCOL_VERSION` plus a `Hello` handshake guards compatibility.
 
 ## State

@@ -42,7 +42,7 @@
 
 ## Then: the things people actually install Afterburner for
 
-- [ ] GUI. Thin client over IPC; Tauri or WinUI 3 (decide with prototypes).
+- [ ] GUI. Thin client over IPC, a Tauri app ([ADR 0004](docs/adr/0004-the-gui-is-tauri.md)).
 - [ ] Frame metrics through PresentMon (FPS, frame time, 1 %/0.1 % lows) with no injection.
 - [ ] Overlay: RTSS shared-memory integration first, then a native non-injecting overlay for
       borderless games.
@@ -60,5 +60,5 @@
 ## Decisions needed
 
 - ~~**License.**~~ Decided: AGPL-3.0-only (2026-11-24).
-- **GUI stack.** Tauri (web UI, cross-platform-ish, larger runtime) vs. WinUI 3 (native, C#).
+- ~~**GUI stack.**~~ Decided: Tauri (2026-12-07, ADR 0004).
 - **Name and branding check** before going public.
