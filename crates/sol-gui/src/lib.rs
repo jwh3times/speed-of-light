@@ -14,10 +14,19 @@ mod connection;
 mod core;
 #[cfg(windows)]
 pub mod pipe;
+mod results;
+mod store;
+mod tuning;
 mod view;
 
 pub use connection::{Connector, Unreachable};
 pub use core::GuiCore;
+pub use results::{DeviceResultView, ItemView, OutcomeKind, ResultView};
+pub use store::ProfileFile;
+pub use tuning::{
+    AfterAnswer, Answer, Choice, DeviceChoice, DraftTab, DraftView, OffsetControl, PowerControl, PowerUnit,
+    QuestionView, TuningView,
+};
 pub use view::{
     BackendView, DeviceView, GuardView, NOT_AVAILABLE, Reading, ServiceView, StartupProfileView,
     StartupState, View,
@@ -26,6 +35,11 @@ pub use view::{
 /// How often the GUI asks for `Status`: from start to quit, window open or not. It feeds the
 /// dashboard and the tray tooltip; nothing is streamed.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Where a Blocked result points: the hardware-report guide, which is how a driver and card
+/// combination gets verified in the compatibility matrix.
+pub const HARDWARE_REPORT_URL: &str =
+    "https://github.com/jwh3times/speed-of-light/issues/new?template=hardware-report.yml";
 
 /// The GUI's version, the same as the release it shipped in.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

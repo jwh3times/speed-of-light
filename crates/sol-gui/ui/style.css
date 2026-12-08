@@ -196,12 +196,212 @@ sol-backends {
   padding-bottom: 8px;
 }
 
+/* The header's tools, on every screen: the GPU picker and Return to stock. */
+header {
+  flex-wrap: wrap;
+}
+
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.header-tools button {
+  margin-top: 0;
+}
+
+select,
+input[type="text"],
+input[type="number"] {
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: Field;
+  color: FieldText;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs [role="tab"] {
+  margin: 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: CanvasText;
+  padding: 8px 12px;
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--focus);
+  font-weight: 600;
+}
+
+/* The tuning panel. */
+.profile-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.field button {
+  margin-top: 0;
+}
+
+.draft {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.control {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.control legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.set-row,
+.units,
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.units {
+  margin-left: 4px;
+}
+
+.slider-row input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+}
+
+.slider-row .number {
+  width: 6em;
+}
+
+label.inline {
+  margin-right: 10px;
+}
+
+.warning {
+  margin: 4px 0 0;
+  padding-left: 8px;
+  border-left: 3px solid var(--warning-line);
+}
+
+.error {
+  margin: 16px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--error-line);
+  border-left-width: 4px;
+  border-radius: 4px;
+  background: var(--error-bg);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* An apply's result, item by item (GUI-3). */
+.result {
+  display: block;
+  margin: 16px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 4px;
+}
+
+.result-partial {
+  border-color: var(--warning-line);
+  background: var(--warning-bg);
+}
+
+.result h2 {
+  margin-top: 0;
+}
+
+.result-device h3 {
+  margin-top: 8px;
+}
+
+.items {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+}
+
+.item p {
+  margin: 2px 0;
+}
+
+.item-head {
+  font-variant-numeric: tabular-nums;
+}
+
+dialog {
+  max-width: 34em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+dialog::backdrop {
+  background: color-mix(in srgb, CanvasText 30%, transparent);
+}
+
+dialog h2 {
+  margin-top: 0;
+}
+
 /* High contrast: the system picks every colour. Borders stay, so the structure does too. */
 @media (forced-colors: active) {
   .banner,
   .gpu,
+  .draft,
+  .control,
+  .result,
+  .error,
+  dialog,
+  select,
+  input,
   button {
     border-color: CanvasText;
+  }
+
+  .warning {
+    border-left-color: CanvasText;
+  }
+
+  .tabs [role="tab"][aria-selected="true"] {
+    border-bottom-color: Highlight;
   }
 
   .quiet,

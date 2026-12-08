@@ -28,6 +28,10 @@
     clearing the crash guard doesn't apply a skipped profile until the service starts again.
     Clients learn both from the service, never from its files (protocol 3,
     [ADR 0004](adr/0004-the-gui-is-tauri.md)).
+  - A `blocked` item in an apply's report carries a `cause`: `unverified` (no matrix entry
+    vouches for it, and a request with `allow_unverified` goes through) or `broken` (always
+    refused), so a client can offer its opt-in for the one and never for the other without
+    reading the reason's words (protocol 4).
 - **Clients** (`sol`, `sol-gui`, Stream Deck plugins, scripts) talk to the service over a
   named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
   `selftest` (evidence gathering).
@@ -36,23 +40,37 @@
   - **The GUI core** (`GuiCore`), the only layer with logic. It is transport-free: it owns a
     `sol-ipc` `Client` over whatever stream a `Connector` opens, and turns each `Status` into a
     `View` whose every value is already words, with `n/a` for a sensor the driver doesn't
-    expose. Its tests drive it against the real `Service` on simulated GPUs over in-memory
-    streams served by `serve_connection`.
+    expose. It also holds the tuning panel's state, so closing the window loses none of it: the
+    selected GPU, the drafts of named profiles (each marked unsaved while it differs from its
+    file), the profile store (the user's TOML files in `%APPDATA%\SpeedOfLight\profiles\`,
+    written canonically, with a question before the first overwrite of a hand-edited one), the
+    last apply's result explained item by item, and the one question waiting for an answer
+    (apply to several GPUs, overwrite a hand-edited file, apply an unverified item anyway, close
+    an unsaved draft, quit with unsaved drafts). The sliders' bounds are the driver's range of
+    every GPU a draft applies to, narrowed by the policy caps from `Status`. *Apply anyway* re-sends the last
+    apply to that one GPU with `allow_unverified`, only for an item blocked as `unverified`, and
+    nothing remembers it. Its tests drive it against the real `Service` on simulated GPUs over
+    in-memory streams served by `serve_connection`, with a temporary profile folder.
   - **The Windows connector** (`pipe`), which opens the pipe and, when nothing answers, asks
     the Service Control Manager whether the service is missing, stopped, starting or stopping.
     A custom `--pipe` is a console session's, so it is never looked up. A service that answers
     the handshake with another protocol version gets nothing else. In every unreachable state
     the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
   - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
-    mode, its menu Open and Quit), one window, single-instance handover and two commands
-    (`view`, `clear_guard`). It polls `Status` once a second from start to quit, window open or
-    not; nothing is streamed. The window reads the latest view from the shell, so it never
-    waits on the pipe. Closing the window destroys its webview and the GUI stays in the tray;
-    a second launch opens the first instance's window.
+    mode, its menu Open, Return to stock for every GPU, and Quit, which asks first while a draft
+    is unsaved), one window, single-instance handover, and the commands the window calls: `view`
+    and `tuning` to read, and one per core method (`apply`, `reset`, `save`, `answer` and so on)
+    that returns the panel's new view. It polls `Status` once a second from start to quit,
+    window open or not; nothing is streamed. The window reads the latest views from the shell,
+    so its polling never waits on the pipe. Closing the window destroys its webview and the GUI
+    stays in the tray; a second launch opens the first instance's window. A Blocked result's
+    hardware-report button opens one fixed address in the user's browser.
   - **The frontend** (`crates/sol-gui/ui/`): plain HTML, CSS and JavaScript web components with
     no build step, embedded at compile time ([ADR 0005](adr/0005-the-gui-frontend-has-no-build-step.md)).
     It only presents: it follows the system's light or dark theme and forced colours, and
-    announces only changes to the service's state and the crash guard, never the readings.
+    announces only changes to the service's state, the crash guard and apply results, never
+    the readings. It has two screens, Dashboard and Tuning, under a header that holds the GPU
+    picker and Return to stock on both; the core's questions are a modal dialog.
 - Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
   while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 
@@ -63,7 +81,8 @@
    `SafetyPolicy` (the service config's policy caps). Out-of-range items are `Rejected`. It's
    pure, so nothing is written.
 3. `Service::apply` arms the crash guard if power or clocks are involved.
-4. `tuner::execute` checks each action against the compat matrix (`Blocked` if it fails),
+4. `tuner::execute` checks each action against the compat matrix (`Blocked`, with a `cause` of
+   `unverified` or `broken`, if it fails),
    writes it, and reads it back (`Applied`, `NotEnforced`, or `Failed`). Handing the fans back
    to firmware skips the matrix check: a return to stock is never blocked.
 5. A fan curve, if present and allowed, becomes a `FanController` run by `Service::tick`.

@@ -10,8 +10,9 @@ safe default that replaces MSI Afterburner.**
 > installs as a Windows service. Power limit,
 > clock offset and fan control are implemented and tested against a simulated GPU, but they
 > haven't been verified on any driver yet, so they stay blocked unless you opt in with
-> `--allow-unverified`. The tray GUI (`sol-gui`) shows a read-only dashboard; tuning from it,
-> and an in-game overlay, are still to come.
+> `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and tunes the power limit and
+> clock offsets; fan curves and a profile manager in it, and an in-game overlay, are still to
+> come.
 > See the [PRD](docs/PRD.md) and [ROADMAP](ROADMAP.md).
 
 ## Why
@@ -39,7 +40,7 @@ them. Speed of Light competes on **trust**:
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile | Hotkeys, per-game profiles |
 | Overlay | n/a | PresentMon frame metrics, RTSS integration, native overlay |
-| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a read-only dashboard | Tuning, fan curves and profiles in the GUI |
+| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard and a tuning panel | Fan curves and a profile manager in the GUI |
 | Vendors | NVIDIA (NVML) | AMD (ADLX), Intel (IGCL) |
 
 ## Quick start
@@ -104,15 +105,29 @@ sol-service run --simulate 2 --pipe \\.\pipe\sol-dev
 ```
 
 It lives in the system tray: the tooltip shows each GPU's temperature and fan mode, and the
-menu has **Open** and **Quit**. Closing the window leaves it in the tray, using no GPU and a few
-MiB of memory, and launching it again opens the window it already has. The dashboard shows each
-GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
+menu has **Open**, **Return to stock** (every GPU, at once) and **Quit**. Closing the window
+leaves it in the tray, using no GPU and a few MiB of memory, and launching it again opens the
+window it already has. The dashboard shows each GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
 its fan mode and active profile, and the service's notices. It also shows the startup profile
 and what the service did with it, each backend's state, and a tripped crash guard as a banner
 with **Clear**. When the service isn't installed, is stopped, or comes from a different release,
 the GUI says which and shows the command that fixes it, and its controls stay disabled. It
-follows the system's light or dark theme and high-contrast colours. Tuning, fan curves and
-profiles come to the GUI next ([#23](https://github.com/jwh3times/speed-of-light/issues/23)).
+follows the system's light or dark theme and high-contrast colours.
+
+The **Tuning** screen edits a named profile: one of yours, or a new one, which targets the GPU
+picked at the top of the window. Its sliders set the power limit (as a percentage of stock or in
+watts) and the core and memory clock offsets, and stop at the driver's range and your service
+config's policy caps. **Apply** sends it to the service, and **Save** writes it to your profile
+folder, `%APPDATA%\SpeedOfLight\profiles\`, as the same TOML `sol apply` reads. Before it first
+overwrites a file you edited by hand, it asks, and offers **Save as copy**. Edits you haven't
+saved stay when you close the window, and closing a profile or **Quit** asks before discarding
+them. After an apply, each item says whether it took effect, in plain words: Applied, Not
+enforced (with the value set and the one the driver reads back), Rejected, Blocked or Failed. An item blocked because nobody
+has verified it on your driver offers **Apply anyway**, for that one apply, after a warning
+that names the risk; one known to be broken never does. A profile that applies to more than one
+GPU asks before it applies. **Return to stock**, at the top of every screen, resets the picked
+GPU at once. Fan curves and a profile manager come to the GUI next
+([#23](https://github.com/jwh3times/speed-of-light/issues/23)).
 
 To control a real GPU, install the service from an **elevated** terminal. Close Afterburner,
 Fan Control and other tuning tools first: two tools driving the same fans fight each other.

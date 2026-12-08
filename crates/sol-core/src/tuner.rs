@@ -81,14 +81,27 @@ pub enum Outcome {
     Rejected {
         reason: String,
     },
-    /// Refused by the compatibility matrix.
+    /// Refused by the compatibility matrix, for `cause`; `reason` says it in words.
     Blocked {
+        cause: BlockCause,
         reason: String,
     },
     /// The driver returned an error.
     Failed {
         error: String,
     },
+}
+
+/// Why the compatibility matrix refused a write. A client offers its own opt-in only for
+/// [`Unverified`](BlockCause::Unverified): nothing gets past [`Broken`](BlockCause::Broken).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockCause {
+    /// Nobody has verified the feature on this driver and architecture yet. A request with
+    /// `allow_unverified` goes through.
+    Unverified,
+    /// The matrix has the feature known broken on this driver. Always refused.
+    Broken,
 }
 
 impl Outcome {
@@ -244,20 +257,26 @@ pub fn compat_gate(
     feature: Feature,
     matrix: &CompatMatrix,
     policy: &SafetyPolicy,
-) -> Result<(), String> {
+) -> Result<(), (BlockCause, String)> {
     match matrix.lookup(info.vendor, feature, info.driver_version.as_deref(), info.architecture.as_deref()) {
         Verdict::Verified { .. } => Ok(()),
-        Verdict::Broken { note } => Err(format!(
-            "{feature} is known broken on driver {}: {note}",
-            info.driver_version.as_deref().unwrap_or("unknown")
+        Verdict::Broken { note } => Err((
+            BlockCause::Broken,
+            format!(
+                "{feature} is known broken on driver {}: {note}",
+                info.driver_version.as_deref().unwrap_or("unknown")
+            ),
         )),
         Verdict::Unverified if policy.allow_unverified => Ok(()),
-        Verdict::Unverified => Err(format!(
-            "{feature} has not been verified on {} driver {} ({}). Re-run with --allow-unverified \
+        Verdict::Unverified => Err((
+            BlockCause::Unverified,
+            format!(
+                "{feature} has not been verified on {} driver {} ({}). Re-run with --allow-unverified \
              to try it, then submit a hardware report",
-            info.vendor,
-            info.driver_version.as_deref().unwrap_or("unknown"),
-            info.architecture.as_deref().unwrap_or("unknown architecture"),
+                info.vendor,
+                info.driver_version.as_deref().unwrap_or("unknown"),
+                info.architecture.as_deref().unwrap_or("unknown architecture"),
+            ),
         )),
     }
 }
@@ -362,7 +381,7 @@ fn execute_with(
     device: &mut dyn GpuDevice,
     profile_name: &str,
     plan: &Plan,
-    gate: impl Fn(Feature) -> Result<(), String>,
+    gate: impl Fn(Feature) -> Result<(), (BlockCause, String)>,
 ) -> ApplyReport {
     let info = device.info().clone();
     let mut items = plan.rejected.clone();
@@ -371,7 +390,7 @@ fn execute_with(
         // Handing fans back to firmware is a return to stock, like `reset`: never blocked.
         let gated = if *action == Action::FansAuto { Ok(()) } else { gate(feature) };
         let outcome = match gated {
-            Err(reason) => Outcome::Blocked { reason },
+            Err((cause, reason)) => Outcome::Blocked { cause, reason },
             Ok(()) => write_and_verify(device, action),
         };
         tracing::info!(device = %info.id, %action, ?outcome, "apply");
@@ -379,7 +398,7 @@ fn execute_with(
     }
     if plan.fan_curve.is_some() {
         let outcome = match gate(Feature::FanControl) {
-            Err(reason) => Outcome::Blocked { reason },
+            Err((cause, reason)) => Outcome::Blocked { cause, reason },
             // The service starts the curve; it reports failures from the loop.
             Ok(()) => Outcome::Applied,
         };
@@ -447,7 +466,7 @@ mod tests {
         let mut gpu = SimulatedGpu::new(SimConfig::default());
         let p = profile("[clocks]\ncore_offset_mhz = 50\n");
         let report = run(&mut gpu, &p, &SafetyPolicy::default());
-        assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }));
+        assert!(matches!(report.items[0].outcome, Outcome::Blocked { cause: BlockCause::Unverified, .. }));
         assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
     }
 
@@ -461,7 +480,7 @@ mod tests {
         let p = profile("[clocks]\ncore_offset_mhz = 50\n");
         let caps = gpu.capabilities().unwrap();
         let report = execute(&mut gpu, "t", &plan(&p, &caps, &allow()), &matrix, &allow());
-        assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }));
+        assert!(matches!(report.items[0].outcome, Outcome::Blocked { cause: BlockCause::Broken, .. }));
     }
 
     #[test]
@@ -472,7 +491,10 @@ mod tests {
         // Unverified, without the opt-in: auto goes through, a fixed duty doesn't.
         let mut gpu = SimulatedGpu::new(SimConfig::default());
         let report = run(&mut gpu, &fixed, &SafetyPolicy::default());
-        assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }), "{report:#?}");
+        assert!(
+            matches!(report.items[0].outcome, Outcome::Blocked { cause: BlockCause::Unverified, .. }),
+            "{report:#?}"
+        );
         gpu.set_fan_duty(Percent::clamped(70.0)).unwrap();
         let report = run(&mut gpu, &fans_auto, &SafetyPolicy::default());
         assert!(report.all_applied(), "{report:#?}");
@@ -485,7 +507,10 @@ mod tests {
         .unwrap();
         let caps = gpu.capabilities().unwrap();
         let report = execute(&mut gpu, "t", &plan(&fixed, &caps, &allow()), &matrix, &allow());
-        assert!(matches!(report.items[0].outcome, Outcome::Blocked { .. }), "{report:#?}");
+        assert!(
+            matches!(report.items[0].outcome, Outcome::Blocked { cause: BlockCause::Broken, .. }),
+            "{report:#?}"
+        );
         gpu.set_fan_duty(Percent::clamped(70.0)).unwrap();
         let report = execute(&mut gpu, "t", &plan(&fans_auto, &caps, &allow()), &matrix, &allow());
         assert!(report.all_applied(), "{report:#?}");

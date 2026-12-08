@@ -37,13 +37,18 @@ fn record(out: &mut Opened, name: &'static str, result: Result<Box<dyn Backend>,
     out.statuses.push(BackendStatus { backend: name.to_string(), status, detail, devices });
 }
 
-/// `n` simulated GPUs at `load` (0..1), on wall-clock time.
-pub fn simulated(n: u32, load: f32) -> Vec<SimulatedGpu> {
+/// `n` simulated GPUs at `load` (0..1), on wall-clock time. With `ignore_writes`, they take
+/// power-limit and clock-offset writes but keep their values: every such write is Not enforced.
+pub fn simulated(n: u32, load: f32, ignore_writes: bool) -> Vec<SimulatedGpu> {
     (0..n.max(1))
         .map(|i| {
             let cfg = SimConfig { name: format!("Simulated GPU {i}"), ..SimConfig::default() };
             let gpu = SimulatedGpu::with_id(cfg, &format!("sim:{i}")).real_time();
             gpu.set_load(load);
+            gpu.with_faults(|f| {
+                f.ignore_power_writes = ignore_writes;
+                f.ignore_offset_writes = ignore_writes;
+            });
             gpu
         })
         .collect()
@@ -51,9 +56,15 @@ pub fn simulated(n: u32, load: f32) -> Vec<SimulatedGpu> {
 
 /// Open real hardware backends, or `simulate` simulated GPUs instead.
 pub fn open_all(simulate: Option<u32>, sim_load: f32) -> Opened {
+    open_with(simulate, sim_load, false)
+}
+
+/// [`open_all`], with simulated GPUs that ignore power and offset writes when `sim_ignore_writes`.
+pub fn open_with(simulate: Option<u32>, sim_load: f32, sim_ignore_writes: bool) -> Opened {
     let mut out = Opened::default();
     if let Some(n) = simulate {
-        record(&mut out, "simulated", Ok(Box::new(SimBackend::new(simulated(n, sim_load)))));
+        let gpus = simulated(n, sim_load, sim_ignore_writes);
+        record(&mut out, "simulated", Ok(Box::new(SimBackend::new(gpus))));
         return out;
     }
     record(
@@ -97,6 +108,21 @@ mod tests {
         let (state, out) = status_of(Err(BackendError::NotPresent("no nvml.dll".into())));
         assert_eq!(state, BackendState::NotPresent);
         assert!(!out.worth_retrying());
+    }
+
+    #[test]
+    fn simulated_gpus_that_ignore_writes_keep_their_power_limit_and_offsets() {
+        use sol_core::device::ClockDomain;
+        use sol_core::units::{MhzOffset, Milliwatts};
+        let mut gpu = simulated(1, 0.0, true).remove(0);
+        let before = gpu.tuning_state().unwrap();
+        gpu.set_power_limit(Milliwatts(250_000)).unwrap();
+        gpu.set_clock_offset(ClockDomain::Core, MhzOffset(100)).unwrap();
+        assert_eq!(gpu.tuning_state().unwrap(), before);
+
+        let mut honest = simulated(1, 0.0, false).remove(0);
+        honest.set_clock_offset(ClockDomain::Core, MhzOffset(100)).unwrap();
+        assert_eq!(honest.tuning_state().unwrap().core_offset, Some(MhzOffset(100)));
     }
 
     #[test]

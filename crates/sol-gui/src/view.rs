@@ -5,7 +5,7 @@ use crate::connection::Unreachable;
 use serde::Serialize;
 use sol_core::crashguard::Sentinel;
 use sol_core::device::{FanReading, PerfLimiter, Telemetry};
-use sol_ipc::{BackendState, BackendStatus, DeviceStatus, FanModeView, StartupProfileStatus};
+use sol_ipc::{BackendState, BackendStatus, DeviceStatus, FanModeView, PolicyCaps, StartupProfileStatus};
 use std::fmt::Display;
 
 /// A sensor the driver doesn't expose. Never zero (MON-3).
@@ -18,6 +18,7 @@ pub(crate) struct Snapshot {
     pub guard: Option<Sentinel>,
     pub backends: Vec<BackendStatus>,
     pub startup_profile: StartupProfileStatus,
+    pub policy_caps: PolicyCaps,
 }
 
 /// Everything the window and the tray show, after one poll.
