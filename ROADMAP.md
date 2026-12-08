@@ -60,5 +60,5 @@
 ## Decisions needed
 
 - ~~**License.**~~ Decided: AGPL-3.0-only (2026-11-24).
-- **GUI stack.** Tauri (web UI, cross-platform-ish, larger runtime) vs. WinUI 3 (native, C#).
+- ~~**GUI stack.**~~ Decided: Tauri (2026-12-07, ADR 0004).
 - **Name and branding check** before going public.

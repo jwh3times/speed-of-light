@@ -47,8 +47,10 @@
 
 ## Why JSON lines over a named pipe
 
-Language-neutral and debuggable. The GUI can be written in anything (Tauri, WinUI, Avalonia)
-without linking Rust code, and third-party integrations get a stable, documented protocol.
+Language-neutral and debuggable. A client can be written in anything without linking Rust code,
+and third-party integrations get a stable, documented protocol. The GUI is a Tauri app
+([ADR 0004](adr/0004-the-gui-is-tauri.md)): its Rust side uses `sol-ipc`'s client, but only the
+same documented protocol.
 `PROTOCOL_VERSION` plus a `Hello` handshake guards compatibility.
 
 ## State

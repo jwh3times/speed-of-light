@@ -226,7 +226,8 @@ These are **targets**, not yet measured. A benchmark harness to measure them is 
 
 ## 12. Open questions
 
-1. GUI stack: Tauri vs WinUI 3. Decide with a two-week prototype of the fan-curve editor.
+1. ~~GUI stack: Tauri vs WinUI 3.~~ Decided: Tauri, on a footprint spike instead of an editor
+   prototype ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 2. How far to go with NVAPI V/F curve and voltage given NVIDIA's enforcement changes.
 3. Whether to add opt-in crash/compatibility telemetry, and what exactly it would collect.
 4. Governance model once outside maintainers join.
