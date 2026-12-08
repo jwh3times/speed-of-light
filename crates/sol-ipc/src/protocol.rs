@@ -2,11 +2,83 @@ use serde::{Deserialize, Serialize};
 use sol_core::crashguard::Sentinel;
 use sol_core::device::{Capabilities, DeviceId, DeviceInfo, Telemetry};
 use sol_core::profile::{FanSetting, Profile};
-use sol_core::tuner::ApplyReport;
+use sol_core::tuner::{ApplyReport, SafetyPolicy};
 use sol_core::units::Percent;
 
 /// 2: `status` carries `backends`, so a client can tell "waiting for the driver" from "no GPU".
-pub const PROTOCOL_VERSION: u32 = 2;
+/// 3: `status` carries `startup_profile` and `policy_caps`, so a client never reads the
+/// service's files to learn either.
+pub const PROTOCOL_VERSION: u32 = 3;
+
+/// What the service did with its startup profile at this start. On the wire it is an object
+/// tagged by `state`, e.g. `{"state":"applied","name":"quiet","all_applied":true}`. It says
+/// what happened when the service started, and stays so until the next start: clearing the
+/// crash guard doesn't apply a skipped profile again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum StartupProfileStatus {
+    /// No startup profile is set.
+    None,
+    /// Set, but no GPU has been found to apply it to yet.
+    Pending { name: String },
+    /// Applied to the GPUs it targets. `all_applied` is false when it reached no GPU, or when
+    /// any item was refused (a policy cap, a driver not in the compatibility matrix) or failed;
+    /// the service log has every item's outcome.
+    Applied { name: String, all_applied: bool },
+    /// Read and trusted, but not applied at this start, for `cause`; `reason` says it in words.
+    Skipped { name: String, cause: SkipCause, reason: String },
+    /// Not used, for `cause`. It may never have been parsed, so it has no name; `reason` names
+    /// the file and the problem.
+    Rejected { cause: RejectCause, reason: String },
+}
+
+/// Why a trusted startup profile was not applied at this start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipCause {
+    /// The crash guard tripped: a profile didn't survive its stability window last time.
+    /// `status`'s `guard` names it.
+    CrashGuard,
+    /// The service config was rejected, so every write but a return to stock is blocked
+    /// (ADR 0003).
+    WritesBlocked,
+    /// The service found no controllable GPU and stopped looking.
+    NoGpu,
+}
+
+/// Why the startup profile was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectCause {
+    /// A non-administrator could change it, or who can change it couldn't be checked.
+    Untrusted,
+    /// The file couldn't be read.
+    Unreadable,
+    /// Not a valid profile.
+    Invalid,
+}
+
+/// The policy caps in force: the service config's limits on every write, whoever asks. Each is
+/// `null` when uncapped (the driver's own range applies).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct PolicyCaps {
+    /// The highest power limit, as a percentage of the card's default.
+    pub max_power_percent: Option<f32>,
+    /// The largest core clock offset either way, in MHz.
+    pub max_core_offset_mhz: Option<i32>,
+    /// The largest memory clock offset either way, in MHz.
+    pub max_memory_offset_mhz: Option<i32>,
+}
+
+impl From<&SafetyPolicy> for PolicyCaps {
+    fn from(p: &SafetyPolicy) -> Self {
+        PolicyCaps {
+            max_power_percent: p.max_power_percent,
+            max_core_offset_mhz: p.max_core_offset_mhz,
+            max_memory_offset_mhz: p.max_memory_offset_mhz,
+        }
+    }
+}
 
 /// What opening one vendor backend found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,12 +144,33 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Hello { protocol: u32, service_version: String },
-    Status { devices: Vec<DeviceStatus>, guard: Option<Sentinel>, backends: Vec<BackendStatus> },
-    Applied { reports: Vec<ApplyReport> },
-    Guard { tripped: Option<Sentinel> },
-    Ok { message: String },
-    Error { message: String },
+    Hello {
+        protocol: u32,
+        service_version: String,
+    },
+    Status {
+        devices: Vec<DeviceStatus>,
+        /// The crash guard, when it tripped: the profile that didn't survive its stability window.
+        guard: Option<Sentinel>,
+        /// What opening each vendor backend found.
+        backends: Vec<BackendStatus>,
+        /// What the service did with its startup profile at this start.
+        startup_profile: StartupProfileStatus,
+        /// The policy caps in force, each `null` when uncapped.
+        policy_caps: PolicyCaps,
+    },
+    Applied {
+        reports: Vec<ApplyReport>,
+    },
+    Guard {
+        tripped: Option<Sentinel>,
+    },
+    Ok {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -152,7 +245,7 @@ mod tests {
             serde_json::from_str(r#"{"type":"apply_profile","profile":{"schema":1,"name":"x"}}"#).unwrap();
         assert!(matches!(r, Request::ApplyProfile { allow_unverified: false, .. }));
 
-        assert_eq!(PROTOCOL_VERSION, 2, "protocol 2 added backend statuses to `status`");
+        assert_eq!(PROTOCOL_VERSION, 3, "protocol 3 added the startup profile and policy caps to `status`");
         let status = Response::Status {
             devices: Vec::new(),
             guard: None,
@@ -162,10 +255,69 @@ mod tests {
                 detail: "NVIDIA driver is not loaded".into(),
                 devices: 0,
             }],
+            startup_profile: StartupProfileStatus::Pending { name: "quiet".into() },
+            policy_caps: PolicyCaps {
+                max_power_percent: Some(90.0),
+                max_core_offset_mhz: None,
+                max_memory_offset_mhz: Some(500),
+            },
         };
         assert_eq!(
             serde_json::to_string(&status).unwrap(),
-            r#"{"type":"status","devices":[],"guard":null,"backends":[{"backend":"nvidia-nvml","status":"not_ready","detail":"NVIDIA driver is not loaded","devices":0}]}"#
+            r#"{"type":"status","devices":[],"guard":null,"backends":[{"backend":"nvidia-nvml","status":"not_ready","detail":"NVIDIA driver is not loaded","devices":0}],"startup_profile":{"state":"pending","name":"quiet"},"policy_caps":{"max_power_percent":90.0,"max_core_offset_mhz":null,"max_memory_offset_mhz":500}}"#
+        );
+    }
+
+    #[test]
+    fn every_startup_profile_state_has_a_pinned_wire_form() {
+        for (state, json) in [
+            (StartupProfileStatus::None, r#"{"state":"none"}"#),
+            (StartupProfileStatus::Pending { name: "oc".into() }, r#"{"state":"pending","name":"oc"}"#),
+            (
+                StartupProfileStatus::Applied { name: "oc".into(), all_applied: true },
+                r#"{"state":"applied","name":"oc","all_applied":true}"#,
+            ),
+            (
+                StartupProfileStatus::Applied { name: "oc".into(), all_applied: false },
+                r#"{"state":"applied","name":"oc","all_applied":false}"#,
+            ),
+            (
+                StartupProfileStatus::Skipped {
+                    name: "oc".into(),
+                    cause: SkipCause::CrashGuard,
+                    reason: "crash guard tripped".into(),
+                },
+                r#"{"state":"skipped","name":"oc","cause":"crash_guard","reason":"crash guard tripped"}"#,
+            ),
+            (
+                StartupProfileStatus::Rejected {
+                    cause: RejectCause::Unreadable,
+                    reason: "can't read it".into(),
+                },
+                r#"{"state":"rejected","cause":"unreadable","reason":"can't read it"}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&state).unwrap(), json);
+            assert_eq!(serde_json::from_str::<StartupProfileStatus>(json).unwrap(), state);
+        }
+        for (cause, wire) in [
+            (SkipCause::CrashGuard, "crash_guard"),
+            (SkipCause::WritesBlocked, "writes_blocked"),
+            (SkipCause::NoGpu, "no_gpu"),
+        ] {
+            assert_eq!(serde_json::to_string(&cause).unwrap(), format!("\"{wire}\""));
+        }
+        for (cause, wire) in [
+            (RejectCause::Untrusted, "untrusted"),
+            (RejectCause::Unreadable, "unreadable"),
+            (RejectCause::Invalid, "invalid"),
+        ] {
+            assert_eq!(serde_json::to_string(&cause).unwrap(), format!("\"{wire}\""));
+        }
+        let uncapped = PolicyCaps::default();
+        assert_eq!(
+            serde_json::to_string(&uncapped).unwrap(),
+            r#"{"max_power_percent":null,"max_core_offset_mhz":null,"max_memory_offset_mhz":null}"#
         );
     }
 }

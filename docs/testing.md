@@ -20,7 +20,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   which backend states are retried, the rule behind `run`'s refusal while the installed service
   owns the GPUs, and the startup-profile trust check against real ACLs on temporary files.
 - `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
-  unserved pipe name), and that its text output through a pipe is UTF-8.
+  unserved pipe name), and that its text output through a pipe is UTF-8. Unit tests in
+  `format.rs` pin the text `sol status` prints for the startup profile and the policy caps.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
@@ -29,7 +30,8 @@ covers the thermal model, firmware auto-fan, the power cap and fault injection (
 permission errors, dead sensors, failing fan writes, lost device), a driver that is still
 loading when the service starts, a tuning tool that starts later, policy caps binding the
 startup profile and every request, a rejected service config blocking every write but a return
-to stock, and uninstall's return to stock. Simulated time advances in
+to stock, what `status` reports about the startup profile in each state and the caps in force,
+and uninstall's return to stock. Simulated time advances in
 1 s steps, so a 10-minute load test runs in milliseconds. These tests assert outcomes ("the
 GPU never reaches slowdown"), not implementation details.
 

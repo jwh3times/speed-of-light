@@ -8,6 +8,7 @@ use crate::{Service, ServiceOptions, StartupProfile, backends, conflicts};
 use anyhow::{Context, Result};
 use sol_core::compat::CompatMatrix;
 use sol_core::profile::Profile;
+use sol_ipc::RejectCause;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -43,23 +44,22 @@ pub fn default_state_dir() -> PathBuf {
 /// Read and parse a startup profile. With `require_admin_owned` (the installed service), a
 /// file a non-administrator could have changed is rejected instead of applied.
 pub fn load_startup_profile(path: &Path, require_admin_owned: bool) -> StartupProfile {
+    let rejected = |cause, reason| StartupProfile::Rejected { cause, reason };
     if require_admin_owned {
         match crate::trust::untrusted_reason(path) {
             Ok(None) => {}
-            Ok(Some(why)) => return StartupProfile::Rejected(why),
+            Ok(Some(why)) => return rejected(RejectCause::Untrusted, why),
             Err(e) => {
-                return StartupProfile::Rejected(format!(
-                    "can't check who can change {}: {e}",
-                    path.display()
-                ));
+                let why = format!("can't check who can change {}: {e}", path.display());
+                return rejected(RejectCause::Untrusted, why);
             }
         }
     }
     match std::fs::read_to_string(path) {
-        Err(e) => StartupProfile::Rejected(format!("can't read {}: {e}", path.display())),
+        Err(e) => rejected(RejectCause::Unreadable, format!("can't read {}: {e}", path.display())),
         Ok(text) => match Profile::from_toml(&text) {
             Ok(p) => StartupProfile::Trusted(p),
-            Err(e) => StartupProfile::Rejected(format!("{}: {e}", path.display())),
+            Err(e) => rejected(RejectCause::Invalid, format!("{}: {e}", path.display())),
         },
     }
 }

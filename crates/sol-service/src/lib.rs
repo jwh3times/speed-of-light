@@ -27,7 +27,10 @@ use sol_core::fan::{FanCommand, FanController};
 use sol_core::profile::{FanSetting, Profile};
 use sol_core::tuner::{self, ApplyReport, Outcome, SafetyPolicy};
 use sol_core::units::{Celsius, Percent};
-use sol_ipc::{BackendStatus, DeviceStatus, FanModeView, PROTOCOL_VERSION, Request, Response};
+use sol_ipc::{
+    BackendStatus, DeviceStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause, Request, Response,
+    SkipCause, StartupProfileStatus,
+};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -85,8 +88,24 @@ impl ServiceOptions {
 #[derive(Debug, Clone)]
 pub enum StartupProfile {
     Trusted(Profile),
-    /// Not applied, for this reason (unreadable, invalid, or writable by non-admins).
-    Rejected(String),
+    /// Not applied, for `cause`; `reason` names the file and the problem.
+    Rejected {
+        cause: RejectCause,
+        reason: String,
+    },
+}
+
+impl StartupProfile {
+    /// What `status` says about it before any GPU is found.
+    fn initial_status(profile: Option<&StartupProfile>) -> StartupProfileStatus {
+        match profile {
+            None => StartupProfileStatus::None,
+            Some(StartupProfile::Trusted(p)) => StartupProfileStatus::Pending { name: p.name.clone() },
+            Some(StartupProfile::Rejected { cause, reason }) => {
+                StartupProfileStatus::Rejected { cause: *cause, reason: reason.clone() }
+            }
+        }
+    }
 }
 
 /// Where the service gets its GPUs. Polled until one is found (see [`RETRY_FIRST`]).
@@ -190,6 +209,8 @@ pub struct Service {
     since_conflict_check: Duration,
     /// Conflicting tools seen running at the last check.
     running_conflicts: Vec<Conflict>,
+    /// What happened to the startup profile at this start, as `status` reports it.
+    startup_profile_status: StartupProfileStatus,
 }
 
 impl std::fmt::Debug for Service {
@@ -214,6 +235,7 @@ impl Service {
                 Some(Sentinel { profile: "<unreadable>".into(), armed_at_unix: 0, pid: 0 })
             }
         };
+        let startup_profile_status = StartupProfile::initial_status(opts.startup_profile.as_ref());
         let mut svc = Service {
             devices: Vec::new(),
             opts,
@@ -227,6 +249,7 @@ impl Service {
             conflicts: None,
             since_conflict_check: CONFLICT_RECHECK,
             running_conflicts: Vec::new(),
+            startup_profile_status,
         };
         svc.poll_devices();
         svc
@@ -268,6 +291,13 @@ impl Service {
         } else {
             self.acquire = Acquire::GaveUp;
             tracing::warn!("no controllable GPUs found; serving status only");
+            if let StartupProfileStatus::Pending { name } = &self.startup_profile_status {
+                self.startup_profile_status = StartupProfileStatus::Skipped {
+                    name: name.clone(),
+                    cause: SkipCause::NoGpu,
+                    reason: "no controllable GPU was found".into(),
+                };
+            }
         }
     }
 
@@ -339,20 +369,30 @@ impl Service {
     pub fn startup(&mut self) -> Result<Vec<ApplyReport>, String> {
         let profile = match &self.opts.startup_profile {
             None => return Ok(Vec::new()),
-            Some(StartupProfile::Rejected(reason)) => return Err(reason.clone()),
+            Some(StartupProfile::Rejected { reason, .. }) => return Err(reason.clone()),
             Some(StartupProfile::Trusted(p)) => p.clone(),
         };
-        if let Some(why) = self.writes_blocked() {
-            return Err(why);
+        let skipped = match (self.writes_blocked(), &self.tripped) {
+            (Some(why), _) => Some((SkipCause::WritesBlocked, why)),
+            (None, Some(t)) => Some((
+                SkipCause::CrashGuard,
+                format!(
+                    "crash guard tripped: profile {:?} did not survive its stability window last time. \
+                     Leaving GPUs at stock. Run `sol guard clear` once you've fixed the profile.",
+                    t.profile
+                ),
+            )),
+            (None, None) => None,
+        };
+        if let Some((cause, reason)) = skipped {
+            self.startup_profile_status =
+                StartupProfileStatus::Skipped { name: profile.name, cause, reason: reason.clone() };
+            return Err(reason);
         }
-        if let Some(t) = &self.tripped {
-            return Err(format!(
-                "crash guard tripped: profile {:?} did not survive its stability window last time. \
-                 Leaving GPUs at stock. Run `sol guard clear` once you've fixed the profile.",
-                t.profile
-            ));
-        }
-        Ok(self.apply(&profile, false))
+        let reports = self.apply(&profile, false);
+        let all_applied = !reports.is_empty() && reports.iter().all(ApplyReport::all_applied);
+        self.startup_profile_status = StartupProfileStatus::Applied { name: profile.name, all_applied };
+        Ok(reports)
     }
 
     pub fn handle(&mut self, req: Request) -> Response {
@@ -380,7 +420,13 @@ impl Service {
                         d.notices.insert(0, why.clone());
                     }
                 }
-                Response::Status { devices, guard: self.tripped.clone(), backends: self.backends.clone() }
+                Response::Status {
+                    devices,
+                    guard: self.tripped.clone(),
+                    backends: self.backends.clone(),
+                    startup_profile: self.startup_profile_status.clone(),
+                    policy_caps: PolicyCaps::from(&self.opts.policy),
+                }
             }
             Request::ApplyProfile { profile, allow_unverified } => match profile.validate() {
                 Err(e) => Response::Error { message: e.to_string() },

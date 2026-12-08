@@ -116,7 +116,10 @@ something invalid, or changeable by a standard user), the service still runs and
 refuses every write except `sol reset` and `sol fan auto`, and `sol status` says why. Until your
 GPU and driver are in the compatibility matrix, the startup profile's power, clock and fan
 settings (all but `mode = "auto"`) stay blocked unless the config sets `allow_unverified = true`,
-and the service log shows the profile as not fully applied. To try the service without touching
+and the service log shows the profile as not fully applied. `sol status` (and `sol --json status`)
+starts with the startup profile and what happened to it at this start (applied, applied in part,
+waiting for a GPU, skipped because the crash guard tripped, writes are blocked or no GPU was
+found, or rejected and why) and the policy caps in force. To try the service without touching
 your GPU, install with `--simulate 1`. For a console session instead, use `sol-service run` from
 an elevated terminal while the service isn't running; it takes `--config` too, plus `--tick-ms`,
 `--stability-secs`, `--log-level` and `--allow-unverified`, which win over the file.

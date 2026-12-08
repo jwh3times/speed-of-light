@@ -2,11 +2,43 @@
 
 use sol_core::device::{Capabilities, DeviceInfo, Telemetry};
 use sol_core::tuner::{ApplyReport, Outcome};
-use sol_ipc::{BackendState, BackendStatus, DeviceStatus, FanModeView};
+use sol_ipc::{BackendState, BackendStatus, DeviceStatus, FanModeView, PolicyCaps, StartupProfileStatus};
 use std::fmt::Display;
 
 fn opt<T: Display>(v: Option<T>) -> String {
     v.map_or_else(|| "n/a".into(), |v| v.to_string())
+}
+
+/// What the service did with its startup profile at this start.
+pub fn startup_profile_line(s: &StartupProfileStatus) -> String {
+    let what = match s {
+        StartupProfileStatus::None => "none".to_string(),
+        StartupProfileStatus::Pending { name } => format!("{name}, waiting for a GPU"),
+        StartupProfileStatus::Applied { name, all_applied: true } => format!("{name}, applied"),
+        StartupProfileStatus::Applied { name, all_applied: false } => {
+            format!("{name}, applied IN PART: not every item took (the service log has each)")
+        }
+        StartupProfileStatus::Skipped { name, reason, .. } => format!("{name}, SKIPPED: {reason}"),
+        StartupProfileStatus::Rejected { reason, .. } => format!("REJECTED: {reason}"),
+    };
+    format!("startup profile: {what}")
+}
+
+/// The policy caps in force, each or "uncapped", or "none" when nothing is capped.
+pub fn policy_caps_line(c: &PolicyCaps) -> String {
+    if *c == PolicyCaps::default() {
+        return "policy caps: none".into();
+    }
+    fn cap<T>(v: Option<T>, show: impl Fn(T) -> String) -> String {
+        v.map_or_else(|| "uncapped".into(), show)
+    }
+    let offset = |m| format!("±{m} MHz");
+    format!(
+        "policy caps: power {}, core offset {}, memory offset {}",
+        cap(c.max_power_percent, |p| format!("{p}%")),
+        cap(c.max_core_offset_mhz, offset),
+        cap(c.max_memory_offset_mhz, offset),
+    )
 }
 
 /// What the service is waiting for, or why it has no GPU. `None` when there is nothing to say.
@@ -115,4 +147,62 @@ pub fn report(r: &ApplyReport) -> String {
         s.push('\n');
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sol_ipc::{RejectCause, SkipCause};
+
+    #[test]
+    fn the_startup_profile_line_says_what_happened_to_it() {
+        for (state, line) in [
+            (StartupProfileStatus::None, "startup profile: none"),
+            (StartupProfileStatus::Pending { name: "oc".into() }, "startup profile: oc, waiting for a GPU"),
+            (
+                StartupProfileStatus::Applied { name: "oc".into(), all_applied: true },
+                "startup profile: oc, applied",
+            ),
+            (
+                StartupProfileStatus::Applied { name: "oc".into(), all_applied: false },
+                "startup profile: oc, applied IN PART: not every item took (the service log has each)",
+            ),
+            (
+                StartupProfileStatus::Skipped {
+                    name: "oc".into(),
+                    cause: SkipCause::CrashGuard,
+                    reason: "crash guard tripped".into(),
+                },
+                "startup profile: oc, SKIPPED: crash guard tripped",
+            ),
+            (
+                StartupProfileStatus::Rejected {
+                    cause: RejectCause::Unreadable,
+                    reason: "can't read it".into(),
+                },
+                "startup profile: REJECTED: can't read it",
+            ),
+        ] {
+            assert_eq!(startup_profile_line(&state), line);
+        }
+    }
+
+    #[test]
+    fn the_policy_caps_line_shows_each_cap_or_that_there_are_none() {
+        assert_eq!(policy_caps_line(&PolicyCaps::default()), "policy caps: none");
+        let caps = PolicyCaps {
+            max_power_percent: Some(95.0),
+            max_core_offset_mhz: None,
+            max_memory_offset_mhz: Some(400),
+        };
+        assert_eq!(
+            policy_caps_line(&caps),
+            "policy caps: power 95%, core offset uncapped, memory offset ±400 MHz"
+        );
+        let clocks_only = PolicyCaps { max_core_offset_mhz: Some(100), ..PolicyCaps::default() };
+        assert_eq!(
+            policy_caps_line(&clocks_only),
+            "policy caps: power uncapped, core offset ±100 MHz, memory offset uncapped"
+        );
+    }
 }
