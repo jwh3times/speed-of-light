@@ -1,0 +1,25 @@
+# PROTOTYPE for #22 (GUI stack decision). Throwaway: never merge, never build in CI.
+[package]
+name = "sol-gui-spike-tauri"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+# Not part of the repository's workspace.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+sol-ipc = { path = "../../../crates/sol-ipc" }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

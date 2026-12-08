@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE for #22: throwaway. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Speed of Light (Tauri spike)</title>
+  <style>
+    body { font-family: "Segoe UI", sans-serif; margin: 16px; }
+    pre { font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Speed of Light: Tauri spike</h1>
+  <button id="refresh" aria-label="Refresh status now">Refresh now</button>
+  <p id="updated" aria-live="polite">Waiting for the service…</p>
+  <pre id="status" aria-label="Service status"></pre>
+  <script>
+    const invoke = window.__TAURI__.core.invoke;
+    async function render() {
+      const s = await invoke("latest_status");
+      document.getElementById("status").textContent = s.json;
+      document.getElementById("updated").textContent = s.summary;
+    }
+    document.getElementById("refresh").addEventListener("click", render);
+    setInterval(render, 1000);
+    render().finally(() => invoke("ready"));
+  </script>
+</body>
+</html>

@@ -1,0 +1,366 @@
+{
+  "Summary": {
+    "Name": "winui",
+    "Exe": "C:\\dev\\speed-of-light\\prototypes\\gui-footprint\\winui\\bin\\x64\\Release\\net10.0-windows10.0.19041.0\\win-x64\\SolSpikeWinUI.exe",
+    "When": "2026-12-07T22:06:49.3505326-05:00",
+    "SettleSeconds": 300,
+    "ColdStartMs": 470,
+    "Open": {
+      "Samples": 7,
+      "GpuPercentMax": 0.0088,
+      "GpuNonZeroSamples": 7,
+      "GpuDedicatedMiBMax": 67.5,
+      "PrivateMiBMax": 147.9,
+      "PrivateMiBMean": 146.9,
+      "WorkingSetMiBMax": 132.9,
+      "ProcessesMax": 1.0
+    },
+    "OpenProcesses": "SolSpikeWinUI.exe(6536)",
+    "Hidden": {
+      "Samples": 40,
+      "GpuPercentMax": 0.0,
+      "GpuNonZeroSamples": 0,
+      "GpuDedicatedMiBMax": 67.4,
+      "PrivateMiBMax": 150.0,
+      "PrivateMiBMean": 149.6,
+      "WorkingSetMiBMax": 136.5,
+      "ProcessesMax": 1.0
+    },
+    "HiddenProcesses": "SolSpikeWinUI.exe(6536)",
+    "GateZeroGpu": true,
+    "GateMemory": false
+  },
+  "HiddenSamples": [
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.3,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.3,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.3,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 135.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.4,
+      "WorkingSetMiB": 136.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.5,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.5,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.5,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.6,
+      "WorkingSetMiB": 136.1
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.7,
+      "WorkingSetMiB": 136.3
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.7,
+      "WorkingSetMiB": 136.3
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.8,
+      "WorkingSetMiB": 136.3
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.8,
+      "WorkingSetMiB": 136.3
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.9,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.9,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.9,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.9,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 149.9,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 150.0,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 150.0,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 150.0,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 150.0,
+      "WorkingSetMiB": 136.4
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 150.0,
+      "WorkingSetMiB": 136.5
+    }
+  ],
+  "OpenSamples": [
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0079,
+      "GpuDedicatedMiB": 67.5,
+      "PrivateMiB": 147.6,
+      "WorkingSetMiB": 131.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0081,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 146.0,
+      "WorkingSetMiB": 130.5
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0078,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 146.4,
+      "WorkingSetMiB": 130.8
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0066,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 146.7,
+      "WorkingSetMiB": 131.0
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0078,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 146.6,
+      "WorkingSetMiB": 130.9
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0088,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 146.8,
+      "WorkingSetMiB": 131.2
+    },
+    {
+      "Processes": 1,
+      "GpuPercent": 0.0075,
+      "GpuDedicatedMiB": 67.4,
+      "PrivateMiB": 147.9,
+      "WorkingSetMiB": 132.9
+    }
+  ]
+}

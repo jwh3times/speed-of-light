@@ -1,0 +1,5 @@
+tauri/target/
+tauri/gen/
+winui/bin/
+winui/obj/
+results/*-ready.log

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PROTOTYPE for #22: throwaway. -->
+<Window
+    x:Class="SolSpikeWinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Speed of Light (WinUI spike)">
+    <ScrollViewer>
+        <StackPanel x:Name="Root" Padding="16" Spacing="8" Loaded="Root_Loaded">
+            <TextBlock Text="Speed of Light: WinUI spike" Style="{StaticResource TitleTextBlockStyle}" />
+            <Button x:Name="Refresh" Content="Refresh now" AutomationProperties.Name="Refresh status now" Click="Refresh_Click" />
+            <TextBlock x:Name="Updated" Text="Waiting for the service…" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="Status" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap"
+                       AutomationProperties.Name="Service status" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>
