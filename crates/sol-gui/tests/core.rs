@@ -1,0 +1,658 @@
+//! The GUI core against the real `Service` on simulated GPUs, over in-memory duplex streams served
+//! by `sol-ipc`'s `serve_connection`: the pipe's framing, with no pipe. No hardware.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use sol_core::backend::GpuDevice;
+use sol_core::compat::CompatMatrix;
+use sol_core::device::Telemetry;
+use sol_core::profile::Profile;
+use sol_core::sim::{SimConfig, SimulatedGpu};
+use sol_core::tuner::SafetyPolicy;
+use sol_core::units::Celsius;
+use sol_gui::{Connector, GuiCore, ServiceView, StartupProfileView, StartupState, Unreachable, View};
+use sol_ipc::framing::{Handler, serve_connection};
+use sol_ipc::{
+    BackendState, BackendStatus, DeviceStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause,
+    Request, Response, StartupProfileStatus,
+};
+use sol_service::backends::Opened;
+use sol_service::{Service, ServiceOptions, StartupProfile};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::DuplexStream;
+use tokio::task::JoinHandle;
+
+const SEC: Duration = Duration::from_secs(1);
+
+fn options(dir: &Path) -> ServiceOptions {
+    ServiceOptions {
+        state_dir: dir.to_path_buf(),
+        policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
+        startup_profile: None,
+        stability_window: Duration::from_secs(3600),
+        config_rejected: None,
+    }
+}
+
+/// The service a GUI talks to, and the simulated GPUs it owns.
+struct Running {
+    service: Arc<Mutex<Service>>,
+    gpus: Vec<SimulatedGpu>,
+}
+
+impl Running {
+    fn with(service: Service, gpus: Vec<SimulatedGpu>) -> Self {
+        Running { service: Arc::new(Mutex::new(service)), gpus }
+    }
+
+    fn new(dir: &Path, gpus: usize) -> Self {
+        let gpus: Vec<_> =
+            (0..gpus).map(|i| SimulatedGpu::with_id(SimConfig::default(), &format!("sim:{i}"))).collect();
+        let devices = gpus.iter().map(|g| Box::new(g.clone()) as Box<dyn GpuDevice>).collect();
+        Running::with(Service::with_devices(devices, options(dir), CompatMatrix::default()), gpus)
+    }
+
+    /// Advance the simulation and the service together.
+    fn run(&self, secs: u32) {
+        for _ in 0..secs {
+            for g in &self.gpus {
+                g.step(SEC);
+            }
+            self.service.lock().unwrap().tick(SEC);
+        }
+    }
+
+    fn handler(&self) -> Handler {
+        let svc = Arc::clone(&self.service);
+        Arc::new(move |req| svc.lock().unwrap().handle(req))
+    }
+}
+
+/// Reaches a handler over a fresh duplex stream per connection, the way the pipe gives each
+/// client its own instance. It can be taken down, which ends every open connection.
+#[derive(Clone)]
+struct Duplex {
+    handler: Handler,
+    down: Arc<Mutex<Option<Unreachable>>>,
+    connections: Arc<Mutex<Vec<JoinHandle<std::io::Result<()>>>>>,
+}
+
+impl Duplex {
+    fn to(handler: Handler) -> Self {
+        Duplex { handler, down: Arc::default(), connections: Arc::default() }
+    }
+
+    /// Nothing answers any more, for `why`: every open connection ends and new ones fail.
+    fn take_down(&self, why: Unreachable) {
+        *self.down.lock().unwrap() = Some(why);
+        for c in self.connections.lock().unwrap().drain(..) {
+            c.abort();
+        }
+    }
+
+    fn bring_up(&self) {
+        *self.down.lock().unwrap() = None;
+    }
+}
+
+impl Connector for Duplex {
+    type Stream = DuplexStream;
+
+    async fn connect(&self) -> Result<DuplexStream, Unreachable> {
+        if let Some(why) = self.down.lock().unwrap().clone() {
+            return Err(why);
+        }
+        let (client, server) = tokio::io::duplex(256 * 1024);
+        let served = tokio::spawn(serve_connection(server, Arc::clone(&self.handler)));
+        self.connections.lock().unwrap().push(served);
+        Ok(client)
+    }
+}
+
+fn gui(running: &Running) -> (GuiCore<Duplex>, Duplex) {
+    let link = Duplex::to(running.handler());
+    (GuiCore::new(link.clone()), link)
+}
+
+fn reading<'a>(view: &'a View, device: usize, label: &str) -> &'a str {
+    let d = &view.devices[device];
+    match d.readings.iter().find(|r| r.label == label) {
+        Some(r) => &r.value,
+        None => panic!("{} has no {label:?} reading: {:?}", d.name, d.readings),
+    }
+}
+
+#[tokio::test]
+async fn a_poll_shows_every_gpu_the_service_manages() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 2);
+    running.run(1);
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    assert!(view.controls_enabled, "{view:?}");
+    let ids: Vec<_> = view.devices.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["sim:0", "sim:1"]);
+    let temp = reading(&view, 0, "Temperature");
+    assert!(temp.ends_with("°C"), "{temp}");
+    assert_eq!(view.devices[0].fan_mode, "firmware control");
+    assert_eq!(view.devices[0].active_profile, "none");
+}
+
+#[tokio::test]
+async fn a_sensor_the_driver_doesnt_expose_is_na_never_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    running.gpus[0].with_faults(|f| f.temp_sensor_fails = true);
+    running.run(1);
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    assert_eq!(reading(&view, 0, "Temperature"), "n/a");
+    assert!(view.tooltip.contains("Simulated GPU: n/a"), "{}", view.tooltip);
+    // The sensors it does expose still read.
+    assert!(reading(&view, 0, "Core clock").ends_with("MHz"));
+}
+
+fn startup(view: &View) -> &StartupProfileView {
+    view.startup_profile.as_ref().expect("the service answered, so its startup profile is known")
+}
+
+fn sim(id: &str) -> SimulatedGpu {
+    SimulatedGpu::with_id(SimConfig::default(), id)
+}
+
+fn with_startup_profile(dir: &Path, startup: StartupProfile) -> Running {
+    let gpu = sim("sim:0");
+    let mut opts = options(dir);
+    opts.startup_profile = Some(startup);
+    let service = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
+    Running::with(service, vec![gpu])
+}
+
+#[tokio::test]
+async fn the_service_notices_are_shown_for_each_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    let why = "non-administrators can change it (BUILTIN\\Users)";
+    let running = with_startup_profile(
+        dir.path(),
+        StartupProfile::Rejected { cause: RejectCause::Untrusted, reason: why.into() },
+    );
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    let notices = &view.devices[0].notices;
+    assert!(
+        notices.iter().any(|n| n.starts_with("startup profile not applied") && n.contains(why)),
+        "{notices:?}"
+    );
+    assert_eq!(startup(&view).name, None);
+    assert_eq!(startup(&view).state, StartupState::Rejected);
+    assert_eq!(startup(&view).summary, format!("Not used at this start: {why}"));
+}
+
+#[tokio::test]
+async fn the_startup_profile_shows_its_name_and_what_the_service_did_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let quiet = Profile::from_toml("schema = 1\nname = \"quiet\"\n[power]\npercent = 90\n").unwrap();
+    let running = with_startup_profile(dir.path(), StartupProfile::Trusted(quiet));
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    assert_eq!(startup(&view).name.as_deref(), Some("quiet"));
+    assert_eq!(startup(&view).state, StartupState::Applied);
+    assert_eq!(startup(&view).summary, "Applied at this start.");
+    assert_eq!(view.devices[0].active_profile, "quiet");
+}
+
+#[tokio::test]
+async fn with_no_startup_profile_the_gpus_start_at_stock() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, _) = gui(&running);
+
+    let s = gui.poll().await.startup_profile.expect("the service answered");
+
+    assert_eq!(
+        (s.name, s.state, s.summary.as_str()),
+        (None, StartupState::None, "None set: the GPUs start at stock.")
+    );
+}
+
+/// A service whose crash guard tripped: its startup profile `oc` was applied at the last start,
+/// then the PC "crashed" inside the stability window (the service was dropped, never stopped).
+fn after_a_crash(dir: &Path) -> Running {
+    let oc = Profile::from_toml("schema = 1\nname = \"oc\"\n[clocks]\ncore_offset_mhz = 150\n").unwrap();
+    drop(with_startup_profile(dir, StartupProfile::Trusted(oc.clone())));
+    with_startup_profile(dir, StartupProfile::Trusted(oc))
+}
+
+#[tokio::test]
+async fn a_tripped_crash_guard_is_a_banner_naming_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = after_a_crash(dir.path());
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    let guard = view.guard.as_ref().expect("the crash guard tripped");
+    assert_eq!(guard.profile, "oc");
+    assert_eq!(
+        guard.message,
+        "The crash guard tripped: profile \"oc\" didn't survive its stability window, so it wasn't applied again."
+    );
+    // The line a screen reader hears when it changes.
+    assert_eq!(view.status_line, guard.message);
+    assert_eq!((startup(&view).name.as_deref(), startup(&view).state), (Some("oc"), StartupState::Skipped));
+    assert!(view.tooltip.contains("crash guard tripped"), "{}", view.tooltip);
+}
+
+#[tokio::test]
+async fn clear_resets_the_crash_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = after_a_crash(dir.path());
+    let (mut gui, _) = gui(&running);
+    assert!(gui.poll().await.guard.is_some());
+
+    let cleared = gui.clear_guard().await;
+
+    assert!(cleared.is_ok(), "{cleared:?}");
+    assert!(running.service.lock().unwrap().tripped().is_none());
+    let view = gui.poll().await;
+    assert_eq!(view.guard, None);
+    // The status describes this start: the skipped profile applies at the next one.
+    assert_eq!(startup(&view).state, StartupState::Skipped);
+}
+
+fn unreachable(view: &View) -> (&str, &str) {
+    match &view.service {
+        ServiceView::Unreachable { title, fix } => (title, fix),
+        other => panic!("expected the service to be unreachable, got {other:?}"),
+    }
+}
+
+/// With the service unreachable, the GUI shows why and its fix, shows no GPU, and disables every
+/// control.
+fn assert_unreachable(view: &View, title: &str, fix: &str) {
+    assert_eq!(unreachable(view), (title, fix));
+    assert!(!view.controls_enabled);
+    assert!(view.devices.is_empty(), "{:?}", view.devices);
+    assert_eq!(view.guard, None);
+    assert_eq!(view.tooltip, format!("Speed of Light\n{title}"));
+    assert_eq!(view.status_line, title);
+}
+
+#[tokio::test]
+async fn a_service_that_isnt_installed_says_so_with_its_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, link) = gui(&running);
+    link.take_down(Unreachable::NotInstalled);
+
+    assert_unreachable(
+        &gui.poll().await,
+        "The Speed of Light service isn't installed.",
+        "Install it: in the folder you unzipped, run `.\\sol-service.exe install` from a terminal opened with \"Run as administrator\".",
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_service_says_so_with_its_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, link) = gui(&running);
+    link.take_down(Unreachable::Stopped);
+
+    assert_unreachable(
+        &gui.poll().await,
+        "The Speed of Light service is installed but stopped.",
+        "Start it: run `sc start SpeedOfLight` from a terminal opened with \"Run as administrator\", or start \"Speed of Light\" in the Services app.",
+    );
+}
+
+#[tokio::test]
+async fn a_development_pipe_nothing_serves_names_the_console_session_to_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, link) = gui(&running);
+    link.take_down(Unreachable::NoConsoleSession { pipe: r"\\.\pipe\sol-dev".into() });
+
+    assert_unreachable(
+        &gui.poll().await,
+        r"Nothing is serving \\.\pipe\sol-dev.",
+        r"Start a console session on it: `sol-service run --pipe \\.\pipe\sol-dev`, with `--simulate 2` for simulated GPUs.",
+    );
+}
+
+#[tokio::test]
+async fn a_service_that_stops_mid_session_is_shown_stopped_then_reconnects_when_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    running.run(1);
+    let (mut gui, link) = gui(&running);
+    assert_eq!(gui.poll().await.devices.len(), 1);
+
+    link.take_down(Unreachable::Stopped);
+    let view = gui.poll().await;
+    assert_eq!(unreachable(&view).0, "The Speed of Light service is installed but stopped.");
+    assert!(!view.controls_enabled && view.devices.is_empty());
+
+    link.bring_up();
+    let view = gui.poll().await;
+    assert!(view.controls_enabled);
+    assert_eq!(view.devices.len(), 1);
+    assert!(matches!(view.service, ServiceView::Connected { .. }), "{:?}", view.service);
+}
+
+#[tokio::test]
+async fn clear_does_nothing_while_the_service_is_unreachable() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = after_a_crash(dir.path());
+    let (mut gui, link) = gui(&running);
+    link.take_down(Unreachable::Stopped);
+
+    assert_eq!(gui.clear_guard().await, Err("The Speed of Light service is installed but stopped.".into()));
+    assert!(running.service.lock().unwrap().tripped().is_some());
+}
+
+/// Answers the handshake the way a service that speaks protocol `speaks` does, and counts every
+/// other request.
+fn service_speaking(speaks: u32, others: Arc<AtomicUsize>) -> Handler {
+    Arc::new(move |req| match req {
+        Request::Hello { protocol } if protocol == speaks => {
+            Response::Hello { protocol: speaks, service_version: "0.3.0".into() }
+        }
+        Request::Hello { protocol } => {
+            Response::Error { message: format!("protocol {protocol} not supported; service speaks {speaks}") }
+        }
+        _ => {
+            others.fetch_add(1, Ordering::SeqCst);
+            Response::Error { message: "not this test's request".into() }
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_service_speaking_another_protocol_version_names_the_fix_and_gets_no_requests() {
+    let others = Arc::new(AtomicUsize::new(0));
+    let mut gui = GuiCore::new(Duplex::to(service_speaking(PROTOCOL_VERSION - 1, Arc::clone(&others))));
+
+    let view = gui.poll().await;
+
+    // The service's own words, as it sent them: the GUI doesn't read meaning out of prose.
+    let refusal =
+        format!("protocol {PROTOCOL_VERSION} not supported; service speaks {}", PROTOCOL_VERSION - 1);
+    assert_unreachable(
+        &view,
+        "The service and this GUI come from different releases.",
+        &format!(
+            "Install the service from the same release as this GUI: in this release's folder, run `.\\sol-service.exe install` from a terminal opened with \"Run as administrator\". (The service said: {refusal}.)"
+        ),
+    );
+    assert!(gui.clear_guard().await.is_err());
+    assert_eq!(others.load(Ordering::SeqCst), 0, "nothing but the handshake reached the service");
+}
+
+#[tokio::test]
+async fn a_service_that_answers_the_handshake_with_another_version_is_a_mismatch_too() {
+    let others = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&others);
+    let older = PROTOCOL_VERSION - 1;
+    // A service that answers any Hello, but with its own version.
+    let handler: Handler = Arc::new(move |req| match req {
+        Request::Hello { .. } => Response::Hello { protocol: older, service_version: "0.3.0".into() },
+        _ => {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Response::Error { message: "not this test's request".into() }
+        }
+    });
+    let mut gui = GuiCore::new(Duplex::to(handler));
+
+    let view = gui.poll().await;
+
+    assert_unreachable(
+        &view,
+        "The service and this GUI come from different releases.",
+        &format!(
+            "Install the service from the same release as this GUI: in this release's folder, run `.\\sol-service.exe install` from a terminal opened with \"Run as administrator\". (The service said: it speaks protocol {older}.)"
+        ),
+    );
+    assert_eq!(others.load(Ordering::SeqCst), 0, "nothing but the handshake reached the service");
+}
+
+/// A service that answers `Status` with `devices`, as it is: for states the simulator can't reach.
+fn service_reporting(devices: Vec<DeviceStatus>) -> Handler {
+    Arc::new(move |req| match req {
+        Request::Hello { protocol } => Response::Hello { protocol, service_version: "test".into() },
+        Request::Status => Response::Status {
+            devices: devices.clone(),
+            guard: None,
+            backends: Vec::new(),
+            startup_profile: StartupProfileStatus::None,
+            policy_caps: PolicyCaps::default(),
+        },
+        other => Response::Error { message: format!("not this test's request: {other:?}") },
+    })
+}
+
+fn device_status(telemetry: Option<Telemetry>, telemetry_error: Option<&str>) -> DeviceStatus {
+    DeviceStatus {
+        info: sim("sim:0").info().clone(),
+        capabilities: None,
+        telemetry,
+        telemetry_error: telemetry_error.map(Into::into),
+        fan_mode: FanModeView::Firmware,
+        active_profile: None,
+        notices: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_failed_read_hides_the_last_telemetry_rather_than_show_it_stale() {
+    // The service keeps the last good telemetry when a read fails for any reason but a lost GPU.
+    let last = Telemetry { gpu_temp: Some(Celsius(64.0)), ..Telemetry::default() };
+    let status = device_status(Some(last), Some("the driver timed out"));
+    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![status])));
+
+    let d = gui.poll().await.devices.remove(0);
+
+    assert!(d.readings.is_empty(), "{:?}", d.readings);
+    assert_eq!(d.telemetry_note.as_deref(), Some("Can't read its telemetry: the driver timed out"));
+    assert_eq!(d.limited_by, "n/a");
+}
+
+#[tokio::test]
+async fn a_gpu_nothing_limits_says_so() {
+    let free = Telemetry { gpu_temp: Some(Celsius(50.0)), limiters: Vec::new(), ..Telemetry::default() };
+    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![device_status(Some(free), None)])));
+
+    assert_eq!(gui.poll().await.devices[0].limited_by, "nothing");
+}
+
+#[tokio::test]
+async fn a_startup_profile_not_every_item_of_which_took_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = sim("sim:0");
+    let mut opts = options(dir.path());
+    // A policy cap below the profile's power limit: that item is refused at the start.
+    opts.policy.max_power_percent = Some(90.0);
+    opts.startup_profile = Some(StartupProfile::Trusted(
+        Profile::from_toml("schema = 1\nname = \"loud\"\n[power]\npercent = 95\n").unwrap(),
+    ));
+    let running = Running::with(
+        Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default()),
+        vec![gpu],
+    );
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    assert_eq!(startup(&view).state, StartupState::Applied);
+    assert_eq!(
+        startup(&view).summary,
+        "Applied in part at this start: not every item took. The service log has each item's outcome."
+    );
+}
+
+#[tokio::test]
+async fn the_connected_service_reports_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    assert_eq!(view.service, ServiceView::Connected { service_version: sol_service::VERSION.into() });
+    assert_eq!(view.status_line, "Connected to the service.");
+}
+
+#[tokio::test]
+async fn a_gpu_whose_telemetry_fails_says_why_and_shows_no_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 2);
+    running.run(1);
+    running.gpus[1].with_faults(|f| f.device_lost = true);
+    running.run(1);
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    let lost = &view.devices[1];
+    assert!(lost.readings.is_empty(), "{:?}", lost.readings);
+    assert_eq!(lost.limited_by, "n/a");
+    let note = lost.telemetry_note.as_deref().unwrap_or_default();
+    assert!(note.starts_with("Can't read its telemetry: "), "{note}");
+    assert_eq!(view.devices[0].telemetry_note, None);
+}
+
+#[tokio::test]
+async fn a_gpu_with_no_telemetry_yet_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    // No tick yet: the service has read no telemetry.
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, _) = gui(&running);
+
+    let d = gui.poll().await.devices.remove(0);
+
+    assert!(d.readings.is_empty());
+    assert_eq!((d.telemetry_note.as_deref(), d.limited_by.as_str()), (Some("No telemetry yet."), "n/a"));
+}
+
+#[tokio::test]
+async fn each_backends_state_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = sim("sim:0");
+    let source = {
+        let gpu = gpu.clone();
+        move || Opened {
+            devices: vec![Box::new(gpu.clone()) as Box<dyn GpuDevice>],
+            statuses: vec![
+                BackendStatus {
+                    backend: "nvidia-nvml".into(),
+                    status: BackendState::Ok,
+                    detail: "driver 591.44".into(),
+                    devices: 1,
+                },
+                BackendStatus {
+                    backend: "amd-adlx".into(),
+                    status: BackendState::NotPresent,
+                    detail: "no AMD driver".into(),
+                    devices: 0,
+                },
+            ],
+        }
+    };
+    let running =
+        Running::with(Service::new(source, options(dir.path()), CompatMatrix::default()), vec![gpu]);
+    let (mut gui, _) = gui(&running);
+
+    let backends = gui.poll().await.backends;
+
+    let shown: Vec<_> = backends
+        .iter()
+        .map(|b| (b.backend.as_str(), b.state.as_str(), b.detail.as_str(), b.devices))
+        .collect();
+    assert_eq!(
+        shown,
+        [("nvidia-nvml", "OK", "driver 591.44", 1), ("amd-adlx", "not present", "no AMD driver", 0)]
+    );
+}
+
+#[tokio::test]
+async fn performance_limiters_are_shown_as_reasons() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 2);
+    // Full load wants more than the default 320 W limit, so the second GPU is held at it.
+    running.gpus[1].set_load(1.0);
+    running.run(1);
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    assert_eq!(view.devices[0].limited_by, "idle");
+    assert_eq!(view.devices[1].limited_by, "power limit");
+}
+
+#[tokio::test]
+async fn the_tray_tooltip_has_each_gpus_temperature_and_fan_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 2);
+    running.run(1);
+    let (mut gui, _) = gui(&running);
+
+    let view = gui.poll().await;
+
+    let lines: Vec<_> = view.tooltip.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", view.tooltip);
+    assert_eq!(lines[0], "Speed of Light");
+    assert!(
+        lines[1].starts_with("Simulated GPU: ") && lines[1].ends_with("°C, firmware control"),
+        "{}",
+        lines[1]
+    );
+    assert!(lines[2].contains("°C, firmware control"), "{}", lines[2]);
+}
+
+#[tokio::test]
+async fn a_tooltip_too_long_for_windows_is_cut_with_an_ellipsis() {
+    let dir = tempfile::tempdir().unwrap();
+    // Windows shows at most 127 characters of a tray tooltip; six GPUs need more.
+    let running = Running::new(dir.path(), 6);
+    running.run(1);
+    let (mut gui, _) = gui(&running);
+
+    let tooltip = gui.poll().await.tooltip;
+
+    assert_eq!(tooltip.chars().count(), 127, "{tooltip}");
+    assert!(tooltip.ends_with('…'), "{tooltip}");
+}
+
+/// The tooltip for one GPU named `name`, before any telemetry: "Speed of Light", then
+/// "<name>: n/a, firmware control", which is 38 characters plus the name.
+async fn tooltip_for_a_gpu_named(name: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::with_id(SimConfig { name: name.into(), ..SimConfig::default() }, "sim:0");
+    let service =
+        Service::with_devices(vec![Box::new(gpu.clone())], options(dir.path()), CompatMatrix::default());
+    let running = Running::with(service, vec![gpu]);
+    let (mut gui, _) = gui(&running);
+    gui.poll().await.tooltip
+}
+
+#[tokio::test]
+async fn a_tooltip_of_exactly_127_characters_is_not_cut() {
+    let fits = tooltip_for_a_gpu_named(&"G".repeat(89)).await;
+    assert_eq!(fits.chars().count(), 127, "{fits}");
+    assert!(fits.ends_with("firmware control"), "{fits}");
+
+    let one_over = tooltip_for_a_gpu_named(&"G".repeat(90)).await;
+    assert_eq!(one_over.chars().count(), 127, "{one_over}");
+    assert!(one_over.ends_with('…'), "{one_over}");
+}

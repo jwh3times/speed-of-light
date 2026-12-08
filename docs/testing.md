@@ -38,6 +38,18 @@ GPU never reaches slowdown"), not implementation details.
 To add a fault, add a flag to `sim::Faults`, implement it in `SimulatedGpu`, and write a
 service test that asserts the safe outcome.
 
+`crates/sol-gui/tests/core.rs` runs the GUI core against the same real `Service` on
+`SimulatedGpu`, over in-memory duplex streams served by `sol-ipc`'s `serve_connection`: the
+pipe's framing, with no pipe, so it runs on any OS. A test connector can take the service down
+for a given reason, which ends every open connection. That covers the poll and what the
+dashboard and the tray tooltip show (`n/a` for a sensor the driver doesn't expose, limiters as
+reasons, notices, the startup profile and backends), the crash-guard banner and Clear, and the
+unreachable states: not installed, stopped, a development pipe nothing serves, a service that
+stops mid-session and comes back, and one that speaks another protocol version, which gets
+nothing but the handshake. The Tauri shell, the Windows connector and the frontend aren't
+automated: each GUI change carries a manual smoke checklist run against
+`sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`.
+
 ### Service acceptance run (manual, elevated, simulated GPUs)
 
 Some of the Windows service can't run in the hermetic suite: the Service Control Manager's stop

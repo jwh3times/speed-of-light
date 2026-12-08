@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Speed of Light</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Speed of Light</h1>
+    <p id="service-version" class="quiet"></p>
+  </header>
+  <main>
+    <!-- Announces changes to the service's state and the crash guard, never the readings. -->
+    <div id="announce" class="visually-hidden" role="status" aria-live="polite"></div>
+
+    <sol-service-banner></sol-service-banner>
+    <sol-guard-banner></sol-guard-banner>
+
+    <section aria-labelledby="gpus-heading">
+      <h2 id="gpus-heading">GPUs</h2>
+      <p id="no-gpus" class="quiet" hidden>The service has no GPU to show.</p>
+      <div id="gpus" class="gpus"></div>
+    </section>
+
+    <sol-startup-profile></sol-startup-profile>
+    <sol-backends></sol-backends>
+  </main>
+</body>
+</html>

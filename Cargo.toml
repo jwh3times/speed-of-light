@@ -8,10 +8,11 @@ members = [
     "crates/sol-ipc",
     "crates/sol-service",
     "crates/sol-cli",
+    "crates/sol-gui",
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false

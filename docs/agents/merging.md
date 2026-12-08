@@ -57,10 +57,10 @@ notice and skips `package`; the next merge's run releases and packages both.
 **Then the `package` job** builds each released tag on Windows from the tag itself and uploads
 `speed-of-light-v<x.y.z>-windows-x64.zip` and `SHA256SUMS.txt` to its Release. Confirm with
 `gh release view v<x.y.z> --json assets --jq '.assets[].name'`. Its "The binaries report the tag"
-step fails when `sol --version` or `sol-service --version` does not print the tag's version, which
-means the version stamping (`scripts/check-cargo-version.mjs --set`) did not reach the build. A
-failed `package` job leaves the Release without its zip: re-run that job; `--clobber` replaces any
-partial upload.
+step fails when `sol --version`, `sol-service --version` or `sol-gui --version` does not print the
+tag's version, which means the version stamping (`scripts/check-cargo-version.mjs --set`) did not
+reach the build. A failed `package` job leaves the Release without its zip: re-run that job;
+`--clobber` replaces any partial upload.
 
 **Tags are permanent.** The `Version tags` ruleset blocks updating or deleting any `refs/tags/v*`
 tag, with no bypass actor (`gh api repos/jwh3times/speed-of-light/rulesets/<id>`, the id from

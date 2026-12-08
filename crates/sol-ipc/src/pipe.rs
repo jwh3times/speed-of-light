@@ -74,10 +74,16 @@ pub async fn serve(name: &str, handler: Handler, mut shutdown: watch::Receiver<b
 
 /// Connect to the service, waiting briefly if every pipe instance is busy.
 pub async fn connect(name: &str) -> io::Result<Client<NamedPipeClient>> {
+    open(name).await.map(Client::new)
+}
+
+/// Open the pipe, waiting briefly if every instance is busy: the stream [`connect`] wraps, for a
+/// client that builds its own [`Client`].
+pub async fn open(name: &str) -> io::Result<NamedPipeClient> {
     let mut waited = Duration::ZERO;
     loop {
         match ClientOptions::new().open(name) {
-            Ok(c) => return Ok(Client::new(c)),
+            Ok(c) => return Ok(c),
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && waited < Duration::from_secs(2) => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 waited += Duration::from_millis(50);

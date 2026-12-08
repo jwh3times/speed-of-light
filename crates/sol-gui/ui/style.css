@@ -1,0 +1,215 @@
+/* The system's light or dark theme, and its forced colours (high contrast). System colours
+   (Canvas, CanvasText, ...) follow the theme by themselves; the accents below pick a pair. */
+
+:root {
+  color-scheme: light dark;
+  --muted: color-mix(in srgb, CanvasText 68%, Canvas);
+  --line: color-mix(in srgb, CanvasText 18%, Canvas);
+  --card: color-mix(in srgb, CanvasText 4%, Canvas);
+  --error-bg: #fde7e9;
+  --error-line: #c42b1c;
+  --warning-bg: #fff4ce;
+  --warning-line: #9d5d00;
+  --focus: #005fb8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --error-bg: #442726;
+    --error-line: #ff99a4;
+    --warning-bg: #433519;
+    --warning-line: #fce100;
+    --focus: #99ebff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+header,
+main {
+  padding: 0 20px;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+h1 {
+  font-size: 20px;
+  margin: 14px 0;
+}
+
+h2 {
+  font-size: 16px;
+  margin: 20px 0 8px;
+}
+
+h3 {
+  font-size: 15px;
+  margin: 0;
+}
+
+h4 {
+  font-size: 13px;
+  margin: 12px 0 4px;
+}
+
+.quiet {
+  color: var(--muted);
+  margin: 2px 0 8px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.banner {
+  display: block;
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: 4px;
+}
+
+.banner-error {
+  background: var(--error-bg);
+  border-color: var(--error-line);
+}
+
+.banner-warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-line);
+}
+
+.banner-title {
+  font-weight: 600;
+  margin: 0;
+}
+
+.banner-fix {
+  margin: 6px 0 0;
+  user-select: text;
+}
+
+.banner-fix:empty {
+  display: none;
+}
+
+code {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 0.95em;
+  padding: 0 3px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  user-select: all;
+}
+
+button {
+  font: inherit;
+  margin-top: 10px;
+  padding: 5px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: ButtonFace;
+  color: ButtonText;
+}
+
+button:disabled {
+  color: GrayText;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.gpus {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.gpu {
+  display: block;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.pairs {
+  margin: 6px 0 0;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(9em, 12em) 1fr;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.pair dt {
+  color: var(--muted);
+}
+
+.pair dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.readings {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.notices {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+sol-startup-profile,
+sol-backends {
+  display: block;
+  padding-bottom: 8px;
+}
+
+/* High contrast: the system picks every colour. Borders stay, so the structure does too. */
+@media (forced-colors: active) {
+  .banner,
+  .gpu,
+  button {
+    border-color: CanvasText;
+  }
+
+  .quiet,
+  .pair dt {
+    color: CanvasText;
+  }
+
+  :focus-visible {
+    outline-color: Highlight;
+  }
+}
