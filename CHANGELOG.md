@@ -15,6 +15,21 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.3.11] - 2026-12-07
+
+### Changed
+
+- The GUI will be a Tauri app (ADR 0004). A footprint spike, judged on gates set before measuring,
+  found Tauri at about 6 MiB and zero GPU use with its window closed, against about 150 MiB for
+  WinUI 3. The ADR also sets the constraints the GUI's spec inherits. The roadmap and the PRD mark
+  the decision made, and the glossary defines the GUI.
+
+## [0.3.10] - 2026-12-07
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#58)
+
 ## [0.3.9] - 2026-12-07
 
 ### Changed
