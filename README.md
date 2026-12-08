@@ -38,7 +38,7 @@ them. Speed of Light competes on **trust**:
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile | Hotkeys, per-game profiles |
 | Overlay | n/a | PresentMon frame metrics, RTSS integration, native overlay |
-| Interfaces | `sol` CLI, JSON-lines IPC | GUI (tray app) |
+| Interfaces | `sol` CLI, JSON-lines IPC | GUI, in the system tray |
 | Vendors | NVIDIA (NVML) | AMD (ADLX), Intel (IGCL) |
 
 ## Quick start
