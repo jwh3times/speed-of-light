@@ -10,7 +10,8 @@ safe default that replaces MSI Afterburner.**
 > installs as a Windows service. Power limit,
 > clock offset and fan control are implemented and tested against a simulated GPU, but they
 > haven't been verified on any driver yet, so they stay blocked unless you opt in with
-> `--allow-unverified`. There's no GUI or in-game overlay yet.
+> `--allow-unverified`. The tray GUI (`sol-gui`) shows a read-only dashboard; tuning from it,
+> and an in-game overlay, are still to come.
 > See the [PRD](docs/PRD.md) and [ROADMAP](ROADMAP.md).
 
 ## Why
@@ -38,7 +39,7 @@ them. Speed of Light competes on **trust**:
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile | Hotkeys, per-game profiles |
 | Overlay | n/a | PresentMon frame metrics, RTSS integration, native overlay |
-| Interfaces | `sol` CLI, JSON-lines IPC | GUI, in the system tray |
+| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a read-only dashboard | Tuning, fan curves and profiles in the GUI |
 | Vendors | NVIDIA (NVML) | AMD (ADLX), Intel (IGCL) |
 
 ## Quick start
@@ -50,7 +51,7 @@ so there's nothing else to install.
 
 Every merge to `main` is a release. Each [GitHub Release](https://github.com/jwh3times/speed-of-light/releases)
 has `speed-of-light-v<version>-windows-x64.zip`, built by CI from that release's tagged commit,
-and a `SHA256SUMS.txt` beside it. The zip holds `sol.exe`, `sol-service.exe`,
+and a `SHA256SUMS.txt` beside it. The zip holds `sol.exe`, `sol-service.exe`, `sol-gui.exe`,
 `examples\profiles\`, `examples\config.toml`, this README, the license, `SECURITY.md` and the
 release notes.
 
@@ -88,6 +89,30 @@ sol apply --allow-unverified examples\profiles\quiet-curve.toml
 sol watch
 sol reset
 ```
+
+### The GUI
+
+`sol-gui` is a tray client for the service. It needs nothing installed beyond the WebView2
+runtime, which Windows 11 and most Windows 10 machines already have. Like `sol`, it is an
+ordinary unelevated client: it never runs a service of its own and never touches the GPU, and
+quitting it changes nothing the service is doing.
+
+```powershell
+sol-gui                                         # talks to the installed service
+sol-gui --pipe \\.\pipe\sol-dev                 # or to a console session:
+sol-service run --simulate 2 --pipe \\.\pipe\sol-dev
+```
+
+It lives in the system tray: the tooltip shows each GPU's temperature and fan mode, and the
+menu has **Open** and **Quit**. Closing the window leaves it in the tray, using no GPU and a few
+MiB of memory, and launching it again opens the window it already has. The dashboard shows each
+GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
+its fan mode and active profile, and the service's notices. It also shows the startup profile
+and what the service did with it, each backend's state, and a tripped crash guard as a banner
+with **Clear**. When the service isn't installed, is stopped, or comes from a different release,
+the GUI says which and shows the command that fixes it, and its controls stay disabled. It
+follows the system's light or dark theme and high-contrast colours. Tuning, fan curves and
+profiles come to the GUI next ([#23](https://github.com/jwh3times/speed-of-light/issues/23)).
 
 To control a real GPU, install the service from an **elevated** terminal. Close Afterburner,
 Fan Control and other tuning tools first: two tools driving the same fans fight each other.
@@ -177,6 +202,7 @@ sol CLI / GUI / scripts ──JSON lines over a named pipe──► sol-service 
 | [`sol-ipc`](crates/sol-ipc) | Versioned protocol over a locked-down named pipe |
 | [`sol-service`](crates/sol-service) | Owns the hardware: control loop, watchdogs, IPC server |
 | [`sol-cli`](crates/sol-cli) | The `sol` command |
+| [`sol-gui`](crates/sol-gui) | The tray client: a Tauri shell over a tested, transport-free core, with a plain HTML, CSS and JavaScript frontend embedded at build time |
 
 Documentation:
 

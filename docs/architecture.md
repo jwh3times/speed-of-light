@@ -4,7 +4,7 @@
 
 ```
   sol (CLI)  ─┐                         ┌─ sol-nvidia  ── nvml.dll
-  GUI (later) ├─ JSON lines over ──► sol-service ── sol-core ─┼─ sol-amd     ── (ADLX, planned)
+  sol-gui    ├─ JSON lines over ──► sol-service ── sol-core ─┼─ sol-amd     ── (ADLX, planned)
   scripts    ─┘  \\.\pipe\speed-of-light      (elevated)       └─ sol-intel   ── (IGCL, planned)
 ```
 
@@ -28,9 +28,31 @@
     clearing the crash guard doesn't apply a skipped profile until the service starts again.
     Clients learn both from the service, never from its files (protocol 3,
     [ADR 0004](adr/0004-the-gui-is-tauri.md)).
-- **Clients** (`sol`, a future GUI, Stream Deck plugins, scripts) talk to the service over a
+- **Clients** (`sol`, `sol-gui`, Stream Deck plugins, scripts) talk to the service over a
   named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
   `selftest` (evidence gathering).
+- **`sol-gui`** is the tray client, an unelevated Tauri app ([ADR 0004](adr/0004-the-gui-is-tauri.md)),
+  in three layers:
+  - **The GUI core** (`GuiCore`), the only layer with logic. It is transport-free: it owns a
+    `sol-ipc` `Client` over whatever stream a `Connector` opens, and turns each `Status` into a
+    `View` whose every value is already words, with `n/a` for a sensor the driver doesn't
+    expose. Its tests drive it against the real `Service` on simulated GPUs over in-memory
+    streams served by `serve_connection`.
+  - **The Windows connector** (`pipe`), which opens the pipe and, when nothing answers, asks
+    the Service Control Manager whether the service is missing, stopped, starting or stopping.
+    A custom `--pipe` is a console session's, so it is never looked up. A service that answers
+    the handshake with another protocol version gets nothing else. In every unreachable state
+    the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
+  - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
+    mode, its menu Open and Quit), one window, single-instance handover and two commands
+    (`view`, `clear_guard`). It polls `Status` once a second from start to quit, window open or
+    not; nothing is streamed. The window reads the latest view from the shell, so it never
+    waits on the pipe. Closing the window destroys its webview and the GUI stays in the tray;
+    a second launch opens the first instance's window.
+  - **The frontend** (`crates/sol-gui/ui/`): plain HTML, CSS and JavaScript web components with
+    no build step, embedded at compile time ([ADR 0005](adr/0005-the-gui-frontend-has-no-build-step.md)).
+    It only presents: it follows the system's light or dark theme and forced colours, and
+    announces only changes to the service's state and the crash guard, never the readings.
 - Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
   while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 

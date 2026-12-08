@@ -161,13 +161,14 @@ jobs:
           cargo update --workspace
           git diff --stat
 
+      # sol-gui embeds its frontend at compile time (ADR 0005): nothing but Rust is needed.
       - name: Build
-        run: cargo build --release --locked -p sol-cli -p sol-service
+        run: cargo build --release --locked -p sol-cli -p sol-service -p sol-gui
 
       - name: The binaries report the tag
         shell: bash
         run: |
-          for bin in sol sol-service; do
+          for bin in sol sol-service sol-gui; do
             out=$("./target/release/${bin}.exe" --version)
             echo "$out"
             [ "$out" = "${bin} ${TAG#v}" ] || { echo "::error::${bin} reports '${out}', not ${TAG#v}"; exit 1; }
@@ -180,7 +181,7 @@ jobs:
           $name = "speed-of-light-$env:TAG-windows-x64"
           $dir = "dist/$name"
           New-Item -ItemType Directory -Force "$dir/examples/profiles" | Out-Null
-          Copy-Item target/release/sol.exe, target/release/sol-service.exe, README.md, LICENSE, SECURITY.md $dir
+          Copy-Item target/release/sol.exe, target/release/sol-service.exe, target/release/sol-gui.exe, README.md, LICENSE, SECURITY.md $dir
           Copy-Item examples/profiles/*.toml "$dir/examples/profiles"
           Copy-Item examples/config.toml "$dir/examples"
           gh release view $env:TAG --json body --jq .body | Set-Content -Encoding utf8NoBOM "$dir/RELEASE-NOTES.md"

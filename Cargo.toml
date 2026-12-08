@@ -8,6 +8,7 @@ members = [
     "crates/sol-ipc",
     "crates/sol-service",
     "crates/sol-cli",
+    "crates/sol-gui",
 ]
 
 [workspace.package]

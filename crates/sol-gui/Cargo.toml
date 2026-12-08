@@ -1,0 +1,44 @@
+[package]
+name = "sol-gui"
+description = "The Speed of Light tray client: a dashboard over the service's protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "sol_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sol-gui"
+path = "src/main.rs"
+
+[dependencies]
+sol-core.workspace = true
+sol-ipc.workspace = true
+# Only for the service's registration (its name, for the fixes the GUI shows) and, on Windows,
+# whether it is installed. The GUI never runs a `Service` of its own.
+sol-service = { path = "../sol-service" }
+serde.workspace = true
+tokio.workspace = true
+
+# The window and the tray are Windows-only for now (#60): the GUI core and its tests build anywhere.
+[target.'cfg(windows)'.dependencies]
+clap.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+# Only to show a startup failure: the window subsystem has no console to print it to.
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
