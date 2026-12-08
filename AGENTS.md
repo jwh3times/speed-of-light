@@ -62,6 +62,10 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `registration` (the service's registration as data), `trust` (the state folder's ACL),
   `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
+- `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
+  `view`, `connection`) is transport-free and tested in `tests/core.rs`; `pipe` is the Windows
+  connector, `main.rs` the thin Tauri shell, and `ui/` the no-build-step frontend (ADR 0005),
+  which only presents.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.
