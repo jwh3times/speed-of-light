@@ -13,6 +13,8 @@ pub mod conflicts;
 pub mod host;
 pub mod registration;
 #[cfg(windows)]
+pub mod startup_profile;
+#[cfg(windows)]
 pub mod trust;
 #[cfg(windows)]
 pub mod winsvc;

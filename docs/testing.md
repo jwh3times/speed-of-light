@@ -18,7 +18,9 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   this version and earlier ones), the service config (strict parsing, ranges and defaults, and
   loading a missing, invalid or untrusted file), the console's flags winning over the config,
   which backend states are retried, the rule behind `run`'s refusal while the installed service
-  owns the GPUs, and the startup-profile trust check against real ACLs on temporary files.
+  owns the GPUs, the startup-profile trust check against real ACLs on temporary files, and
+  staging a startup profile in a temporary state folder (a good file stored where only
+  administrators can change it, a missing or invalid one changing nothing, clearing).
 - `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
   unserved pipe name), and that its text output through a pipe is UTF-8. Unit tests in
   `format.rs` pin the text `sol status` prints for the startup profile and the policy caps.
@@ -67,7 +69,8 @@ service runs, and `sol`'s "not installed / stopped" message. Those are checked b
 elevated terminal with `sol-service install --simulate 1`, so no real GPU is touched: `sol
 status`, kill the process and see Windows restart it (`sol status` answers again, and the log has
 a second `service started`), check that `sol-service run` refuses while it runs, stop and start it
-from the Services console, check the folder's owner and ACL and the log files,
+from the Services console, check the folder's owner and ACL and the log files, change and clear
+the startup profile with `sol-service set-startup-profile` (a bad file changing nothing),
 `sol-service uninstall`, then check `sol`'s "not installed" message. The steps are on the wiki
 page [Service-Acceptance-Run-2026-11-26](https://github.com/jwh3times/speed-of-light/wiki/Service-Acceptance-Run-2026-11-26);
 the first run passed every step (#35).

@@ -145,8 +145,11 @@ sol-service uninstall                 # --purge also deletes the logs and crash 
 The service starts at boot and Windows restarts it within seconds if it dies. Each start hands
 the fans back to firmware control before anything else. It runs from a copy in
 `%ProgramFiles%\SpeedOfLight`. Its service config and startup profile are copies kept in
-`%ProgramData%\SpeedOfLight` (with the logs), so to change either, edit your file and run
-`install` again.
+`%ProgramData%\SpeedOfLight` (with the logs), so editing your file changes nothing by itself. To
+change the service config, run `install` again. To change or remove the startup profile without
+reinstalling, run `sol-service set-startup-profile <file>` or `sol-service set-startup-profile
+--clear`, elevated: it checks the file as `install` does, a bad one changes nothing, and the new
+profile applies when the service next starts.
 
 The service config (`examples\config.toml` shows every key) holds your policy caps (the highest
 power limit and clock offsets the service will ever apply, whoever asks), the tick rate, the
