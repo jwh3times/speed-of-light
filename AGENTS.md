@@ -31,7 +31,7 @@ cargo run -p sol-cli -- status                      # talk to it
 In Git Bash, backslashes in `\\.\pipe\...` get mangled. Pass a custom `--pipe` from PowerShell,
 or leave the default.
 
-The repository scripts need only Node 22 (`.nvmrc`), with nothing to install. CI's `agents` and
+The repository scripts need only Node 26 (`.nvmrc`), with nothing to install. CI's `agents` and
 `changelog` jobs run them:
 
 ```bash
