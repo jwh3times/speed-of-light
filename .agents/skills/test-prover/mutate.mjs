@@ -10,7 +10,7 @@
 //   node .agents/skills/test-prover/mutate.mjs revert   --root <scratch> --base <ref> --file <path> ... --command "<test command>" [run options]
 //   node .agents/skills/test-prover/mutate.mjs teardown --root <scratch>
 //
-//   run options: [--cwd <dir inside the scratch>] [--timeout <seconds>] [--zero-match <text> ...] [--count <regex> ...]
+//   run options: [--cwd <dir inside the scratch, or . for its top>] [--timeout <seconds>] [--zero-match <text> ...] [--count <regex> ...]
 //
 // `setup` adds a detached worktree at the checkout's HEAD under the system's temporary folder, copies
 // the checkout's uncommitted work into it byte for byte (changed, added and untracked files; deleted
@@ -665,10 +665,12 @@ function realParent(absolute) {
 }
 
 // The path inside the worktree, refusing one that leaves it, reaches into .git, or passes through a
-// folder `setup` linked from the checkout (which would write the checkout's own copy).
-function inside(root, file, { links = [], real = true } = {}) {
+// folder `setup` linked from the checkout (which would write the checkout's own copy). The worktree's
+// top is refused as a file, and accepted as a folder (`top`), where a root-level suite runs.
+function inside(root, file, { links = [], real = true, top = false } = {}) {
   const absolute = path.resolve(root, file);
   const relative = path.relative(root, absolute);
+  if (!relative && top) return { absolute: root, relative: "" };
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new MutateError(`${file} is not inside the worktree`);
   }
@@ -843,7 +845,7 @@ async function withChanges(changes, run) {
 }
 
 async function runAndRead(scratch, options) {
-  const cwd = options.cwd ? inside(scratch.root, options.cwd, { links: scratch.links }).absolute : scratch.root;
+  const cwd = options.cwd ? inside(scratch.root, options.cwd, { links: scratch.links, top: true }).absolute : scratch.root;
   const ran = await runShell(options.run, { cwd, timeoutMs: options.timeoutMs });
   const seen = detect(ran.output, { zeroMatch: options.zeroMatch, count: options.count });
   // A run that rewrote the checkout's dependencies proves nothing, and has broken the checkout.
