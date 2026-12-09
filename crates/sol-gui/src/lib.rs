@@ -12,6 +12,7 @@
 
 mod connection;
 mod core;
+mod fans;
 #[cfg(windows)]
 pub mod pipe;
 mod results;
@@ -21,6 +22,10 @@ mod view;
 
 pub use connection::{Connector, Unreachable};
 pub use core::GuiCore;
+pub use fans::{
+    Critical, CurveView, FanControl, FanModeChoice, FanTuningField, FixedDuty, Floor, Marker, ModeOption,
+    PointView, TuningFieldView,
+};
 pub use results::{DeviceResultView, ItemView, OutcomeKind, ResultView};
 pub use store::ProfileFile;
 pub use tuning::{

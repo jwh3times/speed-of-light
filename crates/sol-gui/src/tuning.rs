@@ -1,11 +1,12 @@
 //! The tuning panel: drafts of named profiles, the bounds each control stops at, and what the
 //! panel shows. Every value is already words or numbers to place (ADR 0005).
 
+use crate::fans::{FanControl, FanMemory};
 use crate::results::{ApplyResult, ResultView};
 use crate::store::ProfileFile;
 use serde::{Deserialize, Serialize};
 use sol_core::device::{Capabilities, ClockDomain, DeviceId, DeviceInfo};
-use sol_core::profile::{FanSetting, PowerSetting, Profile};
+use sol_core::profile::{PowerSetting, Profile};
 use sol_ipc::{DeviceStatus, PolicyCaps};
 
 /// How the power limit is set: as a percentage of the card's stock limit, or in watts (TUN-1).
@@ -26,6 +27,8 @@ pub(crate) struct Draft {
     pub saved: Option<Profile>,
     /// The power limit's unit while it isn't set, so the slider keeps the one the user chose.
     pub unit: PowerUnit,
+    /// The fan settings the draft had before its fan mode last switched away from them.
+    pub fan_memory: FanMemory,
 }
 
 impl Draft {
@@ -152,8 +155,8 @@ pub struct DraftView {
     pub power: PowerControl,
     pub core_offset: OffsetControl,
     pub memory_offset: OffsetControl,
-    /// What it does with the fans. This panel doesn't change it.
-    pub fans: String,
+    /// The fans: their mode, and the curve editor (FAN-1).
+    pub fan: FanControl,
 }
 
 /// The power limit's slider (TUN-1), bounded by the driver's range and the policy cap (TUN-4).
@@ -399,7 +402,7 @@ impl TuningView {
                     current: tuning.current == Some(index),
                 })
                 .collect(),
-            draft: tuning.draft().map(|d| DraftView::build(d, devices, policy)),
+            draft: tuning.draft().map(|d| DraftView::build(d, devices, policy, tuning.selected.as_ref())),
             question: tuning.question.as_ref().map(QuestionView::from_question),
             result: tuning.result.as_ref().map(ApplyResult::view),
         }
@@ -407,7 +410,12 @@ impl TuningView {
 }
 
 impl DraftView {
-    fn build(draft: &Draft, devices: Option<&[DeviceStatus]>, policy: &PolicyCaps) -> Self {
+    fn build(
+        draft: &Draft,
+        devices: Option<&[DeviceStatus]>,
+        policy: &PolicyCaps,
+        selected: Option<&DeviceId>,
+    ) -> Self {
         let p = &draft.profile;
         let matched = devices.map(|all| matching(p, all));
         let several = matched.as_ref().is_some_and(|m| m.len() > 1);
@@ -439,7 +447,7 @@ impl DraftView {
                 "memory offset",
                 policy.max_memory_offset_mhz,
             ),
-            fans: fans(p.fan.as_ref()),
+            fan: FanControl::build(draft, matched_ref, selected),
         }
     }
 }
@@ -534,15 +542,6 @@ fn applies_to(p: &Profile, devices: &[DeviceStatus]) -> String {
         },
         (None, Some(needle)) => format!("Every GPU whose name contains \"{needle}\""),
         (None, None) => "Every GPU".into(),
-    }
-}
-
-fn fans(f: Option<&FanSetting>) -> String {
-    match f {
-        None => "Not set: applying it leaves the fans as they are.".into(),
-        Some(FanSetting::Auto) => "Firmware control.".into(),
-        Some(FanSetting::Fixed { duty }) => format!("Fixed at {duty}."),
-        Some(FanSetting::Curve { points, .. }) => format!("A curve of {} points.", points.len()),
     }
 }
 

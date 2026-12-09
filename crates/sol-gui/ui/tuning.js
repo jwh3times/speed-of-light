@@ -6,26 +6,8 @@
 // Controls are updated in place, and a control the user is in is never overwritten by the poll,
 // so a drag or a half-typed number survives it.
 
-import { el, setText, uniqueId } from "./components.js";
-
-/** Ask app.js to run a core command, from any element in the page. */
-function command(from, name, args = {}) {
-  from.dispatchEvent(new CustomEvent("command", { bubbles: true, detail: { name, args } }));
-}
-
-function button(text, onClick) {
-  const b = el("button", "", text);
-  b.type = "button";
-  b.addEventListener("click", onClick);
-  return b;
-}
-
-/** Set an input's value, unless the user is in it. */
-function setValue(input, value) {
-  if (document.activeElement === input) return;
-  const text = String(value);
-  if (input.value !== text) input.value = text;
-}
+import { button, command, el, setText, setValue, uniqueId } from "./components.js";
+import { FanEditor } from "./fan.js";
 
 /** One slider with its number box: the power limit, or a clock offset. */
 class Slider {
@@ -180,7 +162,7 @@ class TuningPanel extends HTMLElement {
       unitLabel: "MHz",
       onSet: (mhz) => command(this, "set_offset", { domain: "memory", mhz }),
     });
-    this.fans = el("p");
+    this.fans = new FanEditor(this);
     const actions = el("div", "actions");
     this.apply = button("Apply", () => command(this, "apply"));
     this.save = button("Save", () => command(this, "save"));
@@ -194,7 +176,7 @@ class TuningPanel extends HTMLElement {
       this.power.root,
       this.core.root,
       this.memory.root,
-      this.fans,
+      this.fans.root,
       actions,
     );
 
@@ -220,7 +202,7 @@ class TuningPanel extends HTMLElement {
     this.power.update(d.power, enabled, d.power.unit === "watts" ? "W" : "%");
     this.core.update(d.core_offset, enabled);
     this.memory.update(d.memory_offset, enabled);
-    setText(this.fans, `Fans: ${d.fans}`);
+    this.fans.update(d.fan, enabled);
     this.apply.disabled = !enabled;
     this.save.disabled = false;
   }

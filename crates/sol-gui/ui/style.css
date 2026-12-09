@@ -329,6 +329,108 @@ label.inline {
   gap: 8px;
 }
 
+/* The fan-curve editor: hand-written SVG, coloured only from here. */
+.fan-chart {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  margin: 8px 0 4px;
+  touch-action: none;
+  user-select: none;
+}
+
+.fan-chart [hidden] {
+  display: none;
+}
+
+.fan-gridline {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.fan-axis,
+.fan-band-label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.fan-critical {
+  fill: var(--error-line);
+  fill-opacity: 0.14;
+}
+
+.fan-floor {
+  fill: var(--muted);
+  fill-opacity: 0.14;
+}
+
+.fan-floor-line {
+  stroke: var(--muted);
+  stroke-dasharray: 4 3;
+}
+
+.fan-plot {
+  fill: transparent;
+  cursor: crosshair;
+}
+
+.fan-line {
+  fill: none;
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+.fan-point {
+  fill: Canvas;
+  stroke: var(--focus);
+  stroke-width: 2;
+  cursor: grab;
+}
+
+.fan-point-raised {
+  stroke-dasharray: 3 2;
+}
+
+.fan-point-selected {
+  fill: var(--focus);
+}
+
+.fan-point:focus {
+  outline: none;
+}
+
+.fan-point:focus-visible {
+  stroke: CanvasText;
+  stroke-width: 3;
+}
+
+.fan-marker-line {
+  stroke: var(--warning-line);
+  stroke-dasharray: 2 3;
+}
+
+.fan-marker {
+  fill: var(--warning-line);
+}
+
+.fan-advanced {
+  margin: 8px 0 0;
+}
+
+.fan-advanced summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.fan-field {
+  margin: 6px 0 0;
+}
+
+.fan-field label {
+  min-width: 13em;
+}
+
 /* An apply's result, item by item (GUI-3). */
 .result {
   display: block;
@@ -411,5 +513,42 @@ dialog h2 {
 
   :focus-visible {
     outline-color: Highlight;
+  }
+
+  /* The browser doesn't force an SVG's colours: pick system ones. */
+  .fan-gridline,
+  .fan-floor-line {
+    stroke: GrayText;
+  }
+
+  .fan-axis,
+  .fan-band-label {
+    fill: CanvasText;
+  }
+
+  .fan-critical,
+  .fan-floor {
+    fill: GrayText;
+    fill-opacity: 0.35;
+  }
+
+  .fan-line {
+    stroke: CanvasText;
+  }
+
+  .fan-point {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .fan-point-selected,
+  .fan-point:focus-visible,
+  .fan-marker,
+  .fan-marker-line {
+    stroke: Highlight;
+  }
+
+  .fan-marker {
+    fill: Highlight;
   }
 }
