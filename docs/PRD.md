@@ -160,8 +160,8 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 | ID | Requirement | Pri | Status |
 | --- | --- | --- | --- |
 | GUI-1 | Thin client over IPC that runs unelevated | P0 | Planned (M2) |
-| GUI-2 | Dashboard, tuning panel, fan curve editor (drag points), profile manager | P0 | In progress (M2): the dashboard, the tuning panel and the fan curve editor are done; the profile manager is next |
-| GUI-3 | Apply results shown per item, with NotEnforced and Blocked explained in plain language | P0 | Done |
+| GUI-2 | Dashboard, tuning panel, fan curve editor (drag points), profile manager | P0 | Planned (M2) |
+| GUI-3 | Apply results shown per item, with NotEnforced and Blocked explained in plain language | P0 | Planned (M2) |
 | GUI-4 | Tray icon; closes to tray; zero GPU usage when hidden | P0 | Planned (M2) |
 | GUI-5 | Keyboard-accessible, screen-reader labels, high-contrast support | P1 | Planned |
 

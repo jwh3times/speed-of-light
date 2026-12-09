@@ -47,7 +47,14 @@
     last apply's result explained item by item, and the one question waiting for an answer
     (apply to several GPUs, overwrite a hand-edited file, apply an unverified item anyway, close
     an unsaved draft, quit with unsaved drafts). The sliders' bounds are the driver's range of
-    every GPU a draft applies to, narrowed by the policy caps from `Status`. *Apply anyway* re-sends the last
+    every GPU a draft applies to, narrowed by the policy caps from `Status`. A draft's fans (its
+    mode, fixed duty, and curve with its tuning) are edited in the core too, which remembers what
+    each mode held so switching back finds it. Every fan edit is checked with `sol-core`'s
+    `Profile::validate`, the service's own validation, so a refused edit leaves the draft as it
+    was and says why in the service's words. The curve editor's view gives each point the bounds
+    it can be dragged to and keep the curve valid, the driver's minimum duty as a floor, the
+    critical band from `tuner::curve_tuning` (the one the service enforces) and a live marker.
+    *Apply anyway* re-sends the last
     apply to that one GPU with `allow_unverified`, only for an item blocked as `unverified`, and
     nothing remembers it. Its tests drive it against the real `Service` on simulated GPUs over
     in-memory streams served by `serve_connection`, with a temporary profile folder.
@@ -70,7 +77,8 @@
     It only presents: it follows the system's light or dark theme and forced colours, and
     announces only changes to the service's state, the crash guard and apply results, never
     the readings. It has two screens, Dashboard and Tuning, under a header that holds the GPU
-    picker and Return to stock on both; the core's questions are a modal dialog.
+    picker and Return to stock on both; the core's questions are a modal dialog. The Tuning
+    screen's fan-curve editor is a hand-written SVG (`ui/fan.js`).
 - Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
   while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 

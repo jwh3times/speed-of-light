@@ -10,9 +10,9 @@ safe default that replaces MSI Afterburner.**
 > installs as a Windows service. Power limit,
 > clock offset and fan control are implemented and tested against a simulated GPU, but they
 > haven't been verified on any driver yet, so they stay blocked unless you opt in with
-> `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and tunes the power limit and
-> clock offsets; fan curves and a profile manager in it, and an in-game overlay, are still to
-> come.
+> `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and tunes the power limit,
+> clock offsets and fans, with a fan-curve editor; a profile manager in it, and an in-game
+> overlay, are still to come.
 > See the [PRD](docs/PRD.md) and [ROADMAP](ROADMAP.md).
 
 ## Why
@@ -40,7 +40,7 @@ them. Speed of Light competes on **trust**:
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile | Hotkeys, per-game profiles |
 | Overlay | n/a | PresentMon frame metrics, RTSS integration, native overlay |
-| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard and a tuning panel | Fan curves and a profile manager in the GUI |
+| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard, a tuning panel and a fan-curve editor | A profile manager in the GUI |
 | Vendors | NVIDIA (NVML) | AMD (ADLX), Intel (IGCL) |
 
 ## Quick start
@@ -117,7 +117,15 @@ follows the system's light or dark theme and high-contrast colours.
 The **Tuning** screen edits a named profile: one of yours, or a new one, which targets the GPU
 picked at the top of the window. Its sliders set the power limit (as a percentage of stock or in
 watts) and the core and memory clock offsets, and stop at the driver's range and your service
-config's policy caps. **Apply** sends it to the service, and **Save** writes it to your profile
+config's policy caps. Its **Fans** section sets who drives the fans: leave them as they are,
+firmware control, a fixed duty or a curve. The curve editor draws the curve's points to drag
+(or Tab to one and move it with the arrow keys; click empty space or press Insert to add a point,
+Delete to remove one), the driver's minimum duty as a floor, the band from the critical
+temperature up where the fans run at 100 % (lowered to the GPU's slowdown temperature, as the
+service does), and a marker at the picked GPU's temperature now. Its **Advanced** section sets
+the curve's hysteresis, ramp rates, critical temperature and sensor-failure threshold. An edit
+the service would refuse is refused there, in the service's words, and the curve stays as it
+was. **Apply** sends it to the service, and **Save** writes it to your profile
 folder, `%APPDATA%\SpeedOfLight\profiles\`, as the same TOML `sol apply` reads. Before it first
 overwrites a file you edited by hand, it asks, and offers **Save as copy**. Edits you haven't
 saved stay when you close the window, and closing a profile or **Quit** asks before discarding
@@ -126,7 +134,7 @@ enforced (with the value set and the one the driver reads back), Rejected, Block
 has verified it on your driver offers **Apply anyway**, for that one apply, after a warning
 that names the risk; one known to be broken never does. A profile that applies to more than one
 GPU asks before it applies. **Return to stock**, at the top of every screen, resets the picked
-GPU at once. Fan curves and a profile manager come to the GUI next
+GPU at once. A profile manager comes to the GUI next
 ([#23](https://github.com/jwh3times/speed-of-light/issues/23)).
 
 To control a real GPU, install the service from an **elevated** terminal. Close Afterburner,
