@@ -73,6 +73,10 @@ pub struct Simulation {
     /// Load (0..1) for simulated GPUs.
     #[arg(long, default_value_t = 0.6)]
     pub sim_load: f32,
+    /// Simulated GPUs take power-limit and clock-offset writes but keep their values, so a
+    /// client sees those writes come back Not enforced (for checking its results).
+    #[arg(long, requires = "simulate")]
+    pub sim_ignore_writes: bool,
 }
 
 impl Simulation {
@@ -81,7 +85,12 @@ impl Simulation {
         match self.simulate {
             None => Vec::new(),
             Some(n) => {
-                vec!["--simulate".into(), n.to_string(), "--sim-load".into(), self.sim_load.to_string()]
+                let mut args =
+                    vec!["--simulate".into(), n.to_string(), "--sim-load".into(), self.sim_load.to_string()];
+                if self.sim_ignore_writes {
+                    args.push("--sim-ignore-writes".into());
+                }
+                args
             }
         }
     }

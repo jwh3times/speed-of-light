@@ -46,9 +46,17 @@ dashboard and the tray tooltip show (`n/a` for a sensor the driver doesn't expos
 reasons, notices, the startup profile and backends), the crash-guard banner and Clear, and the
 unreachable states: not installed, stopped, a development pipe nothing serves, a service that
 stops mid-session and comes back, and one that speaks another protocol version, which gets
-nothing but the handshake. The Tauri shell, the Windows connector and the frontend aren't
-automated: each GUI change carries a manual smoke checklist run against
-`sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`.
+nothing but the handshake. `crates/sol-gui/tests/tuning.rs` covers the tuning panel the same
+way, with a temporary profile folder: drafts (unsaved marking, outliving the service, the
+questions before Close and Quit), the sliders' bounds at the driver's range and the policy caps, saving and opening
+profiles with the question before overwriting a hand-edited file, every apply outcome (Not
+enforced and Failed from the simulator's faults, Rejected from a cap, Blocked from the
+matrix), the one-shot unverified opt-in that broken never gets, several GPUs, and Return to
+stock. Both files share `tests/common`. The Tauri shell, the Windows connector and the
+frontend aren't automated: each GUI change carries a manual smoke checklist run against
+`sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`. Without `--allow-unverified`,
+every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-writes` makes
+the simulated GPUs keep their power limit and offsets, so those writes come back Not enforced.
 
 ### Service acceptance run (manual, elevated, simulated GPUs)
 

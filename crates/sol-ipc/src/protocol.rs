@@ -8,7 +8,9 @@ use sol_core::units::Percent;
 /// 2: `status` carries `backends`, so a client can tell "waiting for the driver" from "no GPU".
 /// 3: `status` carries `startup_profile` and `policy_caps`, so a client never reads the
 /// service's files to learn either.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 4: a `blocked` item carries a `cause` (`unverified` or `broken`), so a client can offer its
+/// opt-in for the one and never for the other without reading the reason's words.
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// What the service did with its startup profile at this start. On the wire it is an object
 /// tagged by `state`, e.g. `{"state":"applied","name":"quiet","all_applied":true}`. It says
@@ -196,6 +198,8 @@ pub struct DeviceStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sol_core::compat::Feature;
+    use sol_core::tuner::{BlockCause, ItemReport, Outcome};
 
     #[test]
     fn requests_round_trip_as_tagged_json() {
@@ -245,7 +249,28 @@ mod tests {
             serde_json::from_str(r#"{"type":"apply_profile","profile":{"schema":1,"name":"x"}}"#).unwrap();
         assert!(matches!(r, Request::ApplyProfile { allow_unverified: false, .. }));
 
-        assert_eq!(PROTOCOL_VERSION, 3, "protocol 3 added the startup profile and policy caps to `status`");
+        assert_eq!(PROTOCOL_VERSION, 4, "protocol 4 added the `cause` of a blocked item");
+        let applied = Response::Applied {
+            reports: vec![ApplyReport {
+                device: DeviceId("sim:0".into()),
+                profile: "oc".into(),
+                items: vec![ItemReport {
+                    item: "core offset +100 MHz".into(),
+                    feature: Feature::ClockOffset,
+                    outcome: Outcome::Blocked {
+                        cause: BlockCause::Unverified,
+                        reason: "not verified".into(),
+                    },
+                }],
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&applied).unwrap(),
+            r#"{"type":"applied","reports":[{"device":"sim:0","profile":"oc","items":[{"item":"core offset +100 MHz","feature":"clock_offset","outcome":{"outcome":"blocked","cause":"unverified","reason":"not verified"}}]}]}"#
+        );
+        for (cause, wire) in [(BlockCause::Unverified, "unverified"), (BlockCause::Broken, "broken")] {
+            assert_eq!(serde_json::to_string(&cause).unwrap(), format!("\"{wire}\""));
+        }
         let status = Response::Status {
             devices: Vec::new(),
             guard: None,

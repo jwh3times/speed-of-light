@@ -140,7 +140,7 @@ pub fn report(r: &ApplyReport) -> String {
                 )
             }
             Outcome::Rejected { reason } => format!("  rejected    {}: {reason}", item.item),
-            Outcome::Blocked { reason } => format!("  blocked     {}: {reason}", item.item),
+            Outcome::Blocked { reason, .. } => format!("  blocked     {}: {reason}", item.item),
             Outcome::Failed { error } => format!("  FAILED      {}: {error}", item.item),
         };
         s += &line;

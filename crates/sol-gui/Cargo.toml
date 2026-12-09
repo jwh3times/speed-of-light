@@ -31,8 +31,9 @@ clap.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
-# Only to show a startup failure: the window subsystem has no console to print it to.
-windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+# To show a startup failure (the window subsystem has no console to print it to), and to open
+# the hardware-report guide in the user's browser.
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-build = { version = "2", features = [] }

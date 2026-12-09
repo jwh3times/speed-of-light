@@ -11,12 +11,13 @@ the device's vendor, driver version and architecture:
 
 | Match | Result |
 | --- | --- |
-| Any `broken` entry | Blocked, always. The entry's note is shown. |
+| Any `broken` entry | Blocked (cause `broken`), always. The entry's note is shown. |
 | A `verified` entry and no broken one | Allowed. |
-| Nothing | Unverified: blocked unless `--allow-unverified` (or the service config's `allow_unverified = true`). |
+| Nothing | Unverified: blocked (cause `unverified`) unless the request opts in (`--allow-unverified` on `sol`, or the GUI's **Apply anyway** for one apply) or the service config sets `allow_unverified = true`. |
 
-Returning to stock is never gated: neither `sol reset` nor handing the fans back to firmware
-(`sol fan auto`, or `mode = "auto"` in a profile).
+A blocked item's `cause` is on the wire (protocol 4), so a client offers its opt-in only for
+`unverified`. Returning to stock is never gated: neither `sol reset`, the GUI's **Return to
+stock**, nor handing the fans back to firmware (`sol fan auto`, or `mode = "auto"` in a profile).
 
 Driver versions compare numerically by component (`621.9` < `621.10`). A bounded entry never
 matches a device whose driver version couldn't be read.

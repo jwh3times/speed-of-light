@@ -66,12 +66,15 @@ pub fn load_startup_profile(path: &Path, require_admin_owned: bool) -> StartupPr
 
 /// Serve until `stop` completes (or the pipe fails), then stop gracefully.
 pub async fn run(cfg: HostConfig, stop: impl Future<Output = ()>) -> Result<()> {
-    let Simulation { simulate, sim_load } = cfg.sim;
+    let Simulation { simulate, sim_load, sim_ignore_writes } = cfg.sim;
     let tick_ms = cfg.config.tick_ms;
     let opts =
         ServiceOptions::from_config(cfg.state_dir, &cfg.config, cfg.startup_profile, cfg.config_rejected);
-    let mut service =
-        Service::new(move || backends::open_all(simulate, sim_load), opts, CompatMatrix::builtin());
+    let mut service = Service::new(
+        move || backends::open_with(simulate, sim_load, sim_ignore_writes),
+        opts,
+        CompatMatrix::builtin(),
+    );
     if simulate.is_none() {
         // Simulated GPUs can't conflict with real tools.
         service = service.with_conflict_detector(conflicts::detect);

@@ -6,7 +6,7 @@
 // reader's position survive the poll.
 
 /** Make an element with a class and text. */
-function el(tag, className, text) {
+export function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
   if (text !== undefined) e.textContent = text;
@@ -14,7 +14,7 @@ function el(tag, className, text) {
 }
 
 /** Set an element's text only when it changed. */
-function setText(e, text) {
+export function setText(e, text) {
   if (e.textContent !== text) e.textContent = text;
 }
 
@@ -26,7 +26,7 @@ function setCommandText(e, text) {
 }
 
 let nextId = 0;
-function uniqueId(prefix) {
+export function uniqueId(prefix) {
   nextId += 1;
   return `${prefix}-${nextId}`;
 }

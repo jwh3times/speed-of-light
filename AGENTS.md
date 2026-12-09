@@ -63,7 +63,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
-  `view`, `connection`) is transport-free and tested in `tests/core.rs`; `pipe` is the Windows
+  `view`, `connection`, and the tuning panel's `tuning`, `results` and `store`) is
+  transport-free and tested in `tests/core.rs` and `tests/tuning.rs`; `pipe` is the Windows
   connector, `main.rs` the thin Tauri shell, and `ui/` the no-build-step frontend (ADR 0005),
   which only presents.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.

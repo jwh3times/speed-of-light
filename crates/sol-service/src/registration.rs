@@ -162,7 +162,11 @@ mod tests {
             registration(Path::new(r"C:\Program Files"), &sim(&["--simulate", "2", "--sim-load", "0.25"]));
         assert_eq!(simulated.arguments, ["service", "--simulate", "2", "--sim-load", "0.25"]);
         // The service starts with the simulation install was given.
-        for given in [sim(&[]), sim(&["--simulate", "2", "--sim-load", "0.25"])] {
+        for given in [
+            sim(&[]),
+            sim(&["--simulate", "2", "--sim-load", "0.25"]),
+            sim(&["--simulate", "1", "--sim-ignore-writes"]),
+        ] {
             let reg = registration(Path::new(r"C:\Program Files"), &given);
             assert_eq!(service_parses(&reg.arguments), given, "{:?}", reg.arguments);
         }

@@ -8,113 +8,29 @@ use sol_core::compat::CompatMatrix;
 use sol_core::device::Telemetry;
 use sol_core::profile::Profile;
 use sol_core::sim::{SimConfig, SimulatedGpu};
-use sol_core::tuner::SafetyPolicy;
 use sol_core::units::Celsius;
-use sol_gui::{Connector, GuiCore, ServiceView, StartupProfileView, StartupState, Unreachable, View};
-use sol_ipc::framing::{Handler, serve_connection};
+use sol_gui::{GuiCore, ServiceView, StartupProfileView, StartupState, Unreachable, View};
+use sol_ipc::framing::Handler;
 use sol_ipc::{
     BackendState, BackendStatus, DeviceStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause,
     Request, Response, StartupProfileStatus,
 };
 use sol_service::backends::Opened;
-use sol_service::{Service, ServiceOptions, StartupProfile};
-use std::path::Path;
+use sol_service::{Service, StartupProfile};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::io::DuplexStream;
-use tokio::task::JoinHandle;
 
-const SEC: Duration = Duration::from_secs(1);
+mod common;
+use common::*;
 
-fn options(dir: &Path) -> ServiceOptions {
-    ServiceOptions {
-        state_dir: dir.to_path_buf(),
-        policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
-        startup_profile: None,
-        stability_window: Duration::from_secs(3600),
-        config_rejected: None,
-    }
-}
-
-/// The service a GUI talks to, and the simulated GPUs it owns.
-struct Running {
-    service: Arc<Mutex<Service>>,
-    gpus: Vec<SimulatedGpu>,
-}
-
-impl Running {
-    fn with(service: Service, gpus: Vec<SimulatedGpu>) -> Self {
-        Running { service: Arc::new(Mutex::new(service)), gpus }
-    }
-
-    fn new(dir: &Path, gpus: usize) -> Self {
-        let gpus: Vec<_> =
-            (0..gpus).map(|i| SimulatedGpu::with_id(SimConfig::default(), &format!("sim:{i}"))).collect();
-        let devices = gpus.iter().map(|g| Box::new(g.clone()) as Box<dyn GpuDevice>).collect();
-        Running::with(Service::with_devices(devices, options(dir), CompatMatrix::default()), gpus)
-    }
-
-    /// Advance the simulation and the service together.
-    fn run(&self, secs: u32) {
-        for _ in 0..secs {
-            for g in &self.gpus {
-                g.step(SEC);
-            }
-            self.service.lock().unwrap().tick(SEC);
-        }
-    }
-
-    fn handler(&self) -> Handler {
-        let svc = Arc::clone(&self.service);
-        Arc::new(move |req| svc.lock().unwrap().handle(req))
-    }
-}
-
-/// Reaches a handler over a fresh duplex stream per connection, the way the pipe gives each
-/// client its own instance. It can be taken down, which ends every open connection.
-#[derive(Clone)]
-struct Duplex {
-    handler: Handler,
-    down: Arc<Mutex<Option<Unreachable>>>,
-    connections: Arc<Mutex<Vec<JoinHandle<std::io::Result<()>>>>>,
-}
-
-impl Duplex {
-    fn to(handler: Handler) -> Self {
-        Duplex { handler, down: Arc::default(), connections: Arc::default() }
-    }
-
-    /// Nothing answers any more, for `why`: every open connection ends and new ones fail.
-    fn take_down(&self, why: Unreachable) {
-        *self.down.lock().unwrap() = Some(why);
-        for c in self.connections.lock().unwrap().drain(..) {
-            c.abort();
-        }
-    }
-
-    fn bring_up(&self) {
-        *self.down.lock().unwrap() = None;
-    }
-}
-
-impl Connector for Duplex {
-    type Stream = DuplexStream;
-
-    async fn connect(&self) -> Result<DuplexStream, Unreachable> {
-        if let Some(why) = self.down.lock().unwrap().clone() {
-            return Err(why);
-        }
-        let (client, server) = tokio::io::duplex(256 * 1024);
-        let served = tokio::spawn(serve_connection(server, Arc::clone(&self.handler)));
-        self.connections.lock().unwrap().push(served);
-        Ok(client)
-    }
-}
-
+/// These tests never save a profile, so the folder is never made.
 fn gui(running: &Running) -> (GuiCore<Duplex>, Duplex) {
-    let link = Duplex::to(running.handler());
-    (GuiCore::new(link.clone()), link)
+    gui_with_profiles(running, &no_profiles())
+}
+
+fn no_profiles() -> PathBuf {
+    std::env::temp_dir().join("sol-gui-tests-save-no-profiles")
 }
 
 fn reading<'a>(view: &'a View, device: usize, label: &str) -> &'a str {
@@ -161,10 +77,6 @@ async fn a_sensor_the_driver_doesnt_expose_is_na_never_zero() {
 
 fn startup(view: &View) -> &StartupProfileView {
     view.startup_profile.as_ref().expect("the service answered, so its startup profile is known")
-}
-
-fn sim(id: &str) -> SimulatedGpu {
-    SimulatedGpu::with_id(SimConfig::default(), id)
 }
 
 fn with_startup_profile(dir: &Path, startup: StartupProfile) -> Running {
@@ -382,7 +294,8 @@ fn service_speaking(speaks: u32, others: Arc<AtomicUsize>) -> Handler {
 #[tokio::test]
 async fn a_service_speaking_another_protocol_version_names_the_fix_and_gets_no_requests() {
     let others = Arc::new(AtomicUsize::new(0));
-    let mut gui = GuiCore::new(Duplex::to(service_speaking(PROTOCOL_VERSION - 1, Arc::clone(&others))));
+    let mut gui =
+        GuiCore::new(Duplex::to(service_speaking(PROTOCOL_VERSION - 1, Arc::clone(&others))), no_profiles());
 
     let view = gui.poll().await;
 
@@ -413,7 +326,7 @@ async fn a_service_that_answers_the_handshake_with_another_version_is_a_mismatch
             Response::Error { message: "not this test's request".into() }
         }
     });
-    let mut gui = GuiCore::new(Duplex::to(handler));
+    let mut gui = GuiCore::new(Duplex::to(handler), no_profiles());
 
     let view = gui.poll().await;
 
@@ -459,7 +372,7 @@ async fn a_failed_read_hides_the_last_telemetry_rather_than_show_it_stale() {
     // The service keeps the last good telemetry when a read fails for any reason but a lost GPU.
     let last = Telemetry { gpu_temp: Some(Celsius(64.0)), ..Telemetry::default() };
     let status = device_status(Some(last), Some("the driver timed out"));
-    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![status])));
+    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![status])), no_profiles());
 
     let d = gui.poll().await.devices.remove(0);
 
@@ -471,7 +384,8 @@ async fn a_failed_read_hides_the_last_telemetry_rather_than_show_it_stale() {
 #[tokio::test]
 async fn a_gpu_nothing_limits_says_so() {
     let free = Telemetry { gpu_temp: Some(Celsius(50.0)), limiters: Vec::new(), ..Telemetry::default() };
-    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![device_status(Some(free), None)])));
+    let mut gui =
+        GuiCore::new(Duplex::to(service_reporting(vec![device_status(Some(free), None)])), no_profiles());
 
     assert_eq!(gui.poll().await.devices[0].limited_by, "nothing");
 }
