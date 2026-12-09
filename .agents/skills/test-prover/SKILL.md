@@ -72,15 +72,16 @@ names inside the worktree. Keep `root` from the answer: every command below take
 `--root "$root"`, and runs there. Step 7 removes it, whatever happens in between.
 
 Each run below takes the test's single-test command from `Test commands` as `--command`, `--cwd`
-for its folder, and `--zero-match` for each `Zero-match signature` line. The command runs in bash
-on every machine (Git Bash on Windows, which `mutate.mjs` finds from git's own install), so write
-it as any bash snippet: single quotes, `VAR=value command`, `&&`. A command that needs backslashes
-goes in a script file the command runs instead, since the shell that calls `mutate.mjs` mangles
-them. The `outcome` of a run is `red`, `green`, `zero-match`, `timeout` or `error`; read `tail`
-for why. `error` means the command never ran or never finished on its own (it could not start,
-the shell did not find it, a signal ended it): that run proves nothing either way, so the test or
-mutation it was for is reported unproven, never killed. A file inside a folder `setup` linked is
-never edited (`mutate.mjs` refuses it); a runner may still write its caches there.
+for its folder (`.` for one that runs from the repository's top), and `--zero-match` for each
+`Zero-match signature` line. The command runs in bash on every machine (Git Bash on Windows,
+which `mutate.mjs` finds from git's own install), so write it as any bash snippet: single quotes,
+`VAR=value command`, `&&`. A command that needs backslashes goes in a script file the command runs
+instead, since the shell that calls `mutate.mjs` mangles them. The `outcome` of a run is `red`,
+`green`, `zero-match`, `timeout` or `error`; read `tail` for why. `error` means the command never
+ran or never finished on its own (it could not start, the shell did not find it, a signal ended
+it): that run proves nothing either way, so the test or mutation it was for is reported unproven,
+never killed. A file inside a folder `setup` linked is never edited (`mutate.mjs` refuses it); a
+runner may still write its caches there.
 
 A linked folder is the checkout's own, so a package manager that installs from the worktree
 rewrites the checkout's dependencies with links into the worktree, which dangle once it is removed.
