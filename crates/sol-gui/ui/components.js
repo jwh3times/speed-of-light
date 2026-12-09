@@ -25,6 +25,25 @@ function setCommandText(e, text) {
   e.dataset.text = text;
 }
 
+/** Ask app.js to run a core command, from any element in the page. */
+export function command(from, name, args = {}) {
+  from.dispatchEvent(new CustomEvent("command", { bubbles: true, detail: { name, args } }));
+}
+
+export function button(text, onClick) {
+  const b = el("button", "", text);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** Set an input's value, unless the user is in it. */
+export function setValue(input, value) {
+  if (document.activeElement === input) return;
+  const text = String(value);
+  if (input.value !== text) input.value = text;
+}
+
 let nextId = 0;
 export function uniqueId(prefix) {
   nextId += 1;

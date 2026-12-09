@@ -54,7 +54,13 @@ questions before Close and Quit), the sliders' bounds at the driver's range and 
 profiles with the question before overwriting a hand-edited file, every apply outcome (Not
 enforced and Failed from the simulator's faults, Rejected from a cap, Blocked from the
 matrix), the one-shot unverified opt-in that broken never gets, several GPUs, and Return to
-stock. Both files share `tests/common`. The Tauri shell, the Windows connector and the
+stock. `crates/sol-gui/tests/fan.rs` covers the fan-curve editor the same way: the fan modes,
+each keeping its settings across a switch; a curve, a fixed duty and firmware control applying
+as the GPU's fan mode; points dragged within their bounds and added with the mouse or the
+keyboard; refusals in `sol-core`'s own words that change nothing, matching what the service
+refuses; the driver's minimum duty drawn as a floor; the critical band the service enforces,
+the lowest of every GPU a curve applies to; the live marker; a GPU without fan control; and
+the Advanced section's tuning fields. All three files share `tests/common`. The Tauri shell, the Windows connector and the
 frontend aren't automated: each GUI change carries a manual smoke checklist run against
 `sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`. Without `--allow-unverified`,
 every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-writes` makes

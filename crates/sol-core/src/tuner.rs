@@ -234,21 +234,24 @@ pub fn plan(profile: &Profile, caps: &Capabilities, policy: &SafetyPolicy) -> Pl
             (_, Some(Err(e))) => {
                 rejected.push(reject("fan curve".into(), Feature::FanControl, e.to_string()))
             }
-            (Some(_), Some(Ok(curve))) => {
-                let mut tuning = tuning.clone();
-                // Never let a user curve run past the point the firmware starts throttling.
-                if let Some(slow) = caps.slowdown_temp
-                    && tuning.critical_temp.0 > slow.0
-                {
-                    tuning.critical_temp = slow;
-                }
-                fan_curve = Some((curve, tuning));
-            }
+            (Some(_), Some(Ok(curve))) => fan_curve = Some((curve, curve_tuning(tuning, caps))),
             (Some(_), None) => {}
         },
     }
 
     Plan { actions, rejected, fan_curve }
+}
+
+/// The tuning a profile's curve runs with on a device: the profile's own, except that the critical
+/// temperature never lies past the point the firmware starts throttling (`slowdown_temp`).
+pub fn curve_tuning(tuning: &FanTuning, caps: &Capabilities) -> FanTuning {
+    let mut tuning = tuning.clone();
+    if let Some(slow) = caps.slowdown_temp
+        && tuning.critical_temp.0 > slow.0
+    {
+        tuning.critical_temp = slow;
+    }
+    tuning
 }
 
 /// Check the matrix for `feature` on this device.

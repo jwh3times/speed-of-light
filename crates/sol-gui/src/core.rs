@@ -1,6 +1,7 @@
 //! [`GuiCore`]: the connection, the poll and the latest snapshot, and the tuning panel's drafts.
 
 use crate::connection::{Connector, Unreachable};
+use crate::fans::{self, FanMemory, FanModeChoice, FanTuningField};
 use crate::results::{ApplyResult, DeviceOutcome, What};
 use crate::store::ProfileStore;
 use crate::tuning::{
@@ -130,7 +131,13 @@ impl<C: Connector> GuiCore<C> {
             clocks: Default::default(),
             fan: None,
         };
-        self.push(Draft { profile, file: None, saved: None, unit: PowerUnit::Percent });
+        self.push(Draft {
+            profile,
+            file: None,
+            saved: None,
+            unit: PowerUnit::Percent,
+            fan_memory: FanMemory::default(),
+        });
         Ok(())
     }
 
@@ -147,6 +154,7 @@ impl<C: Connector> GuiCore<C> {
             file: Some(file.into()),
             saved: Some(loaded.profile),
             unit: PowerUnit::Percent,
+            fan_memory: FanMemory::default(),
         });
         Ok(())
     }
@@ -243,6 +251,47 @@ impl<C: Connector> GuiCore<C> {
             ClockDomain::Memory => clocks.memory_offset_mhz = offset,
         }
         Ok(())
+    }
+
+    /// Choose who drives the fans when the draft applies (FAN-1): firmware control, a fixed duty or
+    /// a curve, or `Unset` to leave them as they are. Switching back to a mode finds its settings
+    /// as they were; a curve starts from the documented example, a fixed duty at 50 %.
+    pub fn set_fan_mode(&mut self, mode: FanModeChoice) -> Result<(), String> {
+        fans::set_mode(self.current_mut()?, mode)
+    }
+
+    /// Set the fixed duty. A duty the service would refuse is refused with its words, and the
+    /// draft keeps the one it had.
+    pub fn set_fan_duty(&mut self, duty: f32) -> Result<(), String> {
+        fans::set_duty(self.current_mut()?, duty)
+    }
+
+    /// Move the curve's point `index` (from 0) to `temp` °C and `duty` %. A curve the service would
+    /// refuse is refused with its words, and the draft keeps the curve it had: every edit below
+    /// works the same way.
+    pub fn set_curve_point(&mut self, index: usize, temp: f32, duty: f32) -> Result<(), String> {
+        fans::set_point(self.current_mut()?, index, temp, duty)
+    }
+
+    /// Add a point at `temp` °C and `duty` %, where the mouse put it.
+    pub fn add_curve_point(&mut self, temp: f32, duty: f32) -> Result<(), String> {
+        fans::add_point(self.current_mut()?, temp, duty)
+    }
+
+    /// Add a point on the curve halfway from point `index` to the next one (to the one before, for
+    /// the last), as the keyboard does.
+    pub fn add_curve_point_after(&mut self, index: usize) -> Result<(), String> {
+        fans::add_point_after(self.current_mut()?, index)
+    }
+
+    pub fn remove_curve_point(&mut self, index: usize) -> Result<(), String> {
+        fans::remove_point(self.current_mut()?, index)
+    }
+
+    /// Set one of the curve's tuning fields (FAN-2, FAN-3): the Advanced section. `None` leaves the
+    /// ramp-up rate unlimited; every other field needs a value.
+    pub fn set_fan_tuning(&mut self, field: FanTuningField, value: Option<f32>) -> Result<(), String> {
+        fans::set_tuning(self.current_mut()?, field, value)
     }
 
     /// Write the draft to its file as canonical TOML. Before the first overwrite of a file whose

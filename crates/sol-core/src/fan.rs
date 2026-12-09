@@ -34,9 +34,10 @@ impl CurvePoint {
 pub enum CurveError {
     #[error("a fan curve needs at least 2 points")]
     TooFewPoints,
-    #[error("point {index}: temperatures must strictly increase")]
+    /// `index` counts from 0; the message counts from 1, as a person reading the profile does.
+    #[error("point {}: temperatures must strictly increase", .index + 1)]
     TempNotIncreasing { index: usize },
-    #[error("point {index}: duty must not decrease as temperature rises")]
+    #[error("point {}: duty must not decrease as temperature rises", .index + 1)]
     DutyDecreasing { index: usize },
     #[error("temperatures must be finite numbers")]
     NonFinite,
@@ -253,6 +254,17 @@ mod tests {
             Err(CurveError::DutyOutOfRange(120.0))
         );
         assert_eq!(FanCurve::from_pairs(&[(f32::INFINITY, 30.0), (60.0, 50.0)]), Err(CurveError::NonFinite));
+    }
+
+    #[test]
+    fn a_bad_point_is_named_counting_from_one() {
+        // The third pair in the profile's `points` is the one at fault, and the message says so: a
+        // person reading the file, or the GUI's editor, counts from one.
+        let e = FanCurve::from_pairs(&[(40.0, 30.0), (60.0, 45.0), (60.0, 70.0)]).unwrap_err();
+        assert_eq!(e, CurveError::TempNotIncreasing { index: 2 });
+        assert_eq!(e.to_string(), "point 3: temperatures must strictly increase");
+        let e = FanCurve::from_pairs(&[(40.0, 30.0), (60.0, 45.0), (75.0, 40.0)]).unwrap_err();
+        assert_eq!(e.to_string(), "point 3: duty must not decrease as temperature rises");
     }
 
     #[test]

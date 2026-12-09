@@ -70,7 +70,7 @@ mod app {
     use clap::Parser;
     use sol_core::device::ClockDomain;
     use sol_gui::pipe::PipeConnector;
-    use sol_gui::{AfterAnswer, Answer, GuiCore, PowerUnit, TuningView, View};
+    use sol_gui::{AfterAnswer, Answer, FanModeChoice, FanTuningField, GuiCore, PowerUnit, TuningView, View};
     use std::sync::{Arc, Mutex};
 
     use tauri::menu::{Menu, MenuItem};
@@ -174,6 +174,41 @@ mod app {
     #[tauri::command]
     async fn set_offset(gui: State<'_, Shared>, domain: ClockDomain, mhz: Option<i32>) -> Tuned {
         edit(&gui, |c| c.set_offset(domain, mhz)).await
+    }
+
+    #[tauri::command]
+    async fn set_fan_mode(gui: State<'_, Shared>, mode: FanModeChoice) -> Tuned {
+        edit(&gui, |c| c.set_fan_mode(mode)).await
+    }
+
+    #[tauri::command]
+    async fn set_fan_duty(gui: State<'_, Shared>, duty: f32) -> Tuned {
+        edit(&gui, |c| c.set_fan_duty(duty)).await
+    }
+
+    #[tauri::command]
+    async fn set_curve_point(gui: State<'_, Shared>, index: usize, temp: f32, duty: f32) -> Tuned {
+        edit(&gui, |c| c.set_curve_point(index, temp, duty)).await
+    }
+
+    #[tauri::command]
+    async fn add_curve_point(gui: State<'_, Shared>, temp: f32, duty: f32) -> Tuned {
+        edit(&gui, |c| c.add_curve_point(temp, duty)).await
+    }
+
+    #[tauri::command]
+    async fn add_curve_point_after(gui: State<'_, Shared>, index: usize) -> Tuned {
+        edit(&gui, |c| c.add_curve_point_after(index)).await
+    }
+
+    #[tauri::command]
+    async fn remove_curve_point(gui: State<'_, Shared>, index: usize) -> Tuned {
+        edit(&gui, |c| c.remove_curve_point(index)).await
+    }
+
+    #[tauri::command]
+    async fn set_fan_tuning(gui: State<'_, Shared>, field: FanTuningField, value: Option<f32>) -> Tuned {
+        edit(&gui, |c| c.set_fan_tuning(field, value)).await
     }
 
     #[tauri::command]
@@ -348,6 +383,13 @@ mod app {
                 set_power,
                 set_power_unit,
                 set_offset,
+                set_fan_mode,
+                set_fan_duty,
+                set_curve_point,
+                add_curve_point,
+                add_curve_point_after,
+                remove_curve_point,
+                set_fan_tuning,
                 save,
                 apply,
                 apply_anyway,

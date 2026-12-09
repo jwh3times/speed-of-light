@@ -33,7 +33,7 @@ Change an invariant only alongside its test.
 | Curves must be monotonic (duty never falls as temperature rises) | `FanCurve::new` | `fan::tests::rejects_bad_curves` |
 | Output is never below the curve at the current temperature | `FanController::update` | property test `output_in_range_and_never_below_curve` |
 | At or above the critical temperature, 100 % immediately | `FanController::update` | `critical_temp_forces_full_speed`, property test |
-| A curve's critical temp is capped at the firmware slowdown point | `tuner::plan` | `tuner::tests::curve_critical_temp_is_capped_at_firmware_slowdown` |
+| A curve's critical temp is capped at the firmware slowdown point | `tuner::curve_tuning` (called by `tuner::plan`) | `tuner::tests::curve_critical_temp_is_capped_at_firmware_slowdown` |
 | Sensor lost for N ticks: hand back to firmware | `FanController::update` + service | `fan::tests::sensor_failure_hands_back_to_firmware`, `service::curve_hands_back_to_firmware_when_the_sensor_dies` |
 | Repeated failed fan writes: hand back to firmware | service tick | `service::curve_hands_back_to_firmware_after_repeated_write_failures` |
 | A fixed duty is overridden before thermal slowdown | service tick (`FIXED_FAN_WATCHDOG_MARGIN`) | `service::a_too_quiet_fixed_fan_is_handed_back_to_firmware_before_slowdown` |

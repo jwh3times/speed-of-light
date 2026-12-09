@@ -318,7 +318,7 @@ async fn a_saved_profile_opens_as_a_draft_of_its_file() {
     assert_eq!((d.name.as_str(), d.file.as_deref(), d.unsaved), ("oc", Some("oc.toml"), false));
     assert_eq!((d.core_offset.set, d.core_offset.value), (true, 100));
     assert_eq!(d.applies_to, "Every GPU");
-    assert_eq!(d.fans, "Not set: applying it leaves the fans as they are.");
+    assert_eq!(d.fan.summary, "Not set: applying it leaves the fans as they are.");
 
     // Opening it again goes back to the same draft, edits and all.
     s.gui.set_offset(ClockDomain::Core, Some(120)).unwrap();
