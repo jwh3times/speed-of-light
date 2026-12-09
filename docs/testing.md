@@ -73,7 +73,9 @@ from the Services console, check the folder's owner and ACL and the log files, c
 the startup profile with `sol-service set-startup-profile` (a bad file changing nothing),
 `sol-service uninstall`, then check `sol`'s "not installed" message. The steps are on the wiki
 page [Service-Acceptance-Run-2026-11-26](https://github.com/jwh3times/speed-of-light/wiki/Service-Acceptance-Run-2026-11-26);
-the first run passed every step (#35).
+the first run passed every step (#35). That run predates `set-startup-profile`, whose steps are
+on [Startup-Profile-Acceptance-Run-2026-12-08](https://github.com/jwh3times/speed-of-light/wiki/Startup-Profile-Acceptance-Run-2026-12-08)
+(#78).
 
 ## Layer 3: live read-only probes (manual, on real hardware)
 
