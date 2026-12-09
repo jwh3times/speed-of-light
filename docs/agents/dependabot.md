@@ -21,13 +21,13 @@ and in the scheduled review. These facts apply to this repository only.
   uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the
   MSRV). Dependabot does not bump it.
-- **Node 22** (`.nvmrc`) runs the repository scripts, which have no dependencies and no
+- **Node 26** (`.nvmrc`) runs the repository scripts, which have no dependencies and no
   `package.json`.
 
 `.github/workflows/ci.yml` runs three jobs, all required on `main`: `rust` (on `windows-latest`:
 `rustup toolchain install`, then `cargo fmt --all --check`, `cargo clippy --workspace
 --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`), `changelog`
-(`node scripts/check-changelog.mjs`) and `agents` (the repository scripts on Node 22).
+(`node scripts/check-changelog.mjs`) and `agents` (the repository scripts on Node 26).
 `release.yml` runs on a push to `main`: `tag` stamps the changelog and tags the merge, and
 `package` builds the release zip on Windows.
 
@@ -54,7 +54,7 @@ and in the scheduled review. These facts apply to this repository only.
 ## Resolution
 
 - **Toolchain.** `rustup toolchain install` at the repository root installs the 1.88 toolchain
-  `rust-toolchain.toml` names, with clippy and rustfmt. Node 22 from `.nvmrc`.
+  `rust-toolchain.toml` names, with clippy and rustfmt. Node 26 from `.nvmrc`.
 - **cargo** (`Cargo.toml`, `Cargo.lock`), from the repository root:
   `cargo build --workspace --locked`.
 
