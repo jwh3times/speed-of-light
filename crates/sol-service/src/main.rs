@@ -2,6 +2,7 @@
 //!
 //! - `run`: in this console until Ctrl+C (development, `--simulate`).
 //! - `install` / `uninstall`: register or remove the Windows service (elevated).
+//! - `set-startup-profile`: change or clear the installed service's startup profile (elevated).
 //! - `service`: what the Service Control Manager starts.
 //!
 //! Both `run` and the service run [`sol_service::host::run`]; see `docs/architecture.md`.
@@ -11,6 +12,7 @@ use clap::Parser;
 use sol_service::cli::{Cli, Command};
 use sol_service::config::{self, ServiceConfig};
 use sol_service::host::{self, HostConfig};
+use sol_service::startup_profile::Change;
 use sol_service::winsvc;
 
 fn init_console_logging(level: tracing::Level) {
@@ -54,6 +56,10 @@ async fn main() -> Result<()> {
         }
         Command::Install { sim, config, startup_profile } => {
             winsvc::install(&sim, config.as_deref(), startup_profile.as_deref())
+        }
+        // The parser takes a file or `--clear`, never both or neither.
+        Command::SetStartupProfile { file, .. } => {
+            winsvc::set_startup_profile(Change::from_file(file.as_deref()))
         }
         Command::Uninstall { purge } => {
             let code = winsvc::uninstall(purge)?;

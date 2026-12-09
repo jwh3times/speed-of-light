@@ -6,9 +6,9 @@ use crate::cli::Simulation;
 use crate::config::{self, ServiceConfig};
 use crate::host::{self, HostConfig};
 use crate::registration::{self, CONFIG_FILE, LOG_DIR, Registration, SERVICE_NAME, STARTUP_PROFILE_FILE};
+use crate::startup_profile::{self, Change, Stored};
 use crate::{backends, reset_to_stock, trust};
 use anyhow::{Context, Result, bail};
-use sol_core::profile::Profile;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -222,14 +222,7 @@ pub fn install(sim: &Simulation, config: Option<&Path>, startup_profile: Option<
         None => None,
         Some(p) => Some(config::read_named(p).map_err(anyhow::Error::msg)?.0),
     };
-    let profile_text = match startup_profile {
-        None => None,
-        Some(p) => {
-            let text = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
-            Profile::from_toml(&text).with_context(|| format!("checking {}", p.display()))?;
-            Some(text)
-        }
-    };
+    let profile = startup_profile::check(Change::from_file(startup_profile))?;
 
     let reg = registration::registration(&program_files(), sim);
     let manager = ServiceManager::local_computer(
@@ -260,14 +253,15 @@ pub fn install(sim: &Simulation, config: Option<&Path>, startup_profile: Option<
     }
 
     // The state folder: take it back first (a standard user may have created it), write the
-    // service config and the startup profile, then reset again so the new files are
-    // administrator-owned too.
+    // service config, then stage the startup profile, which locks the folder down again so the
+    // new files are administrator-owned too.
     let state = host::default_state_dir();
     std::fs::create_dir_all(&state).with_context(|| format!("creating {}", state.display()))?;
     trust::harden_dir(&state, true).with_context(|| format!("locking down {}", state.display()))?;
     replace_stored(&state.join(CONFIG_FILE), config_text.as_deref(), "service config")?;
-    replace_stored(&state.join(STARTUP_PROFILE_FILE), profile_text.as_deref(), "startup profile")?;
-    trust::harden_dir(&state, true).with_context(|| format!("locking down {}", state.display()))?;
+    if profile.store(&state, true)? == Stored::Cleared {
+        println!("removed the previous startup profile");
+    }
 
     let info = service_info(&reg);
     let service = match existing {
@@ -306,13 +300,39 @@ pub fn install(sim: &Simulation, config: Option<&Path>, startup_profile: Option<
     }
     match startup_profile {
         Some(p) => println!(
-            "  startup profile: copied from {} (edit it and run install again to change it)",
+            "  startup profile: copied from {} (change it with `sol-service set-startup-profile`)",
             p.display()
         ),
-        None => println!("  startup profile: none"),
+        None => println!("  startup profile: none (set one with `sol-service set-startup-profile`)"),
     }
     if sim.simulate.is_some() {
         println!("  simulated GPUs only: no real GPU is touched");
+    }
+    Ok(())
+}
+
+/// Change or clear the installed service's startup profile (#63), staged exactly as `install`
+/// stages it. Only an administrator chooses what the service applies at boot (ADR 0002). It
+/// takes effect at the service's next start and applies nothing now; a file that fails the
+/// checks changes nothing.
+pub fn set_startup_profile(change: Change<'_>) -> Result<()> {
+    require_elevation("set-startup-profile")?;
+    if installed_state() == InstalledState::NotInstalled {
+        bail!(
+            "the service isn't installed, so it has no startup profile to change: install it with \
+             `sol-service install --startup-profile <file>` from an elevated terminal"
+        );
+    }
+    match (startup_profile::stage(&host::default_state_dir(), change, true)?, change) {
+        (_, Change::Set(file)) => println!(
+            "the startup profile is now a copy of {} (editing the original later changes nothing); \
+             the service applies it when it next starts, and nothing changes now",
+            file.display()
+        ),
+        (Stored::Cleared, Change::Clear) => {
+            println!("removed the startup profile: from its next start, the service applies none")
+        }
+        (_, Change::Clear) => println!("there was no startup profile to remove"),
     }
     Ok(())
 }

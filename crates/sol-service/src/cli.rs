@@ -50,6 +50,18 @@ pub enum Command {
         #[arg(long)]
         startup_profile: Option<PathBuf>,
     },
+    /// Change or clear the installed service's startup profile without reinstalling. Needs an
+    /// elevated terminal. It takes effect when the service next starts; nothing is applied now.
+    SetStartupProfile {
+        /// The profile to apply at every start. It is checked as `install` checks it, then
+        /// copied into the administrator-only state folder; editing the original later changes
+        /// nothing. A file that fails the checks leaves the current startup profile as it is.
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        file: Option<PathBuf>,
+        /// Remove the startup profile: from its next start, the service applies none.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Stop and remove the Windows service, and return every GPU to stock.
     Uninstall {
         /// Also delete the logs and the crash guard (the whole state folder).
@@ -199,5 +211,21 @@ mod tests {
         let parsed = Cli::try_parse_from(["sol-service", "install", "--config", "c.toml", "--simulate", "1"]);
         let Command::Install { config, sim, .. } = parsed.unwrap().command else { panic!() };
         assert_eq!((config, sim.simulate), (Some(PathBuf::from("c.toml")), Some(1)));
+    }
+
+    #[test]
+    fn set_startup_profile_takes_a_file_or_clear_but_never_both_or_neither() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["sol-service", "set-startup-profile"].iter().chain(args).copied())
+                .map(|cli| cli.command)
+        };
+        assert_eq!(
+            parse(&["quiet.toml"]).unwrap(),
+            Command::SetStartupProfile { file: Some(PathBuf::from("quiet.toml")), clear: false }
+        );
+        assert_eq!(parse(&["--clear"]).unwrap(), Command::SetStartupProfile { file: None, clear: true });
+        assert!(parse(&[]).is_err(), "neither");
+        assert!(parse(&["quiet.toml", "--clear"]).is_err(), "both");
+        assert!(parse(&["quiet.toml", "--simulate", "1"]).is_err(), "it changes the installed service only");
     }
 }

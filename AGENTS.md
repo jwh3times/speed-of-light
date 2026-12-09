@@ -57,10 +57,11 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 - `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL.
 - `crates/sol-service`: `Service` (sync, transport-free, tested in `tests/service.rs`) plus
   `host` (tokio, pipe), shared by `run` in a console and the Windows service in `winsvc`
-  (`install` / `uninstall` and what the SCM starts). Also `cli` (the `sol-service` command line),
-  `config` (the service config: parsing it and loading the installed copy),
-  `registration` (the service's registration as data), `trust` (the state folder's ACL),
-  `backends` (open all vendors) and `conflicts`.
+  (`install` / `uninstall` / `set-startup-profile` and what the SCM starts). Also `cli` (the
+  `sol-service` command line), `config` (the service config: parsing it and loading the
+  installed copy), `startup_profile` (checking a startup profile and staging it in the state
+  folder, for `install` and `set-startup-profile`), `registration` (the service's registration
+  as data), `trust` (the state folder's ACL), `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
   `view`, `connection`, and the tuning panel's `tuning`, `results` and `store`) is
@@ -89,9 +90,10 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 5. **Tests never write to real hardware.** Live tests are `#[ignore]` and read-only. Anything
    that writes uses `sol_core::sim::SimulatedGpu`. Never run `sol selftest --write`, `sol apply`
    or a real (non-`--simulate`) service against the user's GPU without asking them first,
-   especially while other tuning tools are running. The same goes for `sol-service install` and
-   `uninstall`, even with `--simulate`: they register or remove a service on the user's machine,
-   and uninstalling a real (non-`--simulate`) install resets every GPU to stock.
+   especially while other tuning tools are running. The same goes for `sol-service install`,
+   `uninstall` and `set-startup-profile`, even with `--simulate`: they register or remove a
+   service on the user's machine, or change what it applies at every start, and uninstalling a
+   real (non-`--simulate`) install resets every GPU to stock.
 6. **Compat matrix entries need evidence**: a hardware-report issue link or `selftest` output.
    Never add a `verified` entry you didn't observe. The build rejects entries with empty
    evidence.

@@ -111,13 +111,18 @@ same documented protocol.
 kept) and, when they are installed, `config.toml` (the service config) and
 `startup-profile.toml`.
 
-- `install` sets the folder's owner to Administrators and gives it a protected ACL:
-  SYSTEM and Administrators full control, Users read. `C:\ProgramData` lets any user create
-  folders, so this is done even when the folder already exists.
+- `install` and `set-startup-profile` set the folder's owner to Administrators and give it a
+  protected ACL: SYSTEM and Administrators full control, Users read. `C:\ProgramData` lets any
+  user create folders, so this is done even when the folder already exists.
 - The service config and the startup profile are copies `install` takes (`--config`,
   `--startup-profile`), checked first so a bad file changes nothing. Editing an original changes
-  nothing until `install` runs again. The service won't apply a startup profile a
-  non-administrator could change.
+  nothing until `install` runs again or, for the startup profile, until
+  `sol-service set-startup-profile <file>` (or `--clear`) replaces it. Both stage it through
+  `startup_profile`: `check` reads, parses and validates the file before anything changes, and
+  `Staging::store` takes the folder back, writes or removes the copy, and locks the folder down
+  again. Staging applies nothing: the service reads the copy when it starts, which `install`
+  does at once and `set-startup-profile` leaves to the next restart or boot. The service won't
+  apply a startup profile a non-administrator could change.
 - The service reads its config once, at start. A missing one means the defaults, with no policy
   caps. One that is untrusted, unreadable or invalid doesn't stop the service: it runs and
   monitors, but refuses every write except a return to stock, and each GPU's notices say why

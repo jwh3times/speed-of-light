@@ -24,6 +24,9 @@ rules enforce `AGENTS.md` rule 5: nothing writes to the user's GPU without their
   `SpeedOfLight` Windows service, which starts at boot as LocalSystem and drives real GPUs unless
   installed with `--simulate`, and uninstalling a real install resets every GPU to stock. Ask
   first, even with `--simulate`.
+- `^(sol-service|cargo run\b.*\s--) set-startup-profile\b` — it changes or removes the profile
+  the installed service applies to its GPUs at every start, real ones unless it was installed
+  with `--simulate`. Ask first.
 
 ## Protected paths
 

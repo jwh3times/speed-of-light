@@ -41,8 +41,8 @@ _Avoid_: preset, config
 
 **Startup profile**:
 The one profile the service applies when it starts. For the installed service it is an
-administrator-owned copy taken at install time, never the user's own file; a console session
-reads the file it was given.
+administrator-owned copy, taken when the service is installed or when an administrator sets it,
+never the user's own file; a console session reads the file it was given.
 _Avoid_: boot profile, default profile
 
 **Service config**:

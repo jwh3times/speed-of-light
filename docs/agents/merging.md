@@ -77,3 +77,7 @@ check fails a branch that adds, removes or renumbers a section or adds entries t
 ## Release workflow
 
 `release.yml`
+
+## Deploys
+
+none
