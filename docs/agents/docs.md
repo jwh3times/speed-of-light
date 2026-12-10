@@ -30,12 +30,13 @@
   why Rust. Update when a crate is added or its role changes (`Cargo.toml` members), or the
   service's process model, state folder or IPC transport does (`crates/sol-service/src/main.rs`,
   `host.rs`, `winsvc.rs`, `registration.rs`, `trust.rs`, `config.rs`, `startup_profile.rs`,
-  `crates/sol-ipc/`).
+  `crates/sol-ipc/`), or how the GUI reaches the service or the OS (`crates/sol-gui/src/platform.rs`,
+  `windows.rs`, `manager.rs`, `pipe.rs`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
   that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
   `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, and the unit tests in
   `crates/sol-service/src/registration.rs`, `trust.rs`, `winsvc.rs`, `config.rs` and
-  `startup_profile.rs`).
+  `startup_profile.rs`, and `crates/sol-gui/tests/profiles.rs`).
 - `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware
   reports) and how to add coverage. Update when a test layer, a fault in `sim::Faults` or a test
   command changes.

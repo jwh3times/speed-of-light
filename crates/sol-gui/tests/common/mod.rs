@@ -1,6 +1,6 @@
-//! What both GUI-core test files share: the real `Service` on simulated GPUs, and a connector that
+//! What the GUI-core test files share: the real `Service` on simulated GPUs, a connector that
 //! reaches it over in-memory duplex streams served by `sol-ipc`'s `serve_connection` (the pipe's
-//! framing, with no pipe). No hardware.
+//! framing, with no pipe), and a fake per-OS module. No hardware.
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
