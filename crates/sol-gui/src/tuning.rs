@@ -2,6 +2,7 @@
 //! panel shows. Every value is already words or numbers to place (ADR 0005).
 
 use crate::fans::{FanControl, FanMemory};
+use crate::manager::{ManagerView, NoticeView};
 use crate::results::{ApplyResult, ResultView};
 use crate::store::ProfileFile;
 use serde::{Deserialize, Serialize};
@@ -48,10 +49,17 @@ impl Draft {
 /// A question the window must put to the user before the core goes on. Only one at a time.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Question {
-    /// The draft applies to several GPUs (PRO-2): apply it to all of them?
-    ApplyToSeveral { devices: Vec<String> },
+    /// `profile`, a draft or a file, applies to several GPUs (PRO-2): apply it to all of them?
+    ApplyToSeveral { devices: Vec<String>, profile: Profile },
     /// The draft's file holds text the GUI wouldn't have written: overwrite it, or save a copy?
     OverwriteHandEdited { file: String },
+    /// Renaming `file` to `name` rewrites it, and it holds text the GUI wouldn't have written.
+    RenameHandEdited { file: String, name: String },
+    /// Delete `file` from the profile folder.
+    Delete { file: String },
+    /// Make the profile in `file`, named `name`, the startup profile, though the service will
+    /// refuse `problems` at each start for the policy caps.
+    StartupOverCaps { file: String, name: String, problems: Vec<String> },
     /// Re-send the last apply to `device` with `allow_unverified`, once.
     ApplyAnyway { device: DeviceId, risk: String },
     /// Close the draft at `index`, named `name`, discarding its unsaved changes.
@@ -66,7 +74,8 @@ pub(crate) enum Question {
 pub enum Answer {
     /// Go on: apply to all, overwrite, apply anyway, quit.
     Confirm,
-    /// Only for an overwrite: save the draft to a new file instead.
+    /// Only for an overwrite or a rename of a hand-edited file: write a new file instead, and
+    /// leave that one as it is.
     SaveAsCopy,
     Cancel,
 }
@@ -100,6 +109,18 @@ impl Tuning {
     pub fn unsaved(&self) -> Vec<String> {
         self.drafts.iter().filter(|d| d.unsaved()).map(|d| d.profile.name.clone()).collect()
     }
+
+    /// Whether a draft other than one of `except`'s file is named `name`, case aside.
+    pub fn draft_named(&self, name: &str, except: Option<&str>) -> bool {
+        self.drafts.iter().any(|d| {
+            (except.is_none() || d.file.as_deref() != except) && d.profile.name.eq_ignore_ascii_case(name)
+        })
+    }
+
+    /// The drafts open for `file`.
+    pub fn drafts_of<'a>(&'a mut self, file: &'a str) -> impl Iterator<Item = &'a mut Draft> {
+        self.drafts.iter_mut().filter(move |d| d.file.as_deref() == Some(file))
+    }
 }
 
 /// Everything the tuning panel shows.
@@ -120,6 +141,11 @@ pub struct TuningView {
     pub question: Option<QuestionView>,
     /// The last apply's or return to stock's result, item by item (GUI-3).
     pub result: Option<ResultView>,
+    /// The profile manager: every profile file, and autostart.
+    pub manager: ManagerView,
+    /// An administrator prompt being waited on, what came of it, or why a tray action didn't
+    /// happen.
+    pub notice: Option<NoticeView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -379,6 +405,8 @@ impl TuningView {
         devices: Option<&[DeviceStatus]>,
         policy: &PolicyCaps,
         profiles: Vec<ProfileFile>,
+        manager: ManagerView,
+        notice: Option<NoticeView>,
     ) -> Self {
         let choices = devices
             .unwrap_or_default()
@@ -405,6 +433,8 @@ impl TuningView {
             draft: tuning.draft().map(|d| DraftView::build(d, devices, policy, tuning.selected.as_ref())),
             question: tuning.question.as_ref().map(QuestionView::from_question),
             result: tuning.result.as_ref().map(ApplyResult::view),
+            manager,
+            notice,
         }
     }
 }
@@ -549,7 +579,7 @@ impl QuestionView {
     fn from_question(q: &Question) -> Self {
         let choice = |answer, label: &str| Choice { answer, label: label.into() };
         match q {
-            Question::ApplyToSeveral { devices } => QuestionView {
+            Question::ApplyToSeveral { devices, .. } => QuestionView {
                 title: format!("Apply to {} GPUs?", devices.len()),
                 text: format!("This profile applies to {}. Apply it to all of them?", list(devices)),
                 choices: vec![
@@ -565,6 +595,35 @@ impl QuestionView {
                 choices: vec![
                     choice(Answer::Confirm, "Overwrite"),
                     choice(Answer::SaveAsCopy, "Save as copy"),
+                    choice(Answer::Cancel, "Cancel"),
+                ],
+            },
+            Question::RenameHandEdited { file, name } => QuestionView {
+                title: format!("Rename {file}?"),
+                text: format!(
+                    "{file} has text the GUI didn't write, such as comments or your own formatting. Renaming it to \"{name}\" rewrites it in the GUI's format and loses that text. Save a renamed copy instead to keep the file as it is."
+                ),
+                choices: vec![
+                    choice(Answer::Confirm, "Rename it"),
+                    choice(Answer::SaveAsCopy, "Save a renamed copy"),
+                    choice(Answer::Cancel, "Cancel"),
+                ],
+            },
+            Question::Delete { file } => QuestionView {
+                title: format!("Delete {file}?"),
+                text: format!(
+                    "{file} is deleted from your profile folder. A GPU it was applied to keeps its settings, and a startup profile set from it stays set: the service keeps its own copy. If it's open in the tuning panel, it stays open there, unsaved."
+                ),
+                choices: vec![choice(Answer::Confirm, "Delete it"), choice(Answer::Cancel, "Cancel")],
+            },
+            Question::StartupOverCaps { name, problems, .. } => QuestionView {
+                title: format!("Use {name} at startup anyway?"),
+                text: format!(
+                    "\"{name}\" sets values past the policy caps in your service config. At each start, the service will refuse {}, and apply the rest. Use it at startup anyway?",
+                    list(problems)
+                ),
+                choices: vec![
+                    choice(Answer::Confirm, "Use it at startup anyway"),
                     choice(Answer::Cancel, "Cancel"),
                 ],
             },

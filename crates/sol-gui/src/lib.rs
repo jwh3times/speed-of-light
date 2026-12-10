@@ -5,7 +5,8 @@
 //! and turns them into a [`View`] for the window and the tray. The Tauri commands in `main.rs` only
 //! call it, and the frontend only presents what it returns: there are no rules in JavaScript
 //! (ADR 0005). It is tested against the real `Service` on simulated GPUs over in-memory streams
-//! (`tests/core.rs`).
+//! (`tests/core.rs`), with a fake [`Platform`], the per-OS module, standing in for what differs
+//! by OS (`tests/profiles.rs`).
 //!
 //! The GUI is a client like any other (ADR 0004): it reaches the service only through the
 //! documented protocol, never runs a service of its own and never touches hardware.
@@ -13,12 +14,16 @@
 mod connection;
 mod core;
 mod fans;
+mod manager;
 #[cfg(windows)]
 pub mod pipe;
+mod platform;
 mod results;
 mod store;
 mod tuning;
 mod view;
+#[cfg(windows)]
+pub mod windows;
 
 pub use connection::{Connector, Unreachable};
 pub use core::GuiCore;
@@ -26,6 +31,10 @@ pub use fans::{
     Critical, CurveView, FanControl, FanModeChoice, FanTuningField, FixedDuty, Floor, Marker, ModeOption,
     PointView, TuningFieldView,
 };
+pub use manager::{
+    AutostartView, Elevation, ElevationDone, ManagedProfile, ManagerView, NoticeKind, NoticeView, TrayProfile,
+};
+pub use platform::{NotRun, Platform};
 pub use results::{DeviceResultView, ItemView, OutcomeKind, ResultView};
 pub use store::ProfileFile;
 pub use tuning::{

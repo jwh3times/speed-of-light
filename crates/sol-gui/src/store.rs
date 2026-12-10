@@ -80,6 +80,29 @@ impl ProfileStore {
         std::fs::write(&path, text).map_err(|e| format!("Can't write {file}: {e}"))
     }
 
+    pub fn remove(&self, file: &str) -> Result<(), String> {
+        std::fs::remove_file(self.path(file)?).map_err(|e| format!("Can't delete {file}: {e}"))
+    }
+
+    /// Move `from` to `to`, both in the folder. A change of case alone works too, where the
+    /// file system ignores case.
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        std::fs::rename(self.path(from)?, self.path(to)?)
+            .map_err(|e| format!("Can't rename {from} to {to}: {e}"))
+    }
+
+    /// Whether a file other than `except` in the folder holds a profile named `name`, or would
+    /// be the file it is saved in (`file_for`). Case doesn't count: on Windows, `Quiet.toml` is
+    /// `quiet.toml`.
+    pub fn name_taken(&self, name: &str, except: Option<&str>) -> bool {
+        let file = Self::file_for(name);
+        let other = |f: &str| except.is_none_or(|e| !e.eq_ignore_ascii_case(f));
+        (other(&file) && self.exists(&file))
+            || self.list().iter().any(|f| {
+                other(&f.file) && f.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name.trim()))
+            })
+    }
+
     /// The file a new profile named `name` is saved in.
     pub fn file_for(name: &str) -> String {
         let stem: String = name
@@ -101,8 +124,9 @@ impl ProfileStore {
             .unwrap_or_else(|| format!("{stem} (copy).toml"))
     }
 
-    /// Only a plain file name in the folder: never a path out of it.
-    fn path(&self, file: &str) -> Result<PathBuf, String> {
+    /// Where `file` is, such as for an elevated `set-startup-profile` to read. Only a plain file
+    /// name in the folder: never a path out of it.
+    pub fn path(&self, file: &str) -> Result<PathBuf, String> {
         if !is_profile_file(file) || Path::new(file).components().count() != 1 || file.contains(['/', '\\']) {
             return Err(format!("{file:?} isn't a profile file in the profile folder."));
         }

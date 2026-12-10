@@ -19,8 +19,9 @@ path = "src/main.rs"
 [dependencies]
 sol-core.workspace = true
 sol-ipc.workspace = true
-# Only for the service's registration (its name, for the fixes the GUI shows) and, on Windows,
-# whether it is installed. The GUI never runs a `Service` of its own.
+# Only for the service's registration: its name, for the fixes the GUI shows; on Windows, whether
+# it is installed; and where its binary is installed, which *Use at startup* and *Clear* run. The
+# GUI never runs a `Service` of its own.
 sol-service = { path = "../sol-service" }
 serde.workspace = true
 tokio.workspace = true
@@ -31,9 +32,15 @@ clap.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
-# To show a startup failure (the window subsystem has no console to print it to), and to open
-# the hardware-report guide in the user's browser.
-windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+# To show a startup failure (the window subsystem has no console to print it to), to open the
+# hardware-report guide in the user's browser, and for the per-OS module: the administrator prompt
+# (ShellExecuteEx "runas") and the per-user autostart entry (the registry's Run key).
+windows-sys = { workspace = true, features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-build = { version = "2", features = [] }

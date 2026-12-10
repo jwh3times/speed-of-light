@@ -2,6 +2,8 @@
 
 use crate::connection::{Connector, Unreachable};
 use crate::fans::{self, FanMemory, FanModeChoice, FanTuningField};
+use crate::manager::{Action, Elevation, ElevationDone, ManagerView, NoticeView, over_caps};
+use crate::platform::Platform;
 use crate::results::{ApplyResult, DeviceOutcome, What};
 use crate::store::ProfileStore;
 use crate::tuning::{
@@ -15,18 +17,49 @@ use sol_core::tuner::ApplyReport;
 use sol_ipc::framing::Client;
 use sol_ipc::{DeviceStatus, PROTOCOL_VERSION, PolicyCaps, Request, Response};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-/// The GUI's state between polls: the connection, when there is one, the latest snapshot, and the
-/// tuning panel's drafts. Each [`poll`](Self::poll) asks the service for its `Status`; nothing is
-/// streamed. The drafts live here, not in the window, so closing the window keeps them.
-#[derive(Debug)]
+/// The GUI's state between polls: the connection, when there is one, the latest snapshot, the
+/// tuning panel's drafts and the profile manager's actions. Each [`poll`](Self::poll) asks the
+/// service for its `Status`; nothing is streamed. The drafts live here, not in the window, so
+/// closing the window keeps them.
 pub struct GuiCore<C: Connector> {
     connector: C,
     connection: Option<Connection<C::Stream>>,
     /// The latest `Status`, while the service answers.
     snapshot: Option<Snapshot>,
+    /// Why the last poll couldn't reach the service, when it couldn't.
+    last_unreachable: Option<Unreachable>,
     profiles: ProfileStore,
     tuning: Tuning,
+    platform: Arc<dyn Platform>,
+    /// An elevated command waiting for the shell to take it.
+    queued: Option<Elevation>,
+    /// The shell took one and hasn't handed back what came of it.
+    elevating: bool,
+    notice: Option<NoticeView>,
+    /// Development only: *Install the service* installs one on this many simulated GPUs.
+    install_simulation: Option<u32>,
+    autostart: Result<bool, String>,
+}
+
+impl<C: Connector + std::fmt::Debug> std::fmt::Debug for GuiCore<C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuiCore")
+            .field("connector", &self.connector)
+            .field("connected", &self.connection.is_some())
+            .field("snapshot", &self.snapshot)
+            .field("last_unreachable", &self.last_unreachable)
+            .field("profiles", &self.profiles)
+            .field("tuning", &self.tuning)
+            .field("queued", &self.queued)
+            .field("elevating", &self.elevating)
+            .field("notice", &self.notice)
+            .field("install_simulation", &self.install_simulation)
+            .field("autostart", &self.autostart)
+            // The per-OS module holds nothing worth showing.
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -36,37 +69,58 @@ struct Connection<S> {
 }
 
 impl<C: Connector> GuiCore<C> {
-    /// A core that reaches the service through `connector` and keeps the user's profiles in
-    /// `profiles` (`%APPDATA%\SpeedOfLight\profiles\` on Windows). The folder is made on the first
-    /// save.
-    pub fn new(connector: C, profiles: PathBuf) -> Self {
+    /// A core that reaches the service through `connector`, keeps the user's profiles in
+    /// `profiles` (the per-OS module's [`profile_folder`](Platform::profile_folder)) and asks
+    /// `platform` for what differs by OS. The folder is made on the first save.
+    pub fn new(connector: C, profiles: PathBuf, platform: Arc<dyn Platform>) -> Self {
         GuiCore {
             connector,
             connection: None,
             snapshot: None,
+            last_unreachable: None,
             profiles: ProfileStore::new(profiles),
             tuning: Tuning::default(),
+            autostart: platform.autostart(),
+            platform,
+            queued: None,
+            elevating: false,
+            notice: None,
+            install_simulation: None,
         }
     }
 
     /// Ask the service for its status, connecting first if needed, and return what to show.
     pub async fn poll(&mut self) -> View {
-        let view = match self.request(&Request::Status).await {
+        let (mut view, why) = match self.request(&Request::Status).await {
             Ok(Response::Status { devices, guard, backends, startup_profile, policy_caps }) => {
                 let snapshot = Snapshot { devices, guard, backends, startup_profile, policy_caps };
                 // A request that succeeded left its connection open.
                 let view = match &self.connection {
-                    Some(c) => View::connected(&c.service_version, &snapshot),
-                    None => View::unreachable(&Unreachable::Other { detail: "the connection closed".into() }),
+                    Some(c) => (View::connected(&c.service_version, &snapshot), None),
+                    None => {
+                        let why = Unreachable::Other { detail: "the connection closed".into() };
+                        (View::unreachable(&why), Some(why))
+                    }
                 };
                 self.snapshot = Some(snapshot);
                 view
             }
-            Ok(other) => View::unreachable(&Unreachable::Other { detail: unexpected(&other) }),
-            Err(why) => View::unreachable(&why),
+            Ok(other) => {
+                let why = Unreachable::Other { detail: unexpected(&other) };
+                (View::unreachable(&why), Some(why))
+            }
+            Err(why) => (View::unreachable(&why), Some(why)),
         };
+        self.last_unreachable = why;
         if !view.controls_enabled {
             self.snapshot = None;
+        }
+        // The startup line names which of the user's profiles it is (story 63).
+        if let Some(s) = view.startup_profile.as_mut()
+            && let Some(name) = s.name.clone()
+            && let Some(f) = self.profiles.list().into_iter().find(|f| f.name.as_ref() == Some(&name))
+        {
+            s.name_file(f.file);
         }
         self.keep_selection();
         view
@@ -86,7 +140,10 @@ impl<C: Connector> GuiCore<C> {
     /// What the tuning panel shows now. It reads no file but the profile folder's listing, and
     /// asks the service nothing.
     pub fn tuning(&self) -> TuningView {
-        TuningView::build(&self.tuning, self.devices(), &self.policy(), self.profiles.list())
+        let files = self.profiles.list();
+        let startup = self.snapshot.as_ref().map(|s| &s.startup_profile);
+        let manager = ManagerView::build(files.clone(), startup, &self.autostart);
+        TuningView::build(&self.tuning, self.devices(), &self.policy(), files, manager, self.notice.clone())
     }
 
     /// Unsaved drafts' names. Quitting with any asks first.
@@ -108,14 +165,10 @@ impl<C: Connector> GuiCore<C> {
         if name.is_empty() {
             return Err("Give the profile a name.".into());
         }
-        let taken = |n: &str| n.eq_ignore_ascii_case(name);
-        if self.tuning.drafts.iter().any(|d| taken(&d.profile.name)) {
+        if self.tuning.draft_named(name, None) {
             return Err(format!("A profile named \"{name}\" is already open."));
         }
-        let file = ProfileStore::file_for(name);
-        if self.profiles.exists(&file)
-            || self.profiles.list().iter().any(|f| f.name.as_deref().is_some_and(taken))
-        {
+        if self.profiles.name_taken(name, None) {
             return Err(format!("A profile named \"{name}\" already exists: open it to change it."));
         }
         let selected = self
@@ -323,13 +376,246 @@ impl<C: Connector> GuiCore<C> {
     pub async fn apply(&mut self) -> Result<(), String> {
         let profile = self.current()?.profile.clone();
         profile.validate().map_err(|e| e.to_string())?;
-        let devices = self.matched().ok_or_else(|| self.unreachable())?;
+        self.ask_or_apply(profile).await
+    }
+
+    /// Apply the profile in `file` as it is saved, whatever a draft of it holds: the profile
+    /// manager's *Apply*. One that applies to several GPUs asks first.
+    pub async fn apply_profile(&mut self, file: &str) -> Result<(), String> {
+        let profile = self.profiles.load(file)?.profile;
+        self.ask_or_apply(profile).await
+    }
+
+    /// The tray's *Apply profile*: apply the profile in `file`, and say whether the window should
+    /// open. It does unless the apply took effect in full: on a partial result, on why it didn't
+    /// happen, and on the question a profile for several GPUs asks.
+    pub async fn apply_from_tray(&mut self, file: &str) -> bool {
+        let asking = self.tuning.question.is_some();
+        match self.apply_profile(file).await {
+            // A question asked now, or the result.
+            Ok(()) => (!asking && self.tuning.question.is_some()) || self.result_all_applied() != Some(true),
+            Err(why) => {
+                self.notice = Some(NoticeView::failed(format!("{file} wasn't applied: {why}")));
+                true
+            }
+        }
+    }
+
+    /// Apply `profile`, asking first when it applies to several GPUs. A question the window is
+    /// already asking is never replaced: the tray can apply while one waits.
+    async fn ask_or_apply(&mut self, profile: Profile) -> Result<(), String> {
+        let devices = matching(&profile, self.devices().ok_or_else(|| self.unreachable())?);
         if devices.len() > 1 {
+            if self.tuning.question.is_some() {
+                return Err("Answer the question the window is asking first.".into());
+            }
             let devices = devices.iter().map(|d| label(&d.info)).collect();
-            self.tuning.question = Some(Question::ApplyToSeveral { devices });
+            self.tuning.question = Some(Question::ApplyToSeveral { devices, profile });
             return Ok(());
         }
         self.send_apply(profile).await
+    }
+
+    // The profile manager.
+
+    /// Make a new profile file named `name`, targeting the selected GPU (PRO-2), and open it in
+    /// the tuning panel.
+    pub fn create_profile(&mut self, name: &str) -> Result<(), String> {
+        self.new_draft(name)?;
+        if let Err(why) = self.save() {
+            if let Some(i) = self.tuning.current {
+                self.remove_draft(i);
+            }
+            return Err(why);
+        }
+        Ok(())
+    }
+
+    /// Rename the profile in `file` to `name`, and move it to the file a profile of that name is
+    /// saved in. A draft open for it follows it, its unsaved changes kept. It asks first when the
+    /// file holds text the GUI wouldn't write, which the rewrite loses.
+    pub fn rename_profile(&mut self, file: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give the profile a name.".into());
+        }
+        let loaded = self.profiles.load(file)?;
+        if loaded.profile.name == name && ProfileStore::file_for(name) == file {
+            return Ok(());
+        }
+        if self.tuning.draft_named(name, Some(file)) || self.profiles.name_taken(name, Some(file)) {
+            return Err(format!("A profile named \"{name}\" already exists: choose another name."));
+        }
+        if !loaded.canonical {
+            self.tuning.question = Some(Question::RenameHandEdited { file: file.into(), name: name.into() });
+            return Ok(());
+        }
+        self.rename_now(file, name)
+    }
+
+    fn rename_now(&mut self, file: &str, name: &str) -> Result<(), String> {
+        let mut profile = self.profiles.load(file)?.profile;
+        profile.name = name.into();
+        let to = ProfileStore::file_for(name);
+        if to != file {
+            self.profiles.rename(file, &to)?;
+        }
+        self.profiles.write(&to, &profile)?;
+        for d in self.tuning.drafts_of(file) {
+            d.file = Some(to.clone());
+            d.profile.name = name.into();
+            d.saved = Some(profile.clone());
+        }
+        Ok(())
+    }
+
+    /// Write `file`'s profile, named `name`, to that name's file, and leave `file` as it is: the
+    /// way to rename a hand-edited file and keep its text.
+    fn copy_as(&mut self, file: &str, name: &str) -> Result<String, String> {
+        let mut profile = self.profiles.load(file)?.profile;
+        let to = ProfileStore::file_for(name);
+        if self.profiles.exists(&to) {
+            return Err(format!("There is already a file {to} in the profile folder."));
+        }
+        profile.name = name.into();
+        self.profiles.write(&to, &profile)?;
+        Ok(to)
+    }
+
+    /// Write a copy of the profile in `file` under a new name, `<name> (copy)`, leaving the
+    /// original as it is. Returns the copy's file.
+    pub fn duplicate_profile(&mut self, file: &str) -> Result<String, String> {
+        let base = self.profiles.load(file)?.profile.name;
+        let name = (1..1000)
+            .map(|n| if n == 1 { format!("{base} (copy)") } else { format!("{base} (copy {n})") })
+            .find(|n| !self.tuning.draft_named(n, None) && !self.profiles.name_taken(n, None))
+            .ok_or_else(|| format!("{file} has too many copies already."))?;
+        self.copy_as(file, &name)
+    }
+
+    /// Ask, then delete `file` from the profile folder. A draft open for it stays open, unsaved.
+    pub fn delete_profile(&mut self, file: &str) -> Result<(), String> {
+        if !self.profiles.exists(file) {
+            return Err(format!("{file} isn't in the profile folder any more."));
+        }
+        self.tuning.question = Some(Question::Delete { file: file.into() });
+        Ok(())
+    }
+
+    fn delete_now(&mut self, file: &str) -> Result<(), String> {
+        self.profiles.remove(file)?;
+        for d in self.tuning.drafts_of(file) {
+            d.file = None;
+            d.saved = None;
+        }
+        Ok(())
+    }
+
+    /// *Use at startup* (PRO-3): make the profile in `file` the one the service applies at every
+    /// start, through the installed service's `set-startup-profile` and one administrator prompt.
+    /// It warns first when the service would refuse some of it for the policy caps. It takes
+    /// effect at the next service start.
+    pub fn use_at_startup(&mut self, file: &str) -> Result<(), String> {
+        self.no_elevation_open()?;
+        let profile = self.profiles.load(file)?.profile;
+        if self.not_installed() {
+            return Err("Install the service first: it has no startup profile to set until then.".into());
+        }
+        let devices =
+            self.devices().ok_or("The service can't be reached, so its policy caps aren't known.")?;
+        let problems = over_caps(&profile, &matching(&profile, devices), &self.policy());
+        if !problems.is_empty() {
+            self.tuning.question =
+                Some(Question::StartupOverCaps { file: file.into(), name: profile.name, problems });
+            return Ok(());
+        }
+        self.queue_startup(file, profile.name)
+    }
+
+    fn queue_startup(&mut self, file: &str, name: String) -> Result<(), String> {
+        let path = self.profiles.path(file)?;
+        let args = vec!["set-startup-profile".into(), path.to_string_lossy().into_owned()];
+        self.queue(Action::UseAtStartup { name }, self.platform.installed_service(), args);
+        Ok(())
+    }
+
+    /// *Clear startup profile*: from its next start, the service applies none and the GPUs start
+    /// at stock. One administrator prompt.
+    pub fn clear_startup_profile(&mut self) -> Result<(), String> {
+        self.no_elevation_open()?;
+        if self.not_installed() {
+            return Err("The service isn't installed, so it has no startup profile to clear.".into());
+        }
+        let args = vec!["set-startup-profile".into(), "--clear".into()];
+        self.queue(Action::ClearStartup, self.platform.installed_service(), args);
+        Ok(())
+    }
+
+    /// *Install the service*: run `install` of the service binary shipped beside the GUI, through
+    /// one administrator prompt. Only while the service isn't installed.
+    pub fn install_service(&mut self) -> Result<(), String> {
+        self.no_elevation_open()?;
+        if !self.not_installed() {
+            return Err("The service is installed already.".into());
+        }
+        let program = self.platform.bundled_service()?;
+        let mut args = vec!["install".to_string()];
+        if let Some(n) = self.install_simulation {
+            args.extend(["--simulate".to_string(), n.to_string()]);
+        }
+        self.queue(Action::Install, program, args);
+        Ok(())
+    }
+
+    /// Development only: *Install the service* installs one on `gpus` simulated GPUs, so the
+    /// action can be tried without touching a real GPU.
+    pub fn set_install_simulation(&mut self, gpus: Option<u32>) {
+        self.install_simulation = gpus;
+    }
+
+    /// The elevated command queued for the shell to run, if any. While the shell runs it, no
+    /// other can be queued.
+    pub fn take_elevation(&mut self) -> Option<Elevation> {
+        let e = self.queued.take()?;
+        self.elevating = true;
+        Some(e)
+    }
+
+    /// What came of the elevated command [`take_elevation`](Self::take_elevation) gave out.
+    pub fn elevation_done(&mut self, done: ElevationDone) {
+        self.elevating = false;
+        self.notice = Some(done.notice());
+    }
+
+    /// Put the notice away. One waiting on an administrator prompt stays.
+    pub fn dismiss_notice(&mut self) {
+        if self.notice.as_ref().is_some_and(|n| n.dismissable) {
+            self.notice = None;
+        }
+    }
+
+    /// The last poll found the service isn't installed.
+    fn not_installed(&self) -> bool {
+        self.last_unreachable == Some(Unreachable::NotInstalled)
+    }
+
+    /// Turn starting at login on or off (off unless the user turns it on).
+    pub fn set_autostart(&mut self, on: bool) -> Result<(), String> {
+        let set = self.platform.set_autostart(on);
+        self.autostart = self.platform.autostart();
+        set
+    }
+
+    fn no_elevation_open(&self) -> Result<(), String> {
+        if self.queued.is_some() || self.elevating {
+            return Err("Answer the administrator prompt that's already open first.".into());
+        }
+        Ok(())
+    }
+
+    fn queue(&mut self, action: Action, program: PathBuf, args: Vec<String>) {
+        self.notice = Some(NoticeView::waiting(&action));
+        self.queued = Some(Elevation { platform: Arc::clone(&self.platform), action, program, args });
     }
 
     /// Ask before *Apply anyway* for `device`: the last apply, sent again to that GPU alone with
@@ -412,9 +698,15 @@ impl<C: Connector> GuiCore<C> {
             return Ok(AfterAnswer::Nothing);
         }
         match (question, answer) {
-            (Question::ApplyToSeveral { .. }, Answer::Confirm) => {
-                let profile = self.current()?.profile.clone();
-                self.send_apply(profile).await?;
+            (Question::ApplyToSeveral { profile, .. }, Answer::Confirm) => self.send_apply(profile).await?,
+            (Question::RenameHandEdited { file, name }, Answer::Confirm) => self.rename_now(&file, &name)?,
+            (Question::RenameHandEdited { file, name }, Answer::SaveAsCopy) => {
+                self.copy_as(&file, &name)?;
+            }
+            (Question::Delete { file }, Answer::Confirm) => self.delete_now(&file)?,
+            (Question::StartupOverCaps { file, name, .. }, Answer::Confirm) => {
+                self.no_elevation_open()?;
+                self.queue_startup(&file, name)?;
             }
             (Question::OverwriteHandEdited { file }, Answer::Confirm) => self.write(&file)?,
             (Question::OverwriteHandEdited { file }, Answer::SaveAsCopy) => {

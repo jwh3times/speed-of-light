@@ -5,6 +5,7 @@
 
 import "./components.js";
 import "./tuning.js";
+import "./profiles.js";
 
 const invoke = window.__TAURI__.core.invoke;
 const POLL_MS = 1000;
@@ -21,6 +22,8 @@ const stock = $("#stock");
 const error = $("#error");
 const result = $("sol-result");
 const panel = $("sol-tuning-panel");
+const manager = $("sol-profile-manager");
+const notice = $("sol-notice");
 const question = $("sol-question");
 
 /** The core's status line, announced when it changes: never the readings. */
@@ -85,6 +88,8 @@ function renderTuning(t) {
   if (t === null) return; // the first poll hasn't finished
   renderDevices(t);
   panel.update(t);
+  manager.update(t);
+  notice.update(t.notice);
   result.update(t.result, t.enabled);
   question.update(t.question);
   const said = t.result ? `${t.result.title}. ${t.result.summary}` : null;
@@ -119,6 +124,8 @@ async function run(name, args = {}) {
     const t = await invoke(name, args);
     showError(null);
     if (t) renderTuning(t);
+    // A new profile opens in the tuning panel, to set it up.
+    if (name === "create_profile") selectTab($("#tab-tuning"));
   } catch (e) {
     showError(String(e));
     renderTuning(await invoke("tuning"));
