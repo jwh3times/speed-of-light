@@ -14,6 +14,7 @@
 mod connection;
 mod core;
 mod fans;
+mod history;
 mod manager;
 #[cfg(windows)]
 pub mod pipe;
@@ -31,6 +32,7 @@ pub use fans::{
     Critical, CurveView, FanControl, FanModeChoice, FanTuningField, FixedDuty, Floor, Marker, ModeOption,
     PointView, TuningFieldView,
 };
+pub use history::{ChartView, History, HistoryView, SeriesView};
 pub use manager::{
     AutostartView, Elevation, ElevationDone, ManagedProfile, ManagerView, NoticeKind, NoticeView, TrayProfile,
 };

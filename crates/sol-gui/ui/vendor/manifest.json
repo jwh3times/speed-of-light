@@ -1,0 +1,18 @@
+{
+  "about": "The GUI frontend's vendored libraries (ADR 0005). Every file in this folder but this one is listed here, with the SHA-256 of its bytes as published. scripts/check-vendored.mjs checks the hashes and that each licence is one AGENTS.md allows.",
+  "libraries": [
+    {
+      "name": "uPlot",
+      "version": "1.6.32",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/uplot/-/uplot-1.6.32.tgz",
+      "files": [
+        {
+          "path": "uPlot.esm.js",
+          "from": "package/dist/uPlot.esm.js",
+          "sha256": "5dd9b3281aa64b461b42d9945f6adb2649d346502b12281a9ae0d46599a80eba"
+        }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,13 @@
   --warning-bg: #fff4ce;
   --warning-line: #9d5d00;
   --focus: #005fb8;
+  /* The history graphs: a canvas takes no colour from the page, so history.js reads these. */
+  --chart-text: var(--muted);
+  --chart-grid: var(--line);
+  --chart-line-1: #005fb8;
+  --chart-line-2: #b44a00;
+  --chart-line-3: #0f7b0f;
+  --chart-line-4: #8239b8;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -20,6 +27,10 @@
     --warning-bg: #433519;
     --warning-line: #fce100;
     --focus: #99ebff;
+    --chart-line-1: #60cdff;
+    --chart-line-2: #ffb77a;
+    --chart-line-3: #6ccb5f;
+    --chart-line-4: #d6a8ff;
   }
 }
 
@@ -518,8 +529,136 @@ dialog h2 {
   margin-top: 0;
 }
 
+/* The history graphs. */
+
+.history-charts {
+  display: grid;
+  gap: 16px;
+}
+
+.history-chart {
+  margin: 0;
+  min-width: 0;
+}
+
+.history-chart h3 {
+  margin-bottom: 6px;
+}
+
+.history-legend {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.history-legend li {
+  margin: 2px 0;
+}
+
+/* Each line's swatch has its dash, as on the graph: solid, dashed, dotted, double. */
+.history-swatch {
+  display: inline-block;
+  width: 24px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-top: 2px solid var(--chart-line-1);
+}
+
+.history-line-2 {
+  border-top: 2px dashed var(--chart-line-2);
+}
+
+.history-line-3 {
+  border-top: 2px dotted var(--chart-line-3);
+}
+
+.history-line-4 {
+  border-top: 4px double var(--chart-line-4);
+}
+
+/* Resolves the graphs' colours. High contrast would force its own colour on it instead. */
+.chart-probe {
+  forced-color-adjust: none;
+}
+
+/* The layout uPlot's elements need, which its own stylesheet would give (it isn't vendored). */
+.uplot,
+.uplot * {
+  box-sizing: border-box;
+}
+
+.u-wrap {
+  position: relative;
+  user-select: none;
+}
+
+.u-over,
+.u-under,
+.u-axis,
+.u-select {
+  position: absolute;
+}
+
+.u-under {
+  overflow: hidden;
+}
+
+.uplot canvas {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.u-select {
+  pointer-events: none;
+}
+
+.u-cursor-x,
+.u-cursor-y,
+.u-cursor-pt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.u-hz .u-cursor-x {
+  height: 100%;
+  border-right: 1px dashed var(--chart-text);
+}
+
+.u-hz .u-cursor-y {
+  width: 100%;
+  border-bottom: 1px dashed var(--chart-text);
+}
+
+.u-cursor-pt {
+  border-radius: 50%;
+  border: 0 solid;
+  /* uPlot sets an inline background on each point. */
+  background-clip: padding-box !important;
+}
+
+.u-axis.u-off,
+.u-select.u-off,
+.u-cursor-x.u-off,
+.u-cursor-y.u-off,
+.u-cursor-pt.u-off {
+  display: none;
+}
+
 /* High contrast: the system picks every colour. Borders stay, so the structure does too. */
 @media (forced-colors: active) {
+  :root {
+    --chart-text: CanvasText;
+    --chart-grid: GrayText;
+    --chart-line-1: CanvasText;
+    --chart-line-2: Highlight;
+    --chart-line-3: LinkText;
+    --chart-line-4: CanvasText;
+  }
+
   .banner,
   .gpu,
   .draft,
