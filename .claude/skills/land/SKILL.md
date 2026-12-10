@@ -90,7 +90,9 @@ Keep `headSha` as the head being landed, and `closing` and `mentioned` for step 
    no longer the old head, and answers for the new one, which is now the one being landed. Still on
    the old head when it returns (`timedOut`), run it again rather than the catch-up: a Dependabot
    command can take minutes, or go unanswered, and the `Guide` says how long to wait and what to do
-   next.
+   next. `head-moved` here means the new head is not the catch-up's own (`newHead.reason` says
+   why): someone pushed during the wait. Stop and ask (step 1), naming the new head and the
+   reason.
 4. Go to step 4 with the new head.
 
 ## 4. Wait for the checks
