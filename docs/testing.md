@@ -70,7 +70,14 @@ profile* and when it opens the window; *Use at startup* and *Clear* reaching the
 service's `set-startup-profile` with the full path, the policy-caps warning, a failed or
 declined prompt, and one prompt at a time; the dashboard naming the startup profile's file;
 *Install the service* only while it isn't installed, and `--install-simulate`; and autostart,
-off by default. All four files share `tests/common`. The Windows per-OS module's command-line
+off by default. `crates/sol-gui/tests/history.rs` covers the history graphs' buffer, mostly
+with fixed times and no service: it keeps an hour per GPU, by slots and by time, and drops the
+oldest; a sensor the driver doesn't expose, a failed read, an unreachable poll, a GPU or fan
+first seen later, and a pause in the polls are gaps, never zeros; a GPU that left goes once its
+last reading is an hour old; setting the clock back keeps the times in order; percentages span
+0 to 100; and each line's summary in words. Two of its tests go through the GUI core against
+the real `Service`: every poll fills it with no window open, and a poll while the service is
+down is a gap. All five files share `tests/common`. The Windows per-OS module's command-line
 quoting has unit tests in `crates/sol-gui/src/windows.rs`. The Tauri shell, the Windows
 connector, the rest of the Windows per-OS module (the UAC prompt, the `Run` key) and the
 frontend aren't automated: each GUI change carries a manual smoke checklist run against

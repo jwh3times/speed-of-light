@@ -85,5 +85,9 @@ jobs:
       - name: Cargo version matches VERSION
         run: node scripts/check-cargo-version.mjs
 
+      # The GUI's vendored libraries (ADR 0005): each file's SHA-256 and licence, per its manifest.
+      - name: Vendored libraries match their manifest
+        run: node scripts/check-vendored.mjs
+
       - name: Script tests
         run: node --test "scripts/*.test.mjs"

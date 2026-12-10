@@ -21,6 +21,7 @@
   </header>
   <nav class="tabs" role="tablist" aria-label="Screens">
     <button id="tab-dashboard" type="button" role="tab" aria-controls="dashboard" aria-selected="true">Dashboard</button>
+    <button id="tab-history" type="button" role="tab" aria-controls="history" aria-selected="false" tabindex="-1">History</button>
     <button id="tab-tuning" type="button" role="tab" aria-controls="tuning" aria-selected="false" tabindex="-1">Tuning</button>
     <button id="tab-profiles" type="button" role="tab" aria-controls="profiles" aria-selected="false" tabindex="-1">Profiles</button>
   </nav>
@@ -43,6 +44,11 @@
 
       <sol-startup-profile></sol-startup-profile>
       <sol-backends></sol-backends>
+    </section>
+
+    <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <h2>History</h2>
+      <sol-history></sol-history>
     </section>
 
     <section id="tuning" role="tabpanel" aria-labelledby="tab-tuning" hidden>

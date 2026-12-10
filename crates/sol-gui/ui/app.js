@@ -6,6 +6,7 @@
 import "./components.js";
 import "./tuning.js";
 import "./profiles.js";
+import "./history.js";
 
 const invoke = window.__TAURI__.core.invoke;
 const POLL_MS = 1000;
@@ -25,6 +26,8 @@ const panel = $("sol-tuning-panel");
 const manager = $("sol-profile-manager");
 const notice = $("sol-notice");
 const question = $("sol-question");
+const historyGraphs = $("sol-history");
+const historyPanel = $("#history");
 
 /** The core's status line, announced when it changes: never the readings. */
 let lastStatusLine = null;
@@ -116,6 +119,17 @@ async function refresh() {
   } catch (e) {
     console.error("view", e);
   }
+  try {
+    await refreshHistory();
+  } catch (e) {
+    console.error("history", e);
+  }
+}
+
+/** The history graphs, only while their screen shows: an hour of readings is a lot to send. */
+async function refreshHistory() {
+  if (historyPanel.hidden) return;
+  historyGraphs.update(await invoke("history"));
 }
 
 /** Run one core command and show the panel it returns, or why it didn't happen. */
@@ -126,6 +140,8 @@ async function run(name, args = {}) {
     if (t) renderTuning(t);
     // A new profile opens in the tuning panel, to set it up.
     if (name === "create_profile") selectTab($("#tab-tuning"));
+    // The graphs follow the GPU the picker selects.
+    if (name === "select_device") await refreshHistory();
   } catch (e) {
     showError(String(e));
     renderTuning(await invoke("tuning"));
@@ -151,7 +167,7 @@ document.addEventListener("clear-guard", async () => {
   announcer.textContent = said;
 });
 
-// The screens: Dashboard and Tuning, as tabs. Arrow keys move between them.
+// The screens: Dashboard, History, Tuning and Profiles, as tabs. Arrow keys move between them.
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 function selectTab(tab) {
   for (const t of tabs) {
@@ -160,6 +176,7 @@ function selectTab(tab) {
     t.tabIndex = selected ? 0 : -1;
     document.getElementById(t.getAttribute("aria-controls")).hidden = !selected;
   }
+  refreshHistory().catch((e) => console.error("history", e));
 }
 for (const tab of tabs) {
   tab.addEventListener("click", () => selectTab(tab));
