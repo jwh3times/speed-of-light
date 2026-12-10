@@ -1,6 +1,6 @@
 ---
 name: test-prover
-description: Prove that a change's new or changed tests catch what they were written for — run each one on its own and fail a run that matched no tests, put the base version of the fix back in a scratch worktree and confirm every new test goes red, break each changed guard one mutation at a time and confirm a test catches it, and check asserted names and strings against the source. Never changes the checkout it is called from. Use before committing a fix or feature that adds tests, in code review, and from open-pr when a branch adds tests.
+description: Prove that a change's new or changed tests catch what they were written for — run each one on its own and fail a run that matched no tests, put the base version of the fix back in a scratch worktree and confirm every new test goes red, break each changed guard one mutation at a time and confirm a test catches it, and check asserted names and strings against the source. Never writes the checkout it is called from, and reports it when a command it ran rewrote the checkout's package links. Use before committing a fix or feature that adds tests, in code review, and from open-pr when a branch adds tests.
 argument-hint: "A base ref (default: the merge-base with origin/main), and optionally the tests to prove"
 context: fork
 model: inherit
@@ -79,8 +79,9 @@ which `mutate.mjs` finds from git's own install), so write it as any bash snippe
 instead, since the shell that calls `mutate.mjs` mangles them. The `outcome` of a run is `red`,
 `green`, `zero-match`, `timeout` or `error`; read `tail` for why. `error` means the command never
 ran or never finished on its own (it could not start, the shell did not find it, a signal ended
-it): that run proves nothing either way, so the test or mutation it was for is reported unproven,
-never killed. A file inside a folder `setup` linked is never edited (`mutate.mjs` refuses it); a
+it), or the checkout's package links point into the worktree (`checkoutChanged`, below): that run
+proves nothing either way, so the test or mutation it was for is reported unproven, never killed.
+A file inside a folder `setup` linked is never edited (`mutate.mjs` refuses it); a
 runner may still write its caches there.
 
 A linked folder is the checkout's own, so a package manager that installs from the worktree
@@ -103,9 +104,10 @@ failed; a skipped, todo or filtered-out test is not counted. `zero-match` means 
 selected nothing, or every test it selected skipped itself (a missing service or variable): the
 test as written never runs in that form, which is a finding, and the proof of that test stops
 there. `red` means it fails with the fix in place: report it and go on with the others.
-`error` means the command itself did not run: correct the command (and say which `Test commands`
-entry is wrong), or report the test unproven. A `testCount` of `null` means the runner printed no
-count this script reads: give it `--count`, or name the test as unproven for want of a count.
+`error` with an empty `checkoutChanged` means the command never ran or never finished on its own:
+correct the command (and say which `Test commands` entry is wrong), or report the test unproven.
+A `testCount` of `null` means the runner printed no count this script reads: give it `--count`, or
+name the test as unproven for want of a count.
 
 ## 4. Red without the fix
 
