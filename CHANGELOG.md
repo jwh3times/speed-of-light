@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.1] - 2026-12-10
+
+### Changed
+
+- build(deps): Bump `serde_json` from `1.0.154` to `1.0.157` in the cargo-minor-and-patch group across 1 directory (#87)
+
 ## [0.10.0] - 2026-12-10
 
 ### Added
