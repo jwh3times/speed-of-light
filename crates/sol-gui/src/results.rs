@@ -8,6 +8,8 @@ use sol_core::tuner::{ApplyReport, BlockCause, ItemReport, Outcome};
 /// The last apply or return to stock, as the service reported it.
 #[derive(Debug, Clone)]
 pub(crate) struct ApplyResult {
+    /// Set when it is shown: see [`ResultView::number`].
+    pub number: u64,
     pub what: What,
     pub devices: Vec<DeviceOutcome>,
     /// The service refused the whole request, in its words.
@@ -85,6 +87,7 @@ impl ApplyResult {
         };
         let offers = matches!(self.what, What::Apply(_));
         ResultView {
+            number: self.number,
             title,
             summary,
             all_applied,
@@ -105,6 +108,9 @@ impl ApplyResult {
 /// An apply's or a return to stock's result.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResultView {
+    /// Which result this is: each apply, *Apply anyway* and return to stock makes a new number,
+    /// even when it reads the same as the last, so the window announces each one once.
+    pub number: u64,
     pub title: String,
     pub summary: String,
     pub all_applied: bool,

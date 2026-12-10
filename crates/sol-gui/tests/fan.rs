@@ -370,6 +370,21 @@ async fn the_live_marker_shows_the_selected_gpus_temperature_and_duty() {
     assert_eq!(f.note.as_deref(), Some("The service can't be reached."));
 }
 
+#[tokio::test]
+async fn the_live_marker_reads_whole_degrees_and_percent_like_the_dashboard() {
+    let mut s = setup(1).await;
+    s.gui.new_draft("whole").unwrap();
+    s.gui.set_fan_mode(FanModeChoice::Curve).unwrap();
+
+    // Under firmware control the simulated fans run 30 % + 2.5 % a degree over 45 °C: 75.75 %.
+    s.running.gpus[0].set_temp(63.3);
+    s.running.service.lock().unwrap().tick(SEC);
+    s.gui.poll().await;
+
+    // A screen reader reads this line: never `63.3 °C, fans at 75.75 %`.
+    assert_eq!(s.fan().now, "Simulated GPU (sim:0) now: 63 °C, fans at 76 %.");
+}
+
 /// Each mode as the picker offers it: its label, and whether it can be chosen.
 fn modes(f: &FanControl) -> Vec<(&str, bool)> {
     f.modes.iter().map(|m| (m.label.as_str(), m.enabled)).collect()

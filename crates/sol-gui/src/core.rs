@@ -680,7 +680,8 @@ impl<C: Connector> GuiCore<C> {
 
     async fn reset(&mut self, device: Option<DeviceId>) -> Result<(), String> {
         let response = self.request(&Request::Reset { device }).await.map_err(|why| why.title())?;
-        self.tuning.result = Some(self.result(What::Reset, response));
+        let result = self.result(What::Reset, response);
+        self.tuning.show(result);
         Ok(())
     }
 
@@ -747,7 +748,8 @@ impl<C: Connector> GuiCore<C> {
     async fn send_apply(&mut self, profile: Profile) -> Result<(), String> {
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
         let response = self.request(&request).await.map_err(|why| why.title())?;
-        self.tuning.result = Some(self.result(What::Apply(profile), response));
+        let result = self.result(What::Apply(profile), response);
+        self.tuning.show(result);
         Ok(())
     }
 
@@ -762,7 +764,7 @@ impl<C: Connector> GuiCore<C> {
         let request = Request::ApplyProfile { profile: narrowed.clone(), allow_unverified: true };
         let response = self.request(&request).await.map_err(|why| why.title())?;
         let again = self.result(What::Apply(narrowed), response);
-        let result = self.tuning.result.as_mut().ok_or("Nothing has been applied.")?;
+        let mut result = self.tuning.result.take().ok_or("Nothing has been applied.")?;
         match again.error {
             Some(e) => result.error = Some(e),
             None => {
@@ -774,18 +776,23 @@ impl<C: Connector> GuiCore<C> {
                 }
             }
         }
+        // Changed in place, but a new result to hear.
+        self.tuning.show(result);
         Ok(())
     }
 
     fn result(&self, what: What, response: Response) -> ApplyResult {
         match response {
             Response::Applied { reports } => ApplyResult {
+                number: 0,
                 what,
                 devices: reports.into_iter().map(|report| self.outcome(report)).collect(),
                 error: None,
             },
-            Response::Error { message } => ApplyResult { what, devices: Vec::new(), error: Some(message) },
-            other => ApplyResult { what, devices: Vec::new(), error: Some(unexpected(&other)) },
+            Response::Error { message } => {
+                ApplyResult { number: 0, what, devices: Vec::new(), error: Some(message) }
+            }
+            other => ApplyResult { number: 0, what, devices: Vec::new(), error: Some(unexpected(&other)) },
         }
     }
 
