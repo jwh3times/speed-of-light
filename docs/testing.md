@@ -80,6 +80,24 @@ GPU, so it is asked for like `sol-service install --simulate`. Without `--allow-
 every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-writes` makes
 the simulated GPUs keep their power limit and offsets, so those writes come back Not enforced.
 
+The window can be read and driven without looking at the screen, through WebView2's remote
+debugger (the Chrome DevTools Protocol), as #64's and #67's checks were (#72):
+
+- From PowerShell, set `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"`,
+  and point `$env:APPDATA` at a scratch folder so the profiles stay out of your real
+  `%APPDATA%\SpeedOfLight\profiles`. Then start `sol-gui --pipe \\.\pipe\<name>` against a console
+  `sol-service run --simulate N --pipe \\.\pipe\<name>`. PowerShell returns at once for a GUI
+  app while it keeps running (`Get-Process sol-gui`).
+- `http://127.0.0.1:9333/json/list` lists the targets (the first answer can take a few seconds
+  while WebView2 starts). The `type: "page"` target's `webSocketDebuggerUrl` takes the protocol
+  over a WebSocket: `Runtime.enable`, then `Runtime.evaluate` with `awaitPromise` and
+  `returnByValue` reads the page and drives it (query elements, click buttons), and
+  `Runtime.exceptionThrown` and `Runtime.consoleAPICalled` (errors and warnings) catch the
+  frontend's errors. Node 22 or later needs nothing installed: its built-in `fetch` and
+  `WebSocket` are enough.
+- It doesn't reach the tray menu, the UAC prompts, the `Run` key at login or Narrator, which stay
+  on the manual checklist.
+
 ### Service acceptance run (manual, elevated, simulated GPUs)
 
 Some of the Windows service can't run in the hermetic suite: the Service Control Manager's stop
