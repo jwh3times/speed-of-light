@@ -22,6 +22,7 @@
   <nav class="tabs" role="tablist" aria-label="Screens">
     <button id="tab-dashboard" type="button" role="tab" aria-controls="dashboard" aria-selected="true">Dashboard</button>
     <button id="tab-tuning" type="button" role="tab" aria-controls="tuning" aria-selected="false" tabindex="-1">Tuning</button>
+    <button id="tab-profiles" type="button" role="tab" aria-controls="profiles" aria-selected="false" tabindex="-1">Profiles</button>
   </nav>
   <main>
     <!-- Announces changes to the service's state, the crash guard and apply results, never the readings. -->
@@ -29,6 +30,7 @@
 
     <sol-service-banner></sol-service-banner>
     <sol-guard-banner></sol-guard-banner>
+    <sol-notice></sol-notice>
     <p id="error" class="error" role="alert" hidden></p>
     <sol-result></sol-result>
 
@@ -46,6 +48,11 @@
     <section id="tuning" role="tabpanel" aria-labelledby="tab-tuning" hidden>
       <h2>Tuning</h2>
       <sol-tuning-panel></sol-tuning-panel>
+    </section>
+
+    <section id="profiles" role="tabpanel" aria-labelledby="tab-profiles" hidden>
+      <h2>Profiles</h2>
+      <sol-profile-manager></sol-profile-manager>
     </section>
 
     <sol-question></sol-question>

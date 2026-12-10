@@ -60,9 +60,23 @@ as the GPU's fan mode; points dragged within their bounds and added with the mou
 keyboard; refusals in `sol-core`'s own words that change nothing, matching what the service
 refuses; the driver's minimum duty drawn as a floor; the critical band the service enforces,
 the lowest of every GPU a curve applies to; the live marker; a GPU without fan control; and
-the Advanced section's tuning fields. All three files share `tests/common`. The Tauri shell, the Windows connector and the
+the Advanced section's tuning fields. `crates/sol-gui/tests/profiles.rs` covers the profile
+manager the same way, with a fake per-OS module that records the elevated commands and
+autostart changes it is asked for and answers with the exit code, refusal or failure a test
+gives it, so nothing runs elevated: creating, renaming (case-only, a name another profile or an
+unsaved draft has, the question before rewriting a hand-edited file and its renamed copy),
+duplicating and deleting files; applying a saved file rather than its draft; the tray's *Apply
+profile* and when it opens the window; *Use at startup* and *Clear* reaching the installed
+service's `set-startup-profile` with the full path, the policy-caps warning, a failed or
+declined prompt, and one prompt at a time; the dashboard naming the startup profile's file;
+*Install the service* only while it isn't installed, and `--install-simulate`; and autostart,
+off by default. All four files share `tests/common`. The Windows per-OS module's command-line
+quoting has unit tests in `crates/sol-gui/src/windows.rs`. The Tauri shell, the Windows
+connector, the rest of the Windows per-OS module (the UAC prompt, the `Run` key) and the
 frontend aren't automated: each GUI change carries a manual smoke checklist run against
-`sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`. Without `--allow-unverified`,
+`sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`, and *Install the service* is
+tried with `sol-gui --install-simulate 1`, which registers a real Windows service on a simulated
+GPU, so it is asked for like `sol-service install --simulate`. Without `--allow-unverified`,
 every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-writes` makes
 the simulated GPUs keep their power limit and offsets, so those writes come back Not enforced.
 

@@ -33,6 +33,10 @@ fn no_profiles() -> PathBuf {
     std::env::temp_dir().join("sol-gui-tests-save-no-profiles")
 }
 
+fn no_platform() -> Arc<FakePlatform> {
+    Arc::new(FakePlatform::default())
+}
+
 fn reading<'a>(view: &'a View, device: usize, label: &str) -> &'a str {
     let d = &view.devices[device];
     match d.readings.iter().find(|r| r.label == label) {
@@ -185,7 +189,7 @@ async fn clear_resets_the_crash_guard() {
 
 fn unreachable(view: &View) -> (&str, &str) {
     match &view.service {
-        ServiceView::Unreachable { title, fix } => (title, fix),
+        ServiceView::Unreachable { title, fix, .. } => (title, fix),
         other => panic!("expected the service to be unreachable, got {other:?}"),
     }
 }
@@ -294,8 +298,11 @@ fn service_speaking(speaks: u32, others: Arc<AtomicUsize>) -> Handler {
 #[tokio::test]
 async fn a_service_speaking_another_protocol_version_names_the_fix_and_gets_no_requests() {
     let others = Arc::new(AtomicUsize::new(0));
-    let mut gui =
-        GuiCore::new(Duplex::to(service_speaking(PROTOCOL_VERSION - 1, Arc::clone(&others))), no_profiles());
+    let mut gui = GuiCore::new(
+        Duplex::to(service_speaking(PROTOCOL_VERSION - 1, Arc::clone(&others))),
+        no_profiles(),
+        no_platform(),
+    );
 
     let view = gui.poll().await;
 
@@ -326,7 +333,7 @@ async fn a_service_that_answers_the_handshake_with_another_version_is_a_mismatch
             Response::Error { message: "not this test's request".into() }
         }
     });
-    let mut gui = GuiCore::new(Duplex::to(handler), no_profiles());
+    let mut gui = GuiCore::new(Duplex::to(handler), no_profiles(), no_platform());
 
     let view = gui.poll().await;
 
@@ -372,7 +379,7 @@ async fn a_failed_read_hides_the_last_telemetry_rather_than_show_it_stale() {
     // The service keeps the last good telemetry when a read fails for any reason but a lost GPU.
     let last = Telemetry { gpu_temp: Some(Celsius(64.0)), ..Telemetry::default() };
     let status = device_status(Some(last), Some("the driver timed out"));
-    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![status])), no_profiles());
+    let mut gui = GuiCore::new(Duplex::to(service_reporting(vec![status])), no_profiles(), no_platform());
 
     let d = gui.poll().await.devices.remove(0);
 
@@ -384,8 +391,11 @@ async fn a_failed_read_hides_the_last_telemetry_rather_than_show_it_stale() {
 #[tokio::test]
 async fn a_gpu_nothing_limits_says_so() {
     let free = Telemetry { gpu_temp: Some(Celsius(50.0)), limiters: Vec::new(), ..Telemetry::default() };
-    let mut gui =
-        GuiCore::new(Duplex::to(service_reporting(vec![device_status(Some(free), None)])), no_profiles());
+    let mut gui = GuiCore::new(
+        Duplex::to(service_reporting(vec![device_status(Some(free), None)])),
+        no_profiles(),
+        no_platform(),
+    );
 
     assert_eq!(gui.poll().await.devices[0].limited_by, "nothing");
 }

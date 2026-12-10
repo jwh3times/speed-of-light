@@ -1,0 +1,198 @@
+// The profile manager and the notice line. Like the other screens, each takes the part of the view
+// the GUI core built and only places it (ADR 0005): which profiles there are, which one is the
+// startup profile, and what came of an administrator prompt all come from the core. A control asks
+// the core through a `command` event; app.js sends it and hands the new view back.
+//
+// There are no browser dialogs: renaming happens in the row, and a question the core asks (delete,
+// rename a hand-edited file, a startup profile past the caps) is the shared question dialog.
+
+import { button, command, el, setCommandText, setText, uniqueId } from "./components.js";
+
+/** The user's profiles: create, rename, duplicate, delete, apply, use at startup; and autostart. */
+class ProfileManager extends HTMLElement {
+  connectedCallback() {
+    if (this.list) return;
+    this.setAttribute("role", "region");
+    this.setAttribute("aria-label", "Profiles");
+
+    // Create.
+    const create = el("div", "field");
+    const nameId = uniqueId("create");
+    const nameLabel = el("label", "", "New profile");
+    nameLabel.htmlFor = nameId;
+    this.newName = el("input");
+    Object.assign(this.newName, { id: nameId, type: "text", placeholder: "Its name" });
+    this.create = button("Create", () => command(this, "create_profile", { name: this.newName.value }));
+    this.newName.addEventListener("keydown", (e) => e.key === "Enter" && this.create.click());
+    create.append(nameLabel, this.newName, this.create);
+    const createHint = el(
+      "p",
+      "quiet",
+      "A new profile targets the GPU selected above, and opens in the Tuning tab to set it up. Apply and Use at startup use the saved file: save a draft first to include its changes.",
+    );
+
+    // The list.
+    this.empty = el("p", "quiet", "No profiles yet. Profiles are TOML files in your profile folder, in the format sol apply reads.");
+    this.list = el("ul", "profiles");
+    this.renaming = null;
+
+    // The startup profile.
+    const startup = el("div", "startup-actions");
+    const startupHeading = el("h3", "", "Startup profile");
+    const startupHelp = el(
+      "p",
+      "quiet",
+      "Use at startup makes a profile the one the service applies every time the PC starts. The service keeps its own copy, so a later edit to the file needs Use at startup again. It and Clear each ask for administrator rights once, and take effect at the next service start.",
+    );
+    this.clear = button("Clear startup profile", () => command(this, "clear_startup_profile"));
+    startup.append(startupHeading, startupHelp, this.clear);
+
+    // Autostart.
+    const auto = el("div", "set-row");
+    const autoId = uniqueId("autostart");
+    this.autostart = el("input");
+    Object.assign(this.autostart, { id: autoId, type: "checkbox" });
+    this.autostart.addEventListener("change", () => command(this, "set_autostart", { on: this.autostart.checked }));
+    const autoLabel = el("label", "inline", "Start Speed of Light in the tray when I log in");
+    autoLabel.htmlFor = autoId;
+    this.autostartNote = el("p", "warning");
+    auto.append(this.autostart, autoLabel);
+
+    this.append(create, createHint, this.empty, this.list, startup, auto, this.autostartNote);
+  }
+
+  update(t) {
+    // Kept, so opening or closing a rename redraws without waiting for the poll.
+    this.last = t;
+    const m = t.manager;
+    const enabled = t.enabled;
+    this.newName.disabled = !enabled;
+    this.create.disabled = !enabled || t.selected === null;
+    // The name box empties once its profile is made.
+    if (document.activeElement !== this.newName && m.profiles.some((p) => p.name === this.newName.value.trim())) {
+      this.newName.value = "";
+    }
+
+    this.empty.hidden = m.profiles.length > 0;
+    // Rebuilt only when what it shows changes, so focus and an open rename survive the poll.
+    const key = JSON.stringify([m.profiles, enabled, this.renaming]);
+    if (this.list.dataset.key !== key) {
+      const focused = document.activeElement?.dataset?.action;
+      const focusedFile = document.activeElement?.closest?.("li")?.dataset.file;
+      this.list.replaceChildren(...m.profiles.map((p) => this.row(p, enabled)));
+      this.list.dataset.key = key;
+      if (focused && focusedFile !== undefined) {
+        [...this.list.children]
+          .find((li) => li.dataset.file === focusedFile)
+          ?.querySelector(`[data-action="${focused}"]`)
+          ?.focus();
+      }
+    }
+
+    this.clear.disabled = !enabled || !m.clear_offered;
+    if (document.activeElement !== this.autostart) this.autostart.checked = m.autostart.on;
+    this.autostartNote.hidden = m.autostart.note === null;
+    setText(this.autostartNote, m.autostart.note ?? "");
+  }
+
+  row(p, enabled) {
+    const li = el("li", "profile");
+    li.dataset.file = p.file;
+    const headingId = uniqueId("profile");
+    li.setAttribute("role", "group");
+    li.setAttribute("aria-labelledby", headingId);
+    const head = el("p", "profile-head");
+    head.id = headingId;
+    head.append(el("strong", "", p.name ?? p.file));
+    if (p.name !== null) head.append(document.createTextNode(` (${p.file})`));
+    if (p.startup) head.append(el("span", "badge", "Startup profile"));
+    li.append(head);
+    if (p.problem) li.append(el("p", "warning", p.problem));
+
+    if (this.renaming === p.file) {
+      li.append(this.renameForm(p));
+      return li;
+    }
+    const actions = el("div", "actions");
+    const act = (text, name, args, usable) => {
+      const b = button(text, () => command(this, name, args));
+      b.dataset.action = name;
+      b.disabled = !usable;
+      return b;
+    };
+    const valid = p.name !== null;
+    const rename = button("Rename…", () => {
+      this.renaming = p.file;
+      this.list.dataset.key = "";
+      this.update(this.last);
+      this.list.querySelector("input.rename")?.focus();
+    });
+    rename.dataset.action = "rename";
+    rename.disabled = !valid;
+    actions.append(
+      act("Apply", "apply_profile", { file: p.file }, enabled && valid),
+      rename,
+      act("Duplicate", "duplicate_profile", { file: p.file }, valid),
+      act("Delete…", "delete_profile", { file: p.file }, true),
+      act("Use at startup…", "use_at_startup", { file: p.file }, enabled && valid),
+    );
+    li.append(actions);
+    return li;
+  }
+
+  renameForm(p) {
+    const form = el("div", "field");
+    const id = uniqueId("rename");
+    const label = el("label", "", "New name");
+    label.htmlFor = id;
+    const input = el("input", "rename");
+    Object.assign(input, { id, type: "text", value: p.name ?? "" });
+    const done = () => {
+      this.renaming = null;
+      this.list.dataset.key = "";
+      this.update(this.last);
+      this.list.querySelector(`li[data-file="${CSS.escape(p.file)}"] [data-action="rename"]`)?.focus();
+    };
+    const save = button("Rename", () => {
+      const name = input.value;
+      this.renaming = null;
+      command(this, "rename_profile", { file: p.file, name });
+    });
+    const cancel = button("Cancel", done);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") save.click();
+      if (e.key === "Escape") done();
+    });
+    form.append(label, input, save, cancel);
+    return form;
+  }
+}
+
+/**
+ * One line above every screen: an administrator prompt being waited on, what came of it, or why
+ * a tray action didn't happen. The window has no pop-ups of its own; a screen reader hears it.
+ */
+class Notice extends HTMLElement {
+  connectedCallback() {
+    if (this.text) return;
+    this.className = "banner";
+    this.setAttribute("role", "status");
+    this.text = el("p", "banner-title");
+    this.dismiss = button("Dismiss", () => command(this, "dismiss_notice"));
+    this.append(this.text, this.dismiss);
+    this.hidden = true;
+  }
+
+  update(n) {
+    this.hidden = n === null;
+    if (!n) return;
+    this.classList.toggle("banner-error", n.kind === "failed");
+    this.classList.toggle("banner-warning", n.kind === "waiting");
+    setCommandText(this.text, n.text);
+    // The core says when it can be put away: not while a prompt waits.
+    this.dismiss.hidden = !n.dismissable;
+  }
+}
+
+customElements.define("sol-profile-manager", ProfileManager);
+customElements.define("sol-notice", Notice);

@@ -64,11 +64,12 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   as data), `trust` (the state folder's ACL), `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
-  `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, and the fan-curve
-  editor's `fans`) is transport-free and tested in `tests/core.rs`, `tests/tuning.rs` and
-  `tests/fan.rs`; `pipe` is the Windows
-  connector, `main.rs` the thin Tauri shell, and `ui/` the no-build-step frontend (ADR 0005),
-  which only presents.
+  `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, the fan-curve
+  editor's `fans`, and the profile manager's `manager`) is transport-free and tested in
+  `tests/core.rs`, `tests/tuning.rs`, `tests/fan.rs` and `tests/profiles.rs`. `platform` is the
+  per-OS module's trait (elevated commands, autostart, the profile folder), which the tests fake
+  and `windows` implements; `pipe` is the Windows connector, `main.rs` the thin Tauri shell, and
+  `ui/` the no-build-step frontend (ADR 0005), which only presents.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.
@@ -94,7 +95,9 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
    especially while other tuning tools are running. The same goes for `sol-service install`,
    `uninstall` and `set-startup-profile`, even with `--simulate`: they register or remove a
    service on the user's machine, or change what it applies at every start, and uninstalling a
-   real (non-`--simulate`) install resets every GPU to stock.
+   real (non-`--simulate`) install resets every GPU to stock. The GUI's *Install the service*,
+   *Use at startup* and *Clear startup profile* run those commands, so clicking them (even after
+   `sol-gui --install-simulate`) needs asking too.
 6. **Compat matrix entries need evidence**: a hardware-report issue link or `selftest` output.
    Never add a `verified` entry you didn't observe. The build rejects entries with empty
    evidence.

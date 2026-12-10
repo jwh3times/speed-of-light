@@ -19,7 +19,7 @@ export function setText(e, text) {
 }
 
 /** Set text in which `backticked` spans are commands, shown as code the user can copy. */
-function setCommandText(e, text) {
+export function setCommandText(e, text) {
   if (e.dataset.text === text) return;
   e.replaceChildren(...text.split("`").map((part, i) => (i % 2 ? el("code", "", part) : document.createTextNode(part))));
   e.dataset.text = text;
@@ -85,7 +85,10 @@ class ServiceBanner extends HTMLElement {
     this.setAttribute("role", "alert");
     this.title_ = el("p", "banner-title");
     this.fix = el("p", "banner-fix");
-    this.append(this.title_, this.fix);
+    // Only while the service isn't installed: one administrator prompt, then the GUI connects.
+    this.install = button("Install the service…", () => command(this, "install_service"));
+    this.install.title = "Runs sol-service.exe install, from beside the GUI, with administrator rights.";
+    this.append(this.title_, this.fix, this.install);
     this.hidden = true;
   }
 
@@ -96,6 +99,7 @@ class ServiceBanner extends HTMLElement {
       setCommandText(this.title_, service.title);
       setCommandText(this.fix, service.fix);
     }
+    this.install.hidden = !(down && service.install);
   }
 }
 
@@ -182,8 +186,9 @@ class StartupProfile extends HTMLElement {
   update(s) {
     this.hidden = s === null;
     if (s) {
+      const profile = s.label;
       updatePairs(this.pairs, [
-        ["Profile", s.name ?? "none"],
+        ["Profile", profile],
         ["At this start", s.summary],
       ]);
     }
