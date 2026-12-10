@@ -10,8 +10,8 @@
       "sourceType": "github"
     },
     "ci-triage": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
-      "computedHash": "281fcd14b6edc04327e7607839bc423b85123d25494591a22a07e3629a5e5e7e",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
+      "computedHash": "e29feb6cd740d5e8091c74dd128783c18791ae12ed7cbd58909447767ec9d092",
       "installMode": "copy",
       "skillPath": "skills/ci-triage/SKILL.md",
       "source": "jwh3times/skills",
@@ -36,8 +36,8 @@
       "sourceType": "github"
     },
     "dependabot": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
-      "computedHash": "5c2935fdb2368089821b0adf9266387ae4a4a739a95e27fae285718f8a90ccfe",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
+      "computedHash": "d9102064cc70d040f7571369741bdc762639a528bd569772a8ae61a0c31b38a4",
       "installMode": "copy",
       "skillPath": "skills/dependabot/SKILL.md",
       "source": "jwh3times/skills",
@@ -53,7 +53,7 @@
       "sourceType": "github"
     },
     "docs-updater": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "1c06a67e0e9133564b6936d6315b34be374fd7d200d48f8ac533d295b4130e8f",
       "installMode": "copy",
       "skillPath": "skills/docs-updater/SKILL.md",
@@ -70,7 +70,7 @@
       "sourceType": "github"
     },
     "end-session": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "12b2f9fc4e31c50d80a4fb81f3cffddcbe9bbd9f9275b06dee297c751e2488ec",
       "installMode": "copy",
       "skillPath": "skills/end-session/SKILL.md",
@@ -105,7 +105,7 @@
       "sourceType": "github"
     },
     "handoff": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "c9e91ae4779a4988293ee514efda67fa0934933beabc3a53ad909ec1a663903e",
       "installMode": "copy",
       "skillPath": "skills/handoff/SKILL.md",
@@ -131,15 +131,15 @@
       "sourceType": "github"
     },
     "land": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
-      "computedHash": "c5be6726b9404f52f051389676923f17e8ea943c05f5bcd748c1132d1040aa8a",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
+      "computedHash": "760c0a2c82bf3046773192fe3502ae1d151c215d0e5a1b08ab55647c6b329fd9",
       "installMode": "copy",
       "skillPath": "skills/land/SKILL.md",
       "source": "jwh3times/skills",
       "sourceType": "github"
     },
     "lets-go": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "b50039426aa17d1a88ec47db33cf8b11a8559c08690bed069f90ff9f64d7bcd9",
       "installMode": "copy",
       "skillPath": "skills/lets-go/SKILL.md",
@@ -147,7 +147,7 @@
       "sourceType": "github"
     },
     "open-pr": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "b5c68ff50d89bc411a27d5aef72b5a6d5db556fddc4cae9b59d56688f553c403",
       "installMode": "copy",
       "skillPath": "skills/open-pr/SKILL.md",
@@ -164,7 +164,7 @@
       "sourceType": "github"
     },
     "records-audit": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "ee802f677799d29fe049ce1fbcc3d72b5c997947842e4a75628a1a9b85abfbcb",
       "installMode": "copy",
       "skillPath": "skills/records-audit/SKILL.md",
@@ -208,7 +208,7 @@
       "sourceType": "github"
     },
     "test-prover": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "e7ad6a177c67bdeb459f473f987b3e05f9c1f06dedb65dab5093bee61a3e47e1",
       "installMode": "copy",
       "skillPath": "skills/test-prover/SKILL.md",
@@ -216,7 +216,7 @@
       "sourceType": "github"
     },
     "tldr": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "32df33740e9664c89d165ca5d6b5ed91224a18a241685ba5e0777018ee9c1eaf",
       "installMode": "copy",
       "skillPath": "skills/tldr/SKILL.md",
@@ -278,7 +278,7 @@
       "sourceType": "github"
     },
     "what-next": {
-      "commit": "930ab528d7f51e36425d236800d98ffbf0ba9067",
+      "commit": "7121caa024d0be945a2a4f3ffea7892af2442195",
       "computedHash": "34ec1e0453544a039643a7f390bd0d0502b51fb9a3cc30b922330d62587a51ae",
       "installMode": "copy",
       "skillPath": "skills/what-next/SKILL.md",
