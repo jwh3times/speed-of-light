@@ -24,6 +24,13 @@ From an open pull request to a merged, released and packaged version. What CI ru
   `null_mut()`. It cleared with no dismissal once each system-returned pointer became a `NonNull`
   before use, ACE fields were read with `read_unaligned` at offsets checked against the ACE's
   `AceSize`, and each SID was validated (`IsValidSid`, `GetLengthSid` within the entry).
+- **An alert in a vendored library is dismissed, not patched.** On PR #89,
+  `js/prototype-pollution-utility` (medium) on uPlot's own `assign()` helper in
+  `crates/sol-gui/ui/vendor/uPlot.esm.js` blocked the merge with every check green. The file is
+  kept as published and `scripts/check-vendored.mjs` checks its hash, so editing it is no remedy.
+  The maintainer dismissed it as won't fix once every key of the options object `ui/history.js`
+  passes to uPlot was checked to be fixed there (the core supplies only values). Re-vendoring a
+  new uPlot can raise it again on new lines: check the keys again before asking for the dismissal.
 - **No `CodeQL` check on the head at all also blocks**, as on a PR opened before CodeQL default
   setup was configured. Closing and reopening the PR does not start an analysis; a new commit does
   (`git commit --allow-empty`).
