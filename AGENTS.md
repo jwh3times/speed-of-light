@@ -40,6 +40,7 @@ node scripts/check-skills.mjs            # installed skills match skills-lock.js
 node scripts/lint-agent-neutrality.mjs   # skill and agent sources read correctly from both trees
 node scripts/check-docs.mjs              # doc links resolve and docs/agents/docs.md maps every doc
 node scripts/check-cargo-version.mjs     # Cargo.toml's workspace version matches VERSION
+node scripts/check-vendored.mjs          # the GUI's vendored libraries match their manifest and licences
 node scripts/next-version.mjs            # the version the next merge to main will mint
 node scripts/check-changelog.mjs         # the branch's changelog.d/ fragment is valid
 node scripts/stamp-changelog.mjs --dry-run   # the sections the release workflow would stamp
@@ -65,11 +66,13 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
   `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, the fan-curve
-  editor's `fans`, and the profile manager's `manager`) is transport-free and tested in
-  `tests/core.rs`, `tests/tuning.rs`, `tests/fan.rs` and `tests/profiles.rs`. `platform` is the
-  per-OS module's trait (elevated commands, autostart, the profile folder), which the tests fake
-  and `windows` implements; `pipe` is the Windows connector, `main.rs` the thin Tauri shell, and
-  `ui/` the no-build-step frontend (ADR 0005), which only presents.
+  editor's `fans`, the profile manager's `manager`, and the history graphs' `history`) is
+  transport-free and tested in `tests/core.rs`, `tests/tuning.rs`, `tests/fan.rs`,
+  `tests/profiles.rs` and `tests/history.rs`. `platform` is the per-OS module's trait (elevated
+  commands, autostart, the profile folder), which the tests fake and `windows` implements; `pipe`
+  is the Windows connector, `main.rs` the thin Tauri shell, and `ui/` the no-build-step frontend
+  (ADR 0005), which only presents. Its libraries are vendored in `ui/vendor/`, each listed with
+  its SHA-256 and licence in `manifest.json`, which `scripts/check-vendored.mjs` checks.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.

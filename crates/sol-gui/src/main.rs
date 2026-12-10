@@ -70,8 +70,8 @@ mod app {
     use sol_gui::pipe::PipeConnector;
     use sol_gui::windows::WindowsPlatform;
     use sol_gui::{
-        AfterAnswer, Answer, AutostartView, FanModeChoice, FanTuningField, GuiCore, ManagerView, Platform,
-        PowerUnit, TrayProfile, TuningView, View,
+        AfterAnswer, Answer, AutostartView, FanModeChoice, FanTuningField, GuiCore, HistoryView, ManagerView,
+        Platform, PowerUnit, TrayProfile, TuningView, View,
     };
     use std::sync::{Arc, Mutex};
 
@@ -108,6 +108,8 @@ mod app {
         core: tokio::sync::Mutex<Core>,
         latest: Mutex<Option<View>>,
         tuning: Mutex<Option<TuningView>>,
+        /// The history graphs as the window last asked for them, for when a poll holds `core`.
+        history: Mutex<Option<HistoryView>>,
         /// The profiles the tray's *Apply profile* menu lists now, so it is rebuilt only when
         /// they change.
         tray_profiles: Mutex<Option<Vec<TrayProfile>>>,
@@ -133,6 +135,18 @@ mod app {
     #[tauri::command]
     fn tuning(gui: State<'_, Shared>) -> Option<TuningView> {
         gui.tuning.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The selected GPU's last hour, or `None` before any poll has seen it. Built only when the
+    /// window asks, which it does only while the History screen shows. It never waits on the
+    /// pipe: while a poll holds the core, it hands back what it built last time.
+    #[tauri::command]
+    fn history(gui: State<'_, Shared>) -> Option<HistoryView> {
+        let mut kept = gui.history.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(core) = gui.core.try_lock() {
+            *kept = core.history();
+        }
+        kept.clone()
     }
 
     /// Clear the tripped crash guard, then poll at once so the banner goes.
@@ -512,6 +526,7 @@ mod app {
             core: tokio::sync::Mutex::new(core),
             latest: Mutex::new(None),
             tuning: Mutex::new(None),
+            history: Mutex::new(None),
             tray_profiles: Mutex::new(None),
         });
 
@@ -522,6 +537,7 @@ mod app {
             .invoke_handler(tauri::generate_handler![
                 view,
                 tuning,
+                history,
                 clear_guard,
                 select_device,
                 new_draft,
