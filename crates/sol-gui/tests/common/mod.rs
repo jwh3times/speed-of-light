@@ -1,6 +1,6 @@
-//! What both GUI-core test files share: the real `Service` on simulated GPUs, and a connector that
+//! What the GUI-core test files share: the real `Service` on simulated GPUs, a connector that
 //! reaches it over in-memory duplex streams served by `sol-ipc`'s `serve_connection` (the pipe's
-//! framing, with no pipe). No hardware.
+//! framing, with no pipe), and a fake per-OS module. No hardware.
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -8,10 +8,11 @@ use sol_core::backend::GpuDevice;
 use sol_core::compat::CompatMatrix;
 use sol_core::sim::{SimConfig, SimulatedGpu};
 use sol_core::tuner::SafetyPolicy;
-use sol_gui::{Connector, GuiCore, Unreachable};
+use sol_gui::{Connector, GuiCore, NotRun, Platform, Unreachable};
 use sol_ipc::framing::{Handler, serve_connection};
 use sol_service::{Service, ServiceOptions};
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::DuplexStream;
@@ -113,10 +114,88 @@ impl Connector for Duplex {
 }
 
 /// A GUI core connected to `running`, keeping its profiles in `profiles`, and the link to take
-/// the service down with.
+/// the service down with. Its per-OS module is a [`FakePlatform`] nobody looks at.
 pub fn gui_with_profiles(running: &Running, profiles: &Path) -> (GuiCore<Duplex>, Duplex) {
+    gui_with_platform(running, profiles, Arc::new(FakePlatform::default()))
+}
+
+/// As [`gui_with_profiles`], with a per-OS module the test can look at.
+pub fn gui_with_platform(
+    running: &Running,
+    profiles: &Path,
+    platform: Arc<FakePlatform>,
+) -> (GuiCore<Duplex>, Duplex) {
     let link = Duplex::to(running.handler());
-    (GuiCore::new(link.clone(), profiles.to_path_buf()), link)
+    (GuiCore::new(link.clone(), profiles.to_path_buf(), platform), link)
+}
+
+/// Where the fake says the installed service binary is.
+pub const INSTALLED_SERVICE: &str = r"C:\Program Files\SpeedOfLight\sol-service.exe";
+/// Where the fake says the service binary shipped beside the GUI is.
+pub const BUNDLED_SERVICE: &str = r"D:\Downloads\speed-of-light\sol-service.exe";
+
+/// One elevated command the GUI asked the per-OS module to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ran {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+/// A per-OS module that runs nothing: it records each elevated command and answers with the
+/// outcomes a test queued (exit code 0 when none is queued), and keeps the autostart entry in
+/// memory, off to begin with.
+#[derive(Debug, Default)]
+pub struct FakePlatform {
+    ran: Mutex<Vec<Ran>>,
+    outcomes: Mutex<VecDeque<Result<i32, NotRun>>>,
+    autostart: Mutex<bool>,
+}
+
+impl FakePlatform {
+    pub fn ran(&self) -> Vec<Ran> {
+        self.ran.lock().unwrap().clone()
+    }
+
+    /// The next elevated command ends this way.
+    pub fn will(&self, outcome: Result<i32, NotRun>) {
+        self.outcomes.lock().unwrap().push_back(outcome);
+    }
+
+    pub fn autostart_on(&self) -> bool {
+        *self.autostart.lock().unwrap()
+    }
+}
+
+impl Platform for FakePlatform {
+    fn run_elevated(&self, program: &Path, args: &[String]) -> Result<i32, NotRun> {
+        self.ran.lock().unwrap().push(Ran { program: program.to_path_buf(), args: args.to_vec() });
+        self.outcomes.lock().unwrap().pop_front().unwrap_or(Ok(0))
+    }
+
+    fn autostart(&self) -> Result<bool, String> {
+        Ok(self.autostart_on())
+    }
+
+    fn set_autostart(&self, on: bool) -> Result<(), String> {
+        *self.autostart.lock().unwrap() = on;
+        Ok(())
+    }
+
+    fn manual_command(&self, program: &Path, args: &[String]) -> String {
+        format!("run `{} {}` as an administrator", program.display(), args.join(" "))
+    }
+
+    fn profile_folder(&self) -> Result<PathBuf, String> {
+        Err("the tests give the core its profile folder themselves".into())
+    }
+
+    fn installed_service(&self) -> PathBuf {
+        PathBuf::from(INSTALLED_SERVICE)
+    }
+
+    fn bundled_service(&self) -> Result<PathBuf, String> {
+        Ok(PathBuf::from(BUNDLED_SERVICE))
+    }
 }
 
 pub fn sim(id: &str) -> SimulatedGpu {

@@ -3,7 +3,7 @@
 //! decided in the core.
 //!
 //! ```text
-//! sol-gui [--pipe \\.\pipe\speed-of-light]
+//! sol-gui [--pipe \\.\pipe\speed-of-light] [--background] [--install-simulate N]
 //! ```
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -19,9 +19,7 @@ fn main() {
 }
 
 #[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use sol_gui::windows::wide;
 
 #[cfg(windows)]
 fn show_error(message: &str) {
@@ -70,12 +68,16 @@ mod app {
     use clap::Parser;
     use sol_core::device::ClockDomain;
     use sol_gui::pipe::PipeConnector;
-    use sol_gui::{AfterAnswer, Answer, FanModeChoice, FanTuningField, GuiCore, PowerUnit, TuningView, View};
+    use sol_gui::windows::WindowsPlatform;
+    use sol_gui::{
+        AfterAnswer, Answer, AutostartView, FanModeChoice, FanTuningField, GuiCore, ManagerView, Platform,
+        PowerUnit, TrayProfile, TuningView, View,
+    };
     use std::sync::{Arc, Mutex};
 
-    use tauri::menu::{Menu, MenuItem};
+    use tauri::menu::{Menu, MenuItem, Submenu};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+    use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, Wry};
 
     #[derive(Parser, Debug)]
     #[command(name = "sol-gui", version, about = "Speed of Light: the tray client")]
@@ -83,10 +85,20 @@ mod app {
         /// Named pipe of the service: the installed service's by default, or a console session's.
         #[arg(long, default_value = sol_ipc::PIPE_NAME)]
         pipe: String,
+        /// Start in the tray without opening the window, as autostart at login does.
+        // Autostart's entry passes `sol_gui::windows::BACKGROUND_FLAG`: keep the two the same.
+        #[arg(long = "background")]
+        background: bool,
+        /// Development: "Install the service" installs one on N simulated GPUs, so it can be
+        /// tried without touching a real GPU.
+        #[arg(long, value_name = "N")]
+        install_simulate: Option<u32>,
     }
 
     const TRAY: &str = "sol";
     const WINDOW: &str = "main";
+    /// A tray menu item that applies a profile: this, then its file's name.
+    const APPLY_PREFIX: &str = "apply:";
 
     type Core = GuiCore<PipeConnector>;
 
@@ -96,6 +108,9 @@ mod app {
         core: tokio::sync::Mutex<Core>,
         latest: Mutex<Option<View>>,
         tuning: Mutex<Option<TuningView>>,
+        /// The profiles the tray's *Apply profile* menu lists now, so it is rebuilt only when
+        /// they change.
+        tray_profiles: Mutex<Option<Vec<TrayProfile>>>,
     }
 
     impl Gui {
@@ -254,6 +269,8 @@ mod app {
         if result == Ok(AfterAnswer::Quit) {
             app.exit(0);
         }
+        // *Use at startup anyway* queues the administrator prompt.
+        elevate(&app, &gui);
         refresh(&app, &gui).await;
         result.map(|_| tuning_now(&gui))
     }
@@ -261,6 +278,90 @@ mod app {
     #[tauri::command]
     fn open_hardware_report_guide() -> Result<(), String> {
         super::open_hardware_report_guide()
+    }
+
+    // The profile manager.
+
+    #[tauri::command]
+    async fn create_profile(gui: State<'_, Shared>, name: String) -> Tuned {
+        edit(&gui, |c| c.create_profile(&name)).await
+    }
+
+    #[tauri::command]
+    async fn rename_profile(gui: State<'_, Shared>, file: String, name: String) -> Tuned {
+        edit(&gui, |c| c.rename_profile(&file, &name)).await
+    }
+
+    #[tauri::command]
+    async fn duplicate_profile(gui: State<'_, Shared>, file: String) -> Tuned {
+        edit(&gui, |c| c.duplicate_profile(&file).map(|_| ())).await
+    }
+
+    #[tauri::command]
+    async fn delete_profile(gui: State<'_, Shared>, file: String) -> Tuned {
+        edit(&gui, |c| c.delete_profile(&file)).await
+    }
+
+    #[tauri::command]
+    async fn set_autostart(gui: State<'_, Shared>, on: bool) -> Tuned {
+        edit(&gui, |c| c.set_autostart(on)).await
+    }
+
+    #[tauri::command]
+    async fn dismiss_notice(gui: State<'_, Shared>) -> Tuned {
+        edit(&gui, |c| {
+            c.dismiss_notice();
+            Ok(())
+        })
+        .await
+    }
+
+    /// Apply a profile as it is saved. The dashboard is polled at once.
+    #[tauri::command]
+    async fn apply_profile(app: AppHandle, gui: State<'_, Shared>, file: String) -> Tuned {
+        let result = gui.core.lock().await.apply_profile(&file).await;
+        refresh(&app, &gui).await;
+        result.map(|()| tuning_now(&gui))
+    }
+
+    /// *Use at startup*: it may warn first; otherwise the administrator prompt follows.
+    #[tauri::command]
+    async fn use_at_startup(app: AppHandle, gui: State<'_, Shared>, file: String) -> Tuned {
+        edit_then_elevate(&app, &gui, |c| c.use_at_startup(&file)).await
+    }
+
+    #[tauri::command]
+    async fn clear_startup_profile(app: AppHandle, gui: State<'_, Shared>) -> Tuned {
+        edit_then_elevate(&app, &gui, Core::clear_startup_profile).await
+    }
+
+    #[tauri::command]
+    async fn install_service(app: AppHandle, gui: State<'_, Shared>) -> Tuned {
+        edit_then_elevate(&app, &gui, Core::install_service).await
+    }
+
+    /// Run `edit`, which may queue an elevated command, then run what it queued.
+    async fn edit_then_elevate(
+        app: &AppHandle,
+        gui: &Shared,
+        edit: impl FnOnce(&mut Core) -> Result<(), String>,
+    ) -> Tuned {
+        let result = self::edit(gui, edit).await;
+        elevate(app, gui);
+        result
+    }
+
+    /// Run the elevated command the core queued, if it queued one, away from the command that
+    /// queued it: the administrator prompt waits on the user, and the poll goes on meanwhile.
+    fn elevate(app: &AppHandle, gui: &Shared) {
+        tauri::async_runtime::spawn(run_elevation(app.clone(), Arc::clone(gui)));
+    }
+
+    async fn run_elevation(app: AppHandle, gui: Shared) {
+        let Some(elevation) = gui.core.lock().await.take_elevation() else { return };
+        let done = elevation.run().await;
+        gui.core.lock().await.elevation_done(done);
+        refresh(&app, &gui).await;
     }
 
     fn tuning_now(gui: &Gui) -> TuningView {
@@ -278,20 +379,68 @@ mod app {
             draft: None,
             question: None,
             result: None,
+            manager: ManagerView {
+                profiles: Vec::new(),
+                clear_offered: false,
+                autostart: AutostartView { on: false, note: None },
+            },
+            notice: None,
         }
     }
 
     async fn refresh(app: &AppHandle, gui: &Gui) {
-        let (view, tuning) = {
+        let (view, tuning, profiles) = {
             let mut core = gui.core.lock().await;
             let view = core.poll().await;
-            (view, core.tuning())
+            let tuning = core.tuning();
+            // From the same listing of the folder as the window's.
+            let profiles = tuning.manager.tray_profiles();
+            (view, tuning, profiles)
         };
         if let Some(tray) = app.tray_by_id(TRAY) {
             let _ = tray.set_tooltip(Some(&view.tooltip));
+            let mut listed = gui.tray_profiles.lock().unwrap_or_else(|e| e.into_inner());
+            if listed.as_ref() != Some(&profiles)
+                && let Ok(menu) = tray_menu(app, &profiles)
+            {
+                let _ = tray.set_menu(Some(menu));
+                *listed = Some(profiles);
+            }
         }
         *gui.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(view);
         gui.keep(tuning);
+    }
+
+    /// The tray's menu: Open, *Apply profile ▸* with the saved profiles, Return to stock, Quit.
+    fn tray_menu(app: &AppHandle, profiles: &[TrayProfile]) -> tauri::Result<Menu<Wry>> {
+        let open = MenuItem::with_id(app, "open", "Open Speed of Light", true, None::<&str>)?;
+        let apply = Submenu::with_id(app, "apply", "Apply profile", true)?;
+        if profiles.is_empty() {
+            apply.append(&MenuItem::with_id(
+                app,
+                "no-profiles",
+                "No saved profiles",
+                false,
+                None::<&str>,
+            )?)?;
+        }
+        for p in profiles {
+            let id = format!("{APPLY_PREFIX}{}", p.file);
+            apply.append(&MenuItem::with_id(app, id, &p.name, true, None::<&str>)?)?;
+        }
+        let stock = MenuItem::with_id(app, "stock", "Return to stock", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+        Menu::with_items(app, &[&open, &apply, &stock, &quit])
+    }
+
+    /// The tray's *Apply profile*: no question unless the profile applies to several GPUs. One
+    /// that didn't fully apply, or couldn't, opens the window on why.
+    async fn tray_apply(app: AppHandle, gui: Shared, file: String) {
+        let open = gui.core.lock().await.apply_from_tray(&file).await;
+        refresh(&app, &gui).await;
+        if open {
+            open_window(&app);
+        }
     }
 
     /// One `Status` a second, from start to quit, window open or not.
@@ -334,13 +483,6 @@ mod app {
         open_window(&app);
     }
 
-    /// The user's profiles: `%APPDATA%\SpeedOfLight\profiles\`, made on the first save.
-    fn profile_folder() -> Result<std::path::PathBuf, String> {
-        let appdata = std::env::var_os("APPDATA")
-            .ok_or("APPDATA isn't set, so the GUI can't find your profile folder.")?;
-        Ok(std::path::PathBuf::from(appdata).join("SpeedOfLight").join("profiles"))
-    }
-
     /// Show the window, making it if it was closed. Closing it destroys its webview (ADR 0004).
     fn open_window(app: &AppHandle) {
         if let Some(w) = app.get_webview_window(WINDOW) {
@@ -361,10 +503,16 @@ mod app {
 
     pub fn run() -> Result<(), String> {
         let cli = Cli::parse();
+        let platform = Arc::new(WindowsPlatform);
+        // The user's profiles: `%APPDATA%\SpeedOfLight\profiles\`, made on the first save.
+        let profiles = platform.profile_folder()?;
+        let mut core = GuiCore::new(PipeConnector::new(cli.pipe), profiles, platform);
+        core.set_install_simulation(cli.install_simulate);
         let gui: Shared = Arc::new(Gui {
-            core: tokio::sync::Mutex::new(GuiCore::new(PipeConnector::new(cli.pipe), profile_folder()?)),
+            core: tokio::sync::Mutex::new(core),
             latest: Mutex::new(None),
             tuning: Mutex::new(None),
+            tray_profiles: Mutex::new(None),
         });
 
         let app = tauri::Builder::default()
@@ -397,12 +545,20 @@ mod app {
                 reset,
                 dismiss_result,
                 open_hardware_report_guide,
+                create_profile,
+                rename_profile,
+                duplicate_profile,
+                delete_profile,
+                apply_profile,
+                use_at_startup,
+                clear_startup_profile,
+                install_service,
+                set_autostart,
+                dismiss_notice,
             ])
             .setup(move |app| {
-                let open = MenuItem::with_id(app, "open", "Open Speed of Light", true, None::<&str>)?;
-                let stock = MenuItem::with_id(app, "stock", "Return to stock", true, None::<&str>)?;
-                let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&open, &stock, &quit])?;
+                // The first poll fills in the saved profiles.
+                let menu = tray_menu(app.handle(), &[])?;
                 let shared = Arc::clone(&gui);
                 let mut tray = TrayIconBuilder::with_id(TRAY)
                     .tooltip("Speed of Light: connecting to the service")
@@ -416,7 +572,16 @@ mod app {
                         "quit" => {
                             tauri::async_runtime::spawn(tray_quit(app.clone(), Arc::clone(&shared)));
                         }
-                        _ => {}
+                        id => {
+                            if let Some(file) = id.strip_prefix(APPLY_PREFIX) {
+                                let file = file.to_string();
+                                tauri::async_runtime::spawn(tray_apply(
+                                    app.clone(),
+                                    Arc::clone(&shared),
+                                    file,
+                                ));
+                            }
+                        }
                     })
                     .on_tray_icon_event(|tray, e| {
                         if let TrayIconEvent::Click {
@@ -434,7 +599,9 @@ mod app {
                 tray.build(app)?;
 
                 tauri::async_runtime::spawn(poll(app.handle().clone(), Arc::clone(&gui)));
-                open_window(app.handle());
+                if !cli.background {
+                    open_window(app.handle());
+                }
                 Ok(())
             })
             .build(tauri::generate_context!())

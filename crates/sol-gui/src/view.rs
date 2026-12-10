@@ -54,6 +54,8 @@ pub enum ServiceView {
     Unreachable {
         title: String,
         fix: String,
+        /// Offer *Install the service*: only when it isn't installed.
+        install: bool,
     },
 }
 
@@ -69,6 +71,12 @@ pub struct GuardView {
 pub struct StartupProfileView {
     /// Its name, when it has one: a rejected file may never have been parsed.
     pub name: Option<String>,
+    /// The file in the user's profile folder holding a profile of that name: which of their
+    /// profiles it is. The service applies the copy it took when it was set, which a later edit
+    /// to this file doesn't change.
+    pub file: Option<String>,
+    /// The line the dashboard shows for it: its name, and the file of that name.
+    pub label: String,
     pub state: StartupState,
     pub summary: String,
 }
@@ -102,7 +110,11 @@ impl View {
         View {
             tooltip: truncate(format!("Speed of Light\n{title}"), TOOLTIP_MAX),
             status_line: title.clone(),
-            service: ServiceView::Unreachable { title, fix: why.fix() },
+            service: ServiceView::Unreachable {
+                title,
+                fix: why.fix(),
+                install: *why == Unreachable::NotInstalled,
+            },
             controls_enabled: false,
             devices: Vec::new(),
             guard: None,
@@ -168,7 +180,21 @@ impl StartupProfileView {
                 (None, StartupState::Rejected, format!("Not used at this start: {reason}"))
             }
         };
-        StartupProfileView { name: name.cloned(), state, summary }
+        StartupProfileView {
+            label: name.cloned().unwrap_or_else(|| "none".into()),
+            name: name.cloned(),
+            file: None,
+            state,
+            summary,
+        }
+    }
+
+    /// Name `file`, the user's profile of the same name, beside it.
+    pub(crate) fn name_file(&mut self, file: String) {
+        if let Some(name) = &self.name {
+            self.label = format!("{name}: the name of your profile {file}");
+        }
+        self.file = Some(file);
     }
 }
 

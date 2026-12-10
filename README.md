@@ -11,8 +11,8 @@ safe default that replaces MSI Afterburner.**
 > clock offset and fan control are implemented and tested against a simulated GPU, but they
 > haven't been verified on any driver yet, so they stay blocked unless you opt in with
 > `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and tunes the power limit,
-> clock offsets and fans, with a fan-curve editor; a profile manager in it, and an in-game
-> overlay, are still to come.
+> clock offsets and fans, with a fan-curve editor and a profile manager; an in-game overlay is
+> still to come.
 > See the [PRD](docs/PRD.md) and [ROADMAP](ROADMAP.md).
 
 ## Why
@@ -40,7 +40,7 @@ them. Speed of Light competes on **trust**:
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile | Hotkeys, per-game profiles |
 | Overlay | n/a | PresentMon frame metrics, RTSS integration, native overlay |
-| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard, a tuning panel and a fan-curve editor | A profile manager in the GUI |
+| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard, a tuning panel, a fan-curve editor and a profile manager | History graphs in the GUI |
 | Vendors | NVIDIA (NVML) | AMD (ADLX), Intel (IGCL) |
 
 ## Quick start
@@ -96,22 +96,32 @@ sol reset
 `sol-gui` is a tray client for the service. It needs nothing installed beyond the WebView2
 runtime, which Windows 11 and most Windows 10 machines already have. Like `sol`, it is an
 ordinary unelevated client: it never runs a service of its own and never touches the GPU, and
-quitting it changes nothing the service is doing.
+quitting it changes nothing the service is doing. The three things that need an administrator
+(**Install the service**, **Use at startup** and **Clear startup profile**, below) each run one
+`sol-service` command through one administrator prompt; the GUI itself never runs elevated.
 
 ```powershell
 sol-gui                                         # talks to the installed service
+sol-gui --background                            # starts in the tray, with no window
 sol-gui --pipe \\.\pipe\sol-dev                 # or to a console session:
 sol-service run --simulate 2 --pipe \\.\pipe\sol-dev
 ```
 
 It lives in the system tray: the tooltip shows each GPU's temperature and fan mode, and the
-menu has **Open**, **Return to stock** (every GPU, at once) and **Quit**. Closing the window
+menu has **Open**, **Apply profile** (each of your saved profiles), **Return to stock** (every
+GPU, at once) and **Quit**. Applying from the tray opens the window only when there is
+something to see: a question (a profile for several GPUs asks first), a result that isn't
+fully applied, or why it couldn't apply. Closing the window
 leaves it in the tray, using no GPU and a few MiB of memory, and launching it again opens the
 window it already has. The dashboard shows each GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
 its fan mode and active profile, and the service's notices. It also shows the startup profile
-and what the service did with it, each backend's state, and a tripped crash guard as a banner
-with **Clear**. When the service isn't installed, is stopped, or comes from a different release,
-the GUI says which and shows the command that fixes it, and its controls stay disabled. It
+(and which of your profile files has its name) and what the service did with it, each
+backend's state, and a tripped crash guard as a banner with **Clear**. When the service isn't
+installed, is stopped, or comes from a different release, the GUI says which and shows the
+command that fixes it, and its controls stay disabled. While the service isn't installed, it
+also offers **Install the service**: one administrator prompt, then `install` of the
+`sol-service.exe` beside the GUI, with no service config or startup profile (the defaults, with
+no caps). It
 follows the system's light or dark theme and high-contrast colours.
 
 The **Tuning** screen edits a named profile: one of yours, or a new one, which targets the GPU
@@ -134,10 +144,23 @@ enforced (with the value set and the one the driver reads back), Rejected, Block
 has verified it on your driver offers **Apply anyway**, for that one apply, after a warning
 that names the risk; one known to be broken never does. A profile that applies to more than one
 GPU asks before it applies. **Return to stock**, at the top of every screen, resets the picked
-GPU at once. A profile manager comes to the GUI next
-([#23](https://github.com/jwh3times/speed-of-light/issues/23)).
+GPU at once.
 
-To control a real GPU, install the service from an **elevated** terminal. Close Afterburner,
+The **Profiles** screen lists every file in your profile folder, with why a file can't be used
+when it isn't a valid profile, and marks the one whose name the service's startup profile has.
+**Create** makes a profile for the picked GPU and opens it in Tuning. **Rename**, **Duplicate**
+and **Delete** work on the files; delete asks first, and renaming a file you edited by hand asks
+before rewriting it, offering **Save a renamed copy** to keep the original. **Apply** applies the
+saved file, not an unsaved draft of it. **Use at startup** makes a profile the one the service
+applies at every start, through one administrator prompt (`sol-service set-startup-profile`,
+below); it warns first when your service config's policy caps would refuse part of it. The
+service keeps its own copy, so a later edit to the file needs **Use at startup** again, and it
+takes effect at the next service start. **Clear startup profile** removes it the same way. A
+checkbox starts the GUI in the tray when you log in (`sol-gui --background`, for your user only);
+it is off until you turn it on.
+
+To control a real GPU, install the service from an **elevated** terminal (or with the GUI's
+**Install the service**, which takes no service config or startup profile). Close Afterburner,
 Fan Control and other tuning tools first: two tools driving the same fans fight each other.
 `sol probe` lists any that are still running, and the service warns while one is.
 
@@ -156,8 +179,9 @@ the fans back to firmware control before anything else. It runs from a copy in
 `%ProgramData%\SpeedOfLight` (with the logs), so editing your file changes nothing by itself. To
 change the service config, run `install` again. To change or remove the startup profile without
 reinstalling, run `sol-service set-startup-profile <file>` or `sol-service set-startup-profile
---clear`, elevated: it checks the file as `install` does, a bad one changes nothing, and the new
-profile applies when the service next starts.
+--clear`, elevated (the GUI's **Use at startup** and **Clear startup profile** run them for
+you): it checks the file as `install` does, a bad one changes nothing, and the new profile
+applies when the service next starts.
 
 The service config (`examples\config.toml` shows every key) holds your policy caps (the highest
 power limit and clock offsets the service will ever apply, whoever asks), the tick rate, the

@@ -329,6 +329,41 @@ label.inline {
   gap: 8px;
 }
 
+/* The profile manager. */
+.profiles {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.profile {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.profile-head {
+  margin: 0 0 6px;
+}
+
+.badge {
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--focus);
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+.startup-actions {
+  margin-top: 16px;
+}
+
+.banner > button {
+  margin-top: 8px;
+}
+
 /* The fan-curve editor: hand-written SVG, coloured only from here. */
 .fan-chart {
   display: block;
@@ -491,6 +526,8 @@ dialog h2 {
   .control,
   .result,
   .error,
+  .profile,
+  .badge,
   dialog,
   select,
   input,
