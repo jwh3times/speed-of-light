@@ -100,21 +100,22 @@
     new view. It polls `Status` once a second from start to quit, window open or not; nothing
     is streamed. Each poll goes into the core's history (`history`): the last hour of every
     GPU's readings, one slot per poll on a clock that only moves forward, in memory only, with a
-    missing reading, a failed read or an unreachable poll kept as a gap. The window reads the latest views from the shell,
-    so its polling never waits on the pipe. Closing the window destroys its webview and the GUI
-    stays in the tray; a second launch opens the first instance's window. A Blocked result's
-    hardware-report button opens one fixed address in the user's browser.
+    missing reading, a failed read or an unreachable poll kept as a gap. The window reads the
+    latest views from the shell, so its polling never waits on the pipe. Closing the window
+    destroys its webview and the GUI stays in the tray; a second launch opens the first
+    instance's window. A Blocked result's hardware-report button opens one fixed address in the
+    user's browser.
   - **The frontend** (`crates/sol-gui/ui/`): plain HTML, CSS and JavaScript web components with
     no build step, embedded at compile time ([ADR 0005](adr/0005-the-gui-frontend-has-no-build-step.md)).
     It only presents: it follows the system's light or dark theme and forced colours, and
     announces only changes to the service's state, the crash guard and apply results, never
-    the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's last hour
-    as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in words for
-    a screen reader), Tuning and Profiles (`ui/profiles.js`), under
-    a header that holds the GPU picker and Return to stock on all of them, with the core's
-    notice line (an administrator prompt waited on, what came of it, or why a tray action didn't
-    happen) above each; the core's questions are a modal dialog. The Tuning screen's
-    fan-curve editor is a hand-written SVG (`ui/fan.js`).
+    the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
+    last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in
+    words for a screen reader), Tuning and Profiles (`ui/profiles.js`), under a header that
+    holds the GPU picker and Return to stock on all of them, with the core's notice line (an
+    administrator prompt waited on, what came of it, or why a tray action didn't happen) above
+    each; the core's questions are a modal dialog. The Tuning screen's fan-curve editor is a
+    hand-written SVG (`ui/fan.js`).
 - Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
   while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 
