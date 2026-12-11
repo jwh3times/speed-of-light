@@ -53,13 +53,15 @@ way, with a temporary profile folder: drafts (unsaved marking, outliving the ser
 questions before Close and Quit), the sliders' bounds at the driver's range and the policy caps, saving and opening
 profiles with the question before overwriting a hand-edited file, every apply outcome (Not
 enforced and Failed from the simulator's faults, Rejected from a cap, Blocked from the
-matrix), the one-shot unverified opt-in that broken never gets, several GPUs, and Return to
-stock. `crates/sol-gui/tests/fan.rs` covers the fan-curve editor the same way: the fan modes,
+matrix), the one-shot unverified opt-in that broken never gets, several GPUs, Return to
+stock, and each result numbered as a new one, even when it reads the same as the last, so the
+window announces it. `crates/sol-gui/tests/fan.rs` covers the fan-curve editor the same way: the fan modes,
 each keeping its settings across a switch; a curve, a fixed duty and firmware control applying
 as the GPU's fan mode; points dragged within their bounds and added with the mouse or the
 keyboard; refusals in `sol-core`'s own words that change nothing, matching what the service
 refuses; the driver's minimum duty drawn as a floor; the critical band the service enforces,
-the lowest of every GPU a curve applies to; the live marker; a GPU without fan control; and
+the lowest of every GPU a curve applies to; the live marker, its line in whole degrees and
+percent like the dashboard; a GPU without fan control; and
 the Advanced section's tuning fields. `crates/sol-gui/tests/profiles.rs` covers the profile
 manager the same way, with a fake per-OS module that records the elevated commands and
 autostart changes it is asked for and answers with the exit code, refusal or failure a test
