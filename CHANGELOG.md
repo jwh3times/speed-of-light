@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.4] - 2026-12-10
+
+### Changed
+
+- `docs/testing.md` explains how to read and drive the GUI's window through WebView2's remote
+  debugger for live checks, without looking at the screen
+
 ## [0.10.3] - 2026-12-10
 
 ### Fixed
