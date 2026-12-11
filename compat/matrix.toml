@@ -47,3 +47,13 @@ max_driver = "621.47"
 architecture = "Ampere"
 note = "sol selftest on NVIDIA GeForce RTX 3080 Ti: core offset +15 MHz: Applied; memory offset +50 MHz: Applied"
 evidence = "https://github.com/jwh3times/speed-of-light/issues/96"
+
+[[entry]]
+vendor = "nvidia"
+feature = "fan_control"
+status = "verified"
+min_driver = "621.47"
+max_driver = "621.47"
+architecture = "Ampere"
+note = "sol selftest on NVIDIA GeForce RTX 3080 Ti: fans fixed 75 %: Applied"
+evidence = "https://github.com/jwh3times/speed-of-light/issues/96#issuecomment-7611975911"

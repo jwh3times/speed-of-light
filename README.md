@@ -7,9 +7,9 @@
 safe default that replaces MSI Afterburner.**
 
 > **Status: pre-alpha.** NVIDIA monitoring works and is verified on real hardware. The service
-> installs as a Windows service. Power limit and clock offsets are verified on one driver so far,
-> 621.47 on Ampere cards (from an RTX 3080 Ti's self-test). Fan control is not verified on any
-> driver yet. Anything unverified stays blocked unless you opt in with `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and the last hour as graphs,
+> installs as a Windows service. Power limit, clock offsets and fan control are verified on one
+> driver so far, 621.47 on Ampere cards (from an RTX 3080 Ti's self-test). Anything unverified
+> stays blocked unless you opt in with `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and the last hour as graphs,
 > and tunes the power limit, clock offsets and fans, with a fan-curve editor and a profile
 > manager; an in-game overlay is still to come.
 > See the [PRD](docs/PRD.md) and [ROADMAP](ROADMAP.md).
