@@ -88,6 +88,19 @@ class ProfileManager extends HTMLElement {
           ?.focus();
       }
     }
+    // A rename is over once no question about it is open (a hand-edited file asks first).
+    if (this.renamed && t.question === null) {
+      const { file, files } = this.renamed;
+      this.renamed = null;
+      // After this redraw and the dialog's closing: the focus can't leave an open dialog.
+      queueMicrotask(() => {
+        // Its file while that is still there (refused, cancelled, kept as a copy, or the same
+        // file name), or else the one file that is new: the renamed one.
+        const rows = [...this.list.children];
+        const row = rows.find((li) => li.dataset.file === file) ?? rows.find((li) => !files.has(li.dataset.file));
+        row?.querySelector('[data-action="rename"]')?.focus();
+      });
+    }
 
     this.clear.disabled = !enabled || !m.clear_offered;
     if (document.activeElement !== this.autostart) this.autostart.checked = m.autostart.on;
@@ -156,6 +169,8 @@ class ProfileManager extends HTMLElement {
     const save = button("Rename", () => {
       const name = input.value;
       this.renaming = null;
+      // Its row is drawn again, under its new file name: the focus goes back to its Rename.
+      this.renamed = { file: p.file, files: new Set(this.last.manager.profiles.map((q) => q.file)) };
       command(this, "rename_profile", { file: p.file, name });
     });
     const cancel = button("Cancel", done);

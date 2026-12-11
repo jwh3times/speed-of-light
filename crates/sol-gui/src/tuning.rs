@@ -95,9 +95,18 @@ pub(crate) struct Tuning {
     pub current: Option<usize>,
     pub question: Option<Question>,
     pub result: Option<ApplyResult>,
+    /// How many results have been shown: the last one's number.
+    pub results_shown: u64,
 }
 
 impl Tuning {
+    /// Show `result` as a new one, with the next number.
+    pub fn show(&mut self, mut result: ApplyResult) {
+        self.results_shown += 1;
+        result.number = self.results_shown;
+        self.result = Some(result);
+    }
+
     pub fn draft(&self) -> Option<&Draft> {
         self.current.and_then(|i| self.drafts.get(i))
     }

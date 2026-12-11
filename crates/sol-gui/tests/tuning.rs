@@ -640,6 +640,45 @@ async fn cancelling_apply_anyway_writes_nothing() {
 }
 
 #[tokio::test]
+async fn each_new_result_has_a_new_number_even_when_it_reads_the_same() {
+    // The window announces a result when its number changes: a second apply that comes out the
+    // same must still be heard, and a poll or a cancelled question must not repeat one.
+    let mut s = setup_policy(NO_OPT_IN).await;
+    s.gui.new_draft("oc").unwrap();
+    s.gui.set_offset(ClockDomain::Core, Some(100)).unwrap();
+    s.gui.apply().await.unwrap();
+    let first = s.result();
+
+    s.gui.apply().await.unwrap();
+    let second = s.result();
+    assert_eq!(
+        (second.title.as_str(), second.summary.as_str()),
+        (first.title.as_str(), first.summary.as_str())
+    );
+    assert_ne!(second.number, first.number, "the same words, but a new result");
+
+    s.gui.poll().await;
+    s.gui.apply_anyway("sim:0").unwrap();
+    s.gui.answer(Answer::Cancel).await.unwrap();
+    assert_eq!(s.result().number, second.number, "nothing new to hear");
+
+    // Apply anyway changes the shown result in place: that is a new result too.
+    s.gui.apply_anyway("sim:0").unwrap();
+    s.gui.answer(Answer::Confirm).await.unwrap();
+    let anyway = s.result().number;
+    assert_ne!(anyway, second.number);
+
+    // Return to stock twice reads the same both times: each is heard.
+    s.gui.reset_selected().await.unwrap();
+    let reset = s.result();
+    assert_ne!(reset.number, anyway);
+    s.gui.reset_selected().await.unwrap();
+    let again = s.result();
+    assert_eq!(again.title, reset.title);
+    assert_ne!(again.number, reset.number, "a second return to stock is a new result");
+}
+
+#[tokio::test]
 async fn an_item_known_broken_never_offers_apply_anyway() {
     let broken = CompatMatrix::from_toml(
         "[[entry]]\nvendor = \"simulated\"\nfeature = \"clock_offset\"\nstatus = \"broken\"\nnote = \"offsets hang the sim\"\nevidence = \"test\"\n",

@@ -44,6 +44,60 @@ export function setValue(input, value) {
   if (input.value !== text) input.value = text;
 }
 
+/**
+ * The control with the focus and the parts of the page around it, innermost first, each with its
+ * place among its parent's children then: once it is gone, that place says where "next" is.
+ */
+export function focusTrail() {
+  const trail = [];
+  for (let e = document.activeElement; e && e !== document.body; e = e.parentElement) {
+    trail.push({ element: e, place: e.parentElement ? [...e.parentElement.children].indexOf(e) : 0 });
+  }
+  return trail;
+}
+
+const FOCUSABLE = 'button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+const shown = (e) => e.isConnected && e.checkVisibility();
+
+/** `e` itself if it takes the focus now, or else the first control inside it that does. */
+function firstControl(e) {
+  const usable = (c) => c.matches(FOCUSABLE) && !c.disabled && shown(c);
+  return usable(e) ? e : [...e.querySelectorAll(FOCUSABLE)].find(usable);
+}
+
+/**
+ * Put the focus back near where it was when a redraw removed or hid the control that had it
+ * (Close profile, Dismiss, a deleted or renamed profile). In the nearest part of the page still
+ * shown, it goes to the first control from the place the lost part held onwards (the next profile
+ * after a deleted one, the screen below a dismissed result), else the nearest before it; failing
+ * all, the selected tab. Left alone, it would fall to the page itself, and a keyboard or
+ * screen-reader user would start again from the top.
+ */
+export function restoreFocus(trail) {
+  if (trail.length === 0) return;
+  const was = trail[0].element;
+  // The focus is on something shown. A control just hidden can keep it until the browser's next
+  // style pass, so that counts as lost too.
+  const active = document.activeElement;
+  if (active && active !== document.body && shown(active)) return;
+  // Still there: the focus left it some other way, such as a click on empty space.
+  if (shown(was)) return;
+  for (let i = 1; i < trail.length; i++) {
+    const part = trail[i].element;
+    if (!shown(part)) continue;
+    const children = [...part.children];
+    const at = trail[i - 1].place;
+    for (const child of [...children.slice(at), ...children.slice(0, at).reverse()]) {
+      const target = firstControl(child);
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
+  }
+  document.querySelector('[role="tab"][aria-selected="true"]')?.focus();
+}
+
 let nextId = 0;
 export function uniqueId(prefix) {
   nextId += 1;
