@@ -18,7 +18,7 @@ What each vendor exposes, what this project uses, and what's missing. Items mark
 | Fan target duty | `nvmlDeviceGetTargetFanSpeed`, called directly because `nvml-wrapper` doesn't wrap it | Read; a fan write is verified against it |
 | Power limit | `nvmlDeviceSetPowerManagementLimit` (admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
 | Core / memory offset | `nvmlDeviceSetClockOffsets` (R555+, admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
-| Fan duty | `nvmlDeviceSetFanSpeed_v2`, `...SetDefaultFanSpeed_v2` (admin) | Write implemented, unverified |
+| Fan duty | `nvmlDeviceSetFanSpeed_v2`, `...SetDefaultFanSpeed_v2` (admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
 | Slowdown / shutdown temperature | `nvmlDeviceGetTemperatureThreshold` | Read; caps fan-curve critical temp |
 
 Observed on RTX 3080 Ti, driver 621.01: core offset range −1000..=+1000 MHz, memory
