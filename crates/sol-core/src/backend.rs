@@ -26,6 +26,12 @@ pub trait GpuDevice: Send + std::fmt::Debug {
     fn capabilities(&self) -> DeviceResult<Capabilities>;
     fn telemetry(&self) -> DeviceResult<Telemetry>;
     fn tuning_state(&self) -> DeviceResult<TuningState>;
+    /// The duty the driver is driving each fan towards, by fan index, `None` for a fan whose
+    /// target it doesn't report. It differs from the duty [`Telemetry`] reports, which is where
+    /// the fans are now, while they spin up or down. `NotSupported` unless a backend reads it.
+    fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
+        Err(DeviceError::NotSupported)
+    }
 
     fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()>;
     fn set_clock_offset(&mut self, domain: ClockDomain, offset: MhzOffset) -> DeviceResult<()>;

@@ -314,26 +314,37 @@ pub fn write_and_verify(device: &mut dyn GpuDevice, action: &Action) -> Outcome 
             Ok(None) | Err(DeviceError::NotSupported) => unreadable(),
             Err(e) => Outcome::Failed { error: format!("read-back failed: {e}") },
         },
-        Action::SetFanDuty { duty } => match device.telemetry() {
-            Ok(t) => {
-                let off: Vec<String> = t
-                    .fans
-                    .iter()
-                    .filter_map(|f| f.duty.filter(|d| (d.get() - duty.get()).abs() > FAN_TOLERANCE))
-                    .map(|d| d.to_string())
-                    .collect();
-                if t.fans.iter().all(|f| f.duty.is_none()) {
-                    unreadable()
-                } else if off.is_empty() {
-                    Outcome::Applied
-                } else {
-                    Outcome::NotEnforced { expected: duty.to_string(), actual: off.join(", ") }
-                }
-            }
-            Err(e) => Outcome::Failed { error: format!("read-back failed: {e}") },
-        },
+        Action::SetFanDuty { duty } => verify_fan_duty(device, *duty),
         // Firmware-auto has no target to compare against.
         Action::FansAuto => Outcome::Applied,
+    }
+}
+
+/// Checks a fan write against the duty the driver is driving the fans towards. Fans take seconds
+/// to spin up or down, so their duty right after a write is still on its way, and comparing it
+/// reports a working write as not enforced (#95). A driver that ignores the write keeps its own
+/// target, so that is still caught. Without targets, the fans' duty now is the only evidence.
+fn verify_fan_duty(device: &dyn GpuDevice, duty: Percent) -> Outcome {
+    let (readings, what) = match device.fan_targets() {
+        Ok(targets) if targets.iter().any(Option::is_some) => (targets, "the driver's target"),
+        _ => match device.telemetry() {
+            Ok(t) => (t.fans.iter().map(|f| f.duty).collect(), "fan speed now"),
+            Err(e) => return Outcome::Failed { error: format!("read-back failed: {e}") },
+        },
+    };
+    if readings.iter().all(Option::is_none) {
+        return unreadable();
+    }
+    let off: Vec<String> = readings
+        .iter()
+        .flatten()
+        .filter(|d| (d.get() - duty.get()).abs() > FAN_TOLERANCE)
+        .map(ToString::to_string)
+        .collect();
+    if off.is_empty() {
+        Outcome::Applied
+    } else {
+        Outcome::NotEnforced { expected: duty.to_string(), actual: format!("{} ({what})", off.join(", ")) }
     }
 }
 
@@ -413,8 +424,11 @@ fn execute_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::DeviceResult;
+    use crate::device::{Telemetry, TuningState};
     use crate::profile::Profile;
     use crate::sim::{SimConfig, SimulatedGpu};
+    use std::time::Duration;
 
     fn allow() -> SafetyPolicy {
         SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() }
@@ -484,6 +498,117 @@ mod tests {
         let caps = gpu.capabilities().unwrap();
         let report = execute(&mut gpu, "t", &plan(&p, &caps, &allow()), &matrix, &allow());
         assert!(matches!(report.items[0].outcome, Outcome::Blocked { cause: BlockCause::Broken, .. }));
+    }
+
+    /// #95: running fans told a new duty are read before they get there (here, still at the
+    /// firmware's 30 %; on the RTX 3080 Ti, 65 % and 63 % of 75 % after 3 s).
+    #[test]
+    fn a_fan_write_is_not_reported_unenforced_while_the_fans_ramp() {
+        let mut gpu = SimulatedGpu::new(SimConfig { fan_ramp_per_sec: Some(3.7), ..SimConfig::default() });
+        gpu.step(Duration::from_secs(1));
+        let target = Percent::new(75.0).unwrap();
+        let outcome = write_and_verify(&mut gpu, &Action::SetFanDuty { duty: target });
+        assert_eq!(outcome, Outcome::Applied);
+    }
+
+    #[test]
+    fn an_ignored_fan_write_is_caught_by_the_target_while_the_fans_ramp() {
+        let mut gpu = SimulatedGpu::new(SimConfig { fan_ramp_per_sec: Some(3.7), ..SimConfig::default() });
+        gpu.with_faults(|f| f.ignore_fan_writes = true);
+        gpu.step(Duration::from_secs(1));
+        let outcome = write_and_verify(&mut gpu, &Action::SetFanDuty { duty: Percent::new(75.0).unwrap() });
+        assert_eq!(
+            outcome,
+            Outcome::NotEnforced {
+                expected: "75 %".into(),
+                actual: "30 %, 30 % (the driver's target)".into()
+            }
+        );
+    }
+
+    /// A simulated GPU whose driver reports the fan targets the test gives it.
+    #[derive(Debug)]
+    struct ReportedTargets {
+        gpu: SimulatedGpu,
+        targets: Vec<Option<Percent>>,
+    }
+
+    impl GpuDevice for ReportedTargets {
+        fn info(&self) -> &DeviceInfo {
+            self.gpu.info()
+        }
+        fn capabilities(&self) -> DeviceResult<Capabilities> {
+            self.gpu.capabilities()
+        }
+        fn telemetry(&self) -> DeviceResult<Telemetry> {
+            self.gpu.telemetry()
+        }
+        fn tuning_state(&self) -> DeviceResult<TuningState> {
+            self.gpu.tuning_state()
+        }
+        fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
+            Ok(self.targets.clone())
+        }
+        fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()> {
+            self.gpu.set_power_limit(limit)
+        }
+        fn set_clock_offset(&mut self, domain: ClockDomain, offset: MhzOffset) -> DeviceResult<()> {
+            self.gpu.set_clock_offset(domain, offset)
+        }
+        fn set_fan_duty(&mut self, duty: Percent) -> DeviceResult<()> {
+            self.gpu.set_fan_duty(duty)
+        }
+        fn set_fans_auto(&mut self) -> DeviceResult<()> {
+            self.gpu.set_fans_auto()
+        }
+    }
+
+    fn fan_write_with_targets(targets: &[Option<f32>]) -> Outcome {
+        let targets = targets.iter().map(|t| t.map(Percent::clamped)).collect();
+        let mut dev = ReportedTargets { gpu: SimulatedGpu::new(SimConfig::default()), targets };
+        write_and_verify(&mut dev, &Action::SetFanDuty { duty: Percent::new(75.0).unwrap() })
+    }
+
+    #[test]
+    fn fan_targets_are_checked_per_fan_within_the_tolerance() {
+        assert_eq!(fan_write_with_targets(&[Some(72.0), Some(78.0)]), Outcome::Applied);
+        assert_eq!(
+            fan_write_with_targets(&[Some(75.0), Some(71.0)]),
+            Outcome::NotEnforced { expected: "75 %".into(), actual: "71 % (the driver's target)".into() }
+        );
+        // One fan's target unreadable: the other one is the evidence.
+        assert_eq!(fan_write_with_targets(&[Some(75.0), None]), Outcome::Applied);
+    }
+
+    #[test]
+    fn a_driver_that_reports_no_fan_target_is_checked_against_the_fan_speed_now() {
+        // The simulated fans are at 75 % at once, so the fallback sees the write.
+        assert_eq!(fan_write_with_targets(&[None, None]), Outcome::Applied);
+
+        // Ramping fans, read at once: the fallback reports where they are.
+        let gpu = SimulatedGpu::new(SimConfig { fan_ramp_per_sec: Some(3.7), ..SimConfig::default() });
+        gpu.step(Duration::from_secs(1));
+        let mut dev = ReportedTargets { gpu, targets: vec![None, None] };
+        assert_eq!(
+            write_and_verify(&mut dev, &Action::SetFanDuty { duty: Percent::new(75.0).unwrap() }),
+            Outcome::NotEnforced { expected: "75 %".into(), actual: "30 %, 30 % (fan speed now)".into() }
+        );
+    }
+
+    #[test]
+    fn without_targets_a_fan_write_is_checked_against_the_fan_speed_now() {
+        let no_targets = SimConfig { reports_fan_targets: false, ..SimConfig::default() };
+        let duty = Percent::new(75.0).unwrap();
+
+        let mut gpu = SimulatedGpu::new(no_targets.clone());
+        assert_eq!(write_and_verify(&mut gpu, &Action::SetFanDuty { duty }), Outcome::Applied);
+
+        let mut gpu = SimulatedGpu::new(SimConfig { fan_ramp_per_sec: Some(3.7), ..no_targets });
+        gpu.step(Duration::from_secs(1));
+        assert_eq!(
+            write_and_verify(&mut gpu, &Action::SetFanDuty { duty }),
+            Outcome::NotEnforced { expected: "75 %".into(), actual: "30 %, 30 % (fan speed now)".into() }
+        );
     }
 
     #[test]

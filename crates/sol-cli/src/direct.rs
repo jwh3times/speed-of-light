@@ -164,6 +164,29 @@ struct StepResult {
     test: String,
     outcome: Outcome,
     restore: Option<Outcome>,
+    /// For a fan test: the driver's targets and the fans' speed once the test settled, which
+    /// tell a fan still spinning up from one that never moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fans: Option<String>,
+}
+
+fn fan_readings(dev: &dyn GpuDevice) -> String {
+    let list = |duties: Vec<Option<Percent>>| {
+        duties
+            .iter()
+            .map(|d| d.map_or_else(|| "?".to_string(), |d| d.to_string()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let target = match dev.fan_targets() {
+        Ok(t) if !t.is_empty() => list(t),
+        _ => "not reported".to_string(),
+    };
+    let now = match dev.telemetry() {
+        Ok(t) => list(t.fans.iter().map(|f| f.duty).collect()),
+        Err(e) => format!("unreadable ({e})"),
+    };
+    format!("driver's target {target}; speed now {now}")
 }
 
 impl StepResult {
@@ -180,7 +203,9 @@ fn step(
     settle: Duration,
 ) -> StepResult {
     let label = test.to_string();
-    // Fans need a moment to report the new intended speed on some boards.
+    let mut fans = None;
+    // Fans take seconds to spin up, so give them a moment before reading what they report
+    // beside the result. The verdict compares the driver's target where there is one.
     let outcome = if matches!(test, Action::SetFanDuty { .. }) {
         match dev.set_fan_duty(match test {
             Action::SetFanDuty { duty } => duty,
@@ -189,7 +214,9 @@ fn step(
             Err(e) => Outcome::Failed { error: e.to_string() },
             Ok(()) => {
                 std::thread::sleep(settle);
-                tuner::write_and_verify(dev, &test)
+                let outcome = tuner::write_and_verify(dev, &test);
+                fans = Some(fan_readings(dev));
+                outcome
             }
         }
     } else {
@@ -197,7 +224,7 @@ fn step(
     };
     // Always restore, whatever the test did.
     let restore = Some(tuner::write_and_verify(dev, &restore));
-    StepResult { feature, test: label, outcome, restore }
+    StepResult { feature, test: label, outcome, restore, fans }
 }
 
 pub fn selftest(
@@ -209,8 +236,9 @@ pub fn selftest(
 ) -> Result<()> {
     if !write {
         bail!(
-            "selftest changes GPU settings (power limit -10 %, core +15 MHz, memory +50 MHz, fans 60 %) \
-             for a few seconds each and restores them. Re-run with --write to confirm."
+            "selftest changes GPU settings (power limit -10 %, core +15 MHz, memory +50 MHz, fans 60 %, \
+             or 75 % when they already run near 60 %) for a few seconds each and restores them. \
+             Re-run with --write to confirm."
         );
     }
     if simulate.is_none() {
@@ -310,6 +338,9 @@ pub fn selftest(
                 r.test,
                 r.outcome
             );
+            if let Some(fans) = &r.fans {
+                println!("       fans: {fans}");
+            }
             if let Some(rest) = r.restore.as_ref().filter(|o| !o.is_success()) {
                 println!("       restore failed: {rest:?}");
             }
