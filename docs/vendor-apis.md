@@ -14,7 +14,8 @@ What each vendor exposes, what this project uses, and what's missing. Items mark
 | --- | --- | --- |
 | Temps, clocks, power, utilization, VRAM, P-state | `nvmlDeviceGet*` | Read, verified on RTX 3080 Ti / 621.01 |
 | Throttle reasons | `nvmlDeviceGetCurrentClocksThrottleReasons` | Read, mapped to `PerfLimiter` |
-| Fan duty / RPM / min-max | `nvmlDeviceGetFanSpeed_v2`, `...FanSpeedRPM`, `...MinMaxFanSpeed` | Read, verified |
+| Fan duty / RPM / min-max | `nvmlDeviceGetFanSpeed_v2`, `...FanSpeedRPM`, `...MinMaxFanSpeed` | Read, verified. The duty is where the fan is now, which lags a write while the fan spins up |
+| Fan target duty | `nvmlDeviceGetTargetFanSpeed`, called directly because `nvml-wrapper` doesn't wrap it | Read; a fan write is verified against it |
 | Power limit | `nvmlDeviceSetPowerManagementLimit` (admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
 | Core / memory offset | `nvmlDeviceSetClockOffsets` (R555+, admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
 | Fan duty | `nvmlDeviceSetFanSpeed_v2`, `...SetDefaultFanSpeed_v2` (admin) | Write implemented, unverified |
