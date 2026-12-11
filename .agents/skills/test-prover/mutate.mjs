@@ -32,10 +32,11 @@
 // `--file` back as it was at `--base` (deleting one the base did not have) for the run. Each prints
 // `outcome`: `red` (the tests ran and failed), `green` (they passed), `zero-match` (it ran no tests),
 // `timeout`, or `error` (the command never ran or never finished on its own: it could not start, the
-// shell did not find it, or a signal ended it), with the exit code, the test count it read, the shell
-// and the output's last lines. After the run every touched file is put back as it was and read back;
-// a file that does not match is an error. An interrupt (SIGINT, SIGTERM) kills the command's process
-// tree and puts the files back before exiting.
+// shell did not find it, or a signal ended it; or `checkoutChanged` is not empty, as above),
+// with the exit code, the test count it read, the shell and the output's last lines. After the run
+// every touched file is put back as it was and read back; a file that does not match is an error. An
+// interrupt (SIGINT, SIGTERM) kills the command's process tree and puts the files back before
+// exiting.
 //
 // The command runs in bash, so one command line works on every machine: Git Bash on Windows (found
 // from git's own install, never WSL's bash), bash elsewhere, sh where there is none. It runs from the

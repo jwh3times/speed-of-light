@@ -53,13 +53,15 @@ way, with a temporary profile folder: drafts (unsaved marking, outliving the ser
 questions before Close and Quit), the sliders' bounds at the driver's range and the policy caps, saving and opening
 profiles with the question before overwriting a hand-edited file, every apply outcome (Not
 enforced and Failed from the simulator's faults, Rejected from a cap, Blocked from the
-matrix), the one-shot unverified opt-in that broken never gets, several GPUs, and Return to
-stock. `crates/sol-gui/tests/fan.rs` covers the fan-curve editor the same way: the fan modes,
+matrix), the one-shot unverified opt-in that broken never gets, several GPUs, Return to
+stock, and each result numbered as a new one, even when it reads the same as the last, so the
+window announces it. `crates/sol-gui/tests/fan.rs` covers the fan-curve editor the same way: the fan modes,
 each keeping its settings across a switch; a curve, a fixed duty and firmware control applying
 as the GPU's fan mode; points dragged within their bounds and added with the mouse or the
 keyboard; refusals in `sol-core`'s own words that change nothing, matching what the service
 refuses; the driver's minimum duty drawn as a floor; the critical band the service enforces,
-the lowest of every GPU a curve applies to; the live marker; a GPU without fan control; and
+the lowest of every GPU a curve applies to; the live marker, its line in whole degrees and
+percent like the dashboard; a GPU without fan control; and
 the Advanced section's tuning fields. `crates/sol-gui/tests/profiles.rs` covers the profile
 manager the same way, with a fake per-OS module that records the elevated commands and
 autostart changes it is asked for and answers with the exit code, refusal or failure a test
@@ -70,7 +72,14 @@ profile* and when it opens the window; *Use at startup* and *Clear* reaching the
 service's `set-startup-profile` with the full path, the policy-caps warning, a failed or
 declined prompt, and one prompt at a time; the dashboard naming the startup profile's file;
 *Install the service* only while it isn't installed, and `--install-simulate`; and autostart,
-off by default. All four files share `tests/common`. The Windows per-OS module's command-line
+off by default. `crates/sol-gui/tests/history.rs` covers the history graphs' buffer, mostly
+with fixed times and no service: it keeps an hour per GPU, by slots and by time, and drops the
+oldest; a sensor the driver doesn't expose, a failed read, an unreachable poll, a GPU or fan
+first seen later, and a pause in the polls are gaps, never zeros; a GPU that left goes once its
+last reading is an hour old; setting the clock back keeps the times in order; percentages span
+0 to 100; and each line's summary in words. Two of its tests go through the GUI core against
+the real `Service`: every poll fills it with no window open, and a poll while the service is
+down is a gap. All five files share `tests/common`. The Windows per-OS module's command-line
 quoting has unit tests in `crates/sol-gui/src/windows.rs`. The Tauri shell, the Windows
 connector, the rest of the Windows per-OS module (the UAC prompt, the `Run` key) and the
 frontend aren't automated: each GUI change carries a manual smoke checklist run against
@@ -81,7 +90,7 @@ every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-w
 the simulated GPUs keep their power limit and offsets, so those writes come back Not enforced.
 
 The window can be read and driven without looking at the screen, through WebView2's remote
-debugger (the Chrome DevTools Protocol), as #64's and #67's checks were (#72):
+debugger (the Chrome DevTools Protocol), as #64's, #67's and #69's checks were (#72):
 
 - From PowerShell, set `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"`,
   and point `$env:APPDATA` at a scratch folder so the profiles stay out of your real
@@ -95,8 +104,76 @@ debugger (the Chrome DevTools Protocol), as #64's and #67's checks were (#72):
   `Runtime.exceptionThrown` and `Runtime.consoleAPICalled` (errors and warnings) catch the
   frontend's errors. Node 22 or later needs nothing installed: its built-in `fetch` and
   `WebSocket` are enough.
+- For the accessibility pass below: `Input.dispatchKeyEvent` presses real keys (Tab, the arrow
+  keys, Enter, Escape) and `Input.insertText` types; `Accessibility.getFullAXTree` gives each
+  node's name, role and value and which are hidden; `Emulation.setEmulatedMedia` with
+  `prefers-color-scheme` or `forced-colors: active` switches the theme; and
+  `Page.captureScreenshot` shows the result. An announcement is the live region's text read
+  after the action: the window clears it and sets it 100 ms later.
 - It doesn't reach the tray menu, the UAC prompts, the `Run` key at login or Narrator, which stay
   on the manual checklist.
+
+### GUI accessibility pass (manual, GUI-5)
+
+Every part of the GUI can be used with only a keyboard, with Narrator, and in high contrast. A
+change to the GUI's screens, dialogs or tray reruns this pass against `sol-service run --simulate
+2 --pipe …` with `sol-gui --pipe …`, and each item passes or has a `bug` issue. Narrator is
+Ctrl+Win+Enter, high contrast is Left Alt+Left Shift+Print Screen (or Settings › Accessibility ›
+Contrast themes), and the light and dark modes are in Settings › Personalization › Colors. The
+first pass (#69) checked the keyboard, the accessibility tree and the emulated themes through
+WebView2's remote debugger; Narrator itself, real high contrast and the tray need a person.
+
+**Keyboard**, with no mouse:
+
+1. On each screen, Tab reaches every control in reading order, each with a visible focus ring:
+   the header's GPU picker and *Return to stock*, the tabs, then the screen's own controls.
+2. The tabs: Left and Right move between them, Home and End go to the first and the last, and
+   only the selected tab is in the Tab order.
+3. Tuning: open a profile, start a new one, set each value with its checkbox, slider (the arrow
+   keys) and number box, then *Apply*, *Save* and *Close profile*. After *Close profile* the
+   focus is on the Profile picker, not the top of the window.
+4. The fan-curve editor: Tab reaches each point, the arrow keys move it (Shift for 5), Insert adds
+   a point after it and Delete removes it, and the focus stays on a point. *Advanced* opens with
+   Enter or Space.
+5. The result panel: *Dismiss*, *Apply anyway…* and *Open the hardware-report guide* work, and
+   after *Dismiss* the focus is on the screen below it.
+6. Profiles: *Create* opens the new profile in Tuning with the focus on its name. *Rename…* opens
+   the name box, where Enter renames and Escape cancels, and either way the focus is back on that
+   row's *Rename…*. After *Delete…* is confirmed, the focus is on the next profile's buttons.
+7. The dialogs (*Apply anyway*, applying to several GPUs, overwriting or renaming a hand-edited
+   file, *Delete*, *Close* with unsaved changes, *Quit* with unsaved drafts): each opens with the
+   focus on Cancel, Tab stays inside it, Escape cancels, and closing it puts the focus back on
+   what opened it, or near it when the answer removed that.
+8. The tray: Win+B, then the arrow keys to the icon (Enter opens the overflow if it's there), and
+   Enter or Shift+F10 opens its menu. The arrow keys and Enter run *Open Speed of Light*, *Apply
+   profile ▸*, *Return to stock* and *Quit*.
+9. The banners: Tab reaches *Install the service…* (don't press it), *Clear the crash guard* and
+   the notice line's *Dismiss*.
+
+**Narrator:**
+
+10. Every control is read with its name, role and value: each slider with its range ("From 32 %
+    to 109 %: the driver's range"), each curve point as "Point 2 of 4: 60 °C, 45 %", each radio
+    with its group ("Unit", "Who drives the fans"), and the fan editor's live line in whole
+    numbers ("now: 65 °C, fans at 81 %").
+11. Each GPU card, *Startup profile* and *Backends* is a region read by its heading, and each
+    reading as its label and value.
+12. History: each graph's canvas is skipped, and its heading and each line's summary ("GPU: now
+    65 °C; over the last hour 42 to 65 °C") are read instead.
+13. An apply's result is announced once when it comes, and a second apply's even when it reads the
+    same. *Apply anyway* and *Return to stock* are announced too.
+14. The service's state is announced when it changes: stop the console service and hear "Nothing
+    is serving …", then start it again and hear "Connected to the service."
+15. A tripped crash guard is announced, and so is *Clear*'s reply.
+16. A dialog is read as its title and its question when it opens.
+
+**Appearance**, on every screen:
+
+17. Light and dark mode: the text reads clearly, borders and focus rings show, and the selected
+    tab is marked.
+18. High contrast, in a dark and a light theme: every colour comes from the theme, the graphs and
+    the fan curve are drawn in its colours and again when it changes, the lines still differ by
+    dash, the selected curve point and the focused control stand out, and nothing disappears.
 
 ### Service acceptance run (manual, elevated, simulated GPUs)
 

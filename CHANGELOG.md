@@ -15,6 +15,57 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.3] - 2026-12-10
+
+### Fixed
+
+- The GUI keeps the keyboard focus where you were working. After *Close profile*, *Dismiss* on a
+  result, *Create*, *Rename* or a confirmed *Delete*, the focus used to fall back to the top of
+  the window. It now goes to the nearest control: the profile picker, the screen below the result,
+  the new profile's name in Tuning, the renamed profile's *Rename…*, or the next profile in the
+  list. A question that closes puts the focus back on what opened it (#69)
+- Screen readers hear every apply result, including a second one that reads the same as the last.
+  Messages that arrive together are read together instead of one cutting off the other, and each
+  question is read with its text when it opens, not only its title (#69)
+- The fan-curve editor's live line reads whole degrees and percent, as the dashboard does, instead
+  of numbers such as 65.261505 °C (#69)
+- The GUI's tabs take Home and End, to the first and the last tab, as well as the arrow keys (#69)
+
+## [0.10.2] - 2026-12-10
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#90)
+
+## [0.10.1] - 2026-12-10
+
+### Changed
+
+- build(deps): Bump `serde_json` from `1.0.154` to `1.0.157` in the cargo-minor-and-patch group across 1 directory (#87)
+
+## [0.10.0] - 2026-12-10
+
+### Added
+
+- The GUI graphs each GPU's last hour. A new History tab draws temperature, core and memory
+  clocks, power draw, utilization and each fan's duty for the GPU you have selected. The GUI
+  records the readings once a second from the moment it starts, including while it sits in the
+  tray with the window closed, so opening the window shows the hour so far; quitting the GUI
+  forgets it. A sensor your driver doesn't report, a failed read and a time the service couldn't
+  be reached show as a break in the line, never as zero. Each graph lists its lines in words, with
+  the latest value and the hour's range, for screen readers. Lines differ by dash as well as
+  colour, and the graphs follow the light, dark and high-contrast themes. With the window closed,
+  an hour of history adds about half a MiB, and the GUI still uses no GPU (#68)
+- The graphs use uPlot 1.6.32 (MIT), shipped inside the GUI. CI checks every library vendored
+  this way against its recorded SHA-256 hash, and its licence against the project's list of
+  AGPL-compatible licences (#68)
+
+## [0.9.1] - 2026-12-10
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#85)
+
 ## [0.9.0] - 2026-12-09
 
 ### Added

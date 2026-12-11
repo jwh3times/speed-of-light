@@ -470,10 +470,12 @@ fn marker(d: &DeviceStatus) -> Option<(Marker, String)> {
         return None;
     }
     let t = d.telemetry.as_ref()?;
-    let temp = t.gpu_temp?.0;
-    let duty = t.fans.iter().find_map(|f| f.duty).map(Percent::get);
-    let fans = duty.map_or_else(|| "fan duty n/a".to_string(), |d| format!("fans at {}", pct(d)));
-    Some((Marker { temp, duty }, format!("{} now: {}, {fans}.", label(&d.info), deg(temp))))
+    let temp = t.gpu_temp?;
+    let duty = t.fans.iter().find_map(|f| f.duty);
+    // In whole degrees and percent, as the dashboard reads them: the marker is drawn exactly.
+    let fans = duty.map_or_else(|| "fan duty n/a".to_string(), |d| format!("fans at {d}"));
+    let marker = Marker { temp: temp.0, duty: duty.map(Percent::get) };
+    Some((marker, format!("{} now: {temp}, {fans}.", label(&d.info))))
 }
 
 /// `fan_caps` is the fan limits of every GPU the curve applies to that has fan control.

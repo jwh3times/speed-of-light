@@ -10,9 +10,9 @@ safe default that replaces MSI Afterburner.**
 > installs as a Windows service. Power limit,
 > clock offset and fan control are implemented and tested against a simulated GPU, but they
 > haven't been verified on any driver yet, so they stay blocked unless you opt in with
-> `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and tunes the power limit,
-> clock offsets and fans, with a fan-curve editor and a profile manager; an in-game overlay is
-> still to come.
+> `--allow-unverified`. The tray GUI (`sol-gui`) shows a dashboard and the last hour as graphs,
+> and tunes the power limit, clock offsets and fans, with a fan-curve editor and a profile
+> manager; an in-game overlay is still to come.
 > See the [PRD](docs/PRD.md) and [ROADMAP](ROADMAP.md).
 
 ## Why
@@ -35,12 +35,12 @@ them. Speed of Light competes on **trust**:
 
 | Area | Now | Planned |
 | --- | --- | --- |
-| Monitoring | Temps, clocks, power, utilization, VRAM, fans, throttle reasons (NVIDIA) | Hotspot/memory temps, logging, graphs |
+| Monitoring | Temps, clocks, power, utilization, VRAM, fans, throttle reasons (NVIDIA); the last hour as graphs in the GUI | Hotspot/memory temps, logging |
 | Tuning | Power limit, core/memory offsets (opt-in until verified), reset to stock | V/F curve editor, undervolt assistant |
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile | Hotkeys, per-game profiles |
 | Overlay | n/a | PresentMon frame metrics, RTSS integration, native overlay |
-| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard, a tuning panel, a fan-curve editor and a profile manager | History graphs in the GUI |
+| Interfaces | `sol` CLI, JSON-lines IPC, tray GUI with a dashboard, history graphs, a tuning panel, a fan-curve editor and a profile manager | n/a |
 | Vendors | NVIDIA (NVML) | AMD (ADLX), Intel (IGCL) |
 
 ## Quick start
@@ -123,6 +123,14 @@ also offers **Install the service**: one administrator prompt, then `install` of
 `sol-service.exe` beside the GUI, with no service config or startup profile (the defaults, with
 no caps). It
 follows the system's light or dark theme and high-contrast colours.
+
+The **History** screen graphs the picked GPU's last hour: temperature, core and memory clocks,
+power draw, utilization and each fan's duty. The GUI records a reading every second while it
+runs, with the window open or closed, so the graphs show what happened while you played. It keeps
+them in memory only, so quitting the GUI loses them. A sensor the driver doesn't expose, a failed
+read, or a time nothing was read (the service unreachable, the PC asleep) is a gap in the line,
+never a zero. Below each graph, each line's latest value and its range over the hour are written
+out for screen readers.
 
 The **Tuning** screen edits a named profile: one of yours, or a new one, which targets the GPU
 picked at the top of the window. Its sliders set the power limit (as a percentage of stock or in

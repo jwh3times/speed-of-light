@@ -2,6 +2,7 @@
 
 use crate::connection::{Connector, Unreachable};
 use crate::fans::{self, FanMemory, FanModeChoice, FanTuningField};
+use crate::history::{History, HistoryView};
 use crate::manager::{Action, Elevation, ElevationDone, ManagerView, NoticeView, over_caps};
 use crate::platform::Platform;
 use crate::results::{ApplyResult, DeviceOutcome, What};
@@ -18,6 +19,7 @@ use sol_ipc::framing::Client;
 use sol_ipc::{DeviceStatus, PROTOCOL_VERSION, PolicyCaps, Request, Response};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Instant, SystemTime};
 
 /// The GUI's state between polls: the connection, when there is one, the latest snapshot, the
 /// tuning panel's drafts and the profile manager's actions. Each [`poll`](Self::poll) asks the
@@ -30,6 +32,8 @@ pub struct GuiCore<C: Connector> {
     snapshot: Option<Snapshot>,
     /// Why the last poll couldn't reach the service, when it couldn't.
     last_unreachable: Option<Unreachable>,
+    /// The last hour of every poll, for the history graphs (MON-6).
+    history: History,
     profiles: ProfileStore,
     tuning: Tuning,
     platform: Arc<dyn Platform>,
@@ -50,6 +54,7 @@ impl<C: Connector + std::fmt::Debug> std::fmt::Debug for GuiCore<C> {
             .field("connected", &self.connection.is_some())
             .field("snapshot", &self.snapshot)
             .field("last_unreachable", &self.last_unreachable)
+            .field("history_slots", &self.history.len())
             .field("profiles", &self.profiles)
             .field("tuning", &self.tuning)
             .field("queued", &self.queued)
@@ -78,6 +83,7 @@ impl<C: Connector> GuiCore<C> {
             connection: None,
             snapshot: None,
             last_unreachable: None,
+            history: History::default(),
             profiles: ProfileStore::new(profiles),
             tuning: Tuning::default(),
             autostart: platform.autostart(),
@@ -115,6 +121,9 @@ impl<C: Connector> GuiCore<C> {
         if !view.controls_enabled {
             self.snapshot = None;
         }
+        // Every poll, window open or not: an unreachable one is a gap for every GPU.
+        let devices = self.snapshot.as_ref().map_or(&[][..], |s| s.devices.as_slice());
+        self.history.record(Instant::now(), SystemTime::now(), devices);
         // The startup line names which of the user's profiles it is (story 63).
         if let Some(s) = view.startup_profile.as_mut()
             && let Some(name) = s.name.clone()
@@ -124,6 +133,12 @@ impl<C: Connector> GuiCore<C> {
         }
         self.keep_selection();
         view
+    }
+
+    /// The history graphs for the GPU the picker selects: its last hour, recorded by every poll
+    /// since the GUI started. `None` before any poll has seen it.
+    pub fn history(&self) -> Option<HistoryView> {
+        self.history.view(self.tuning.selected.as_ref()?)
     }
 
     /// Clear a tripped crash guard (`GuardClear`). `Ok` holds the service's confirmation, `Err`
@@ -665,7 +680,8 @@ impl<C: Connector> GuiCore<C> {
 
     async fn reset(&mut self, device: Option<DeviceId>) -> Result<(), String> {
         let response = self.request(&Request::Reset { device }).await.map_err(|why| why.title())?;
-        self.tuning.result = Some(self.result(What::Reset, response));
+        let result = self.result(What::Reset, response);
+        self.tuning.show(result);
         Ok(())
     }
 
@@ -732,7 +748,8 @@ impl<C: Connector> GuiCore<C> {
     async fn send_apply(&mut self, profile: Profile) -> Result<(), String> {
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
         let response = self.request(&request).await.map_err(|why| why.title())?;
-        self.tuning.result = Some(self.result(What::Apply(profile), response));
+        let result = self.result(What::Apply(profile), response);
+        self.tuning.show(result);
         Ok(())
     }
 
@@ -747,7 +764,7 @@ impl<C: Connector> GuiCore<C> {
         let request = Request::ApplyProfile { profile: narrowed.clone(), allow_unverified: true };
         let response = self.request(&request).await.map_err(|why| why.title())?;
         let again = self.result(What::Apply(narrowed), response);
-        let result = self.tuning.result.as_mut().ok_or("Nothing has been applied.")?;
+        let mut result = self.tuning.result.take().ok_or("Nothing has been applied.")?;
         match again.error {
             Some(e) => result.error = Some(e),
             None => {
@@ -759,18 +776,23 @@ impl<C: Connector> GuiCore<C> {
                 }
             }
         }
+        // Changed in place, but a new result to hear.
+        self.tuning.show(result);
         Ok(())
     }
 
     fn result(&self, what: What, response: Response) -> ApplyResult {
         match response {
             Response::Applied { reports } => ApplyResult {
+                number: 0,
                 what,
                 devices: reports.into_iter().map(|report| self.outcome(report)).collect(),
                 error: None,
             },
-            Response::Error { message } => ApplyResult { what, devices: Vec::new(), error: Some(message) },
-            other => ApplyResult { what, devices: Vec::new(), error: Some(unexpected(&other)) },
+            Response::Error { message } => {
+                ApplyResult { number: 0, what, devices: Vec::new(), error: Some(message) }
+            }
+            other => ApplyResult { number: 0, what, devices: Vec::new(), error: Some(unexpected(&other)) },
         }
     }
 
