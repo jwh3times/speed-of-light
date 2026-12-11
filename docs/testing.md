@@ -89,6 +89,30 @@ GPU, so it is asked for like `sol-service install --simulate`. Without `--allow-
 every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-writes` makes
 the simulated GPUs keep their power limit and offsets, so those writes come back Not enforced.
 
+The window can be read and driven without looking at the screen, through WebView2's remote
+debugger (the Chrome DevTools Protocol), as #64's, #67's and #69's checks were (#72):
+
+- From PowerShell, set `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"`,
+  and point `$env:APPDATA` at a scratch folder so the profiles stay out of your real
+  `%APPDATA%\SpeedOfLight\profiles`. Then start `sol-gui --pipe \\.\pipe\<name>` against a console
+  `sol-service run --simulate N --pipe \\.\pipe\<name>`. PowerShell returns at once for a GUI
+  app while it keeps running (`Get-Process sol-gui`).
+- `http://127.0.0.1:9333/json/list` lists the targets (the first answer can take a few seconds
+  while WebView2 starts). The `type: "page"` target's `webSocketDebuggerUrl` takes the protocol
+  over a WebSocket: `Runtime.enable`, then `Runtime.evaluate` with `awaitPromise` and
+  `returnByValue` reads the page and drives it (query elements, click buttons), and
+  `Runtime.exceptionThrown` and `Runtime.consoleAPICalled` (errors and warnings) catch the
+  frontend's errors. Node 22 or later needs nothing installed: its built-in `fetch` and
+  `WebSocket` are enough.
+- For the accessibility pass below: `Input.dispatchKeyEvent` presses real keys (Tab, the arrow
+  keys, Enter, Escape) and `Input.insertText` types; `Accessibility.getFullAXTree` gives each
+  node's name, role and value and which are hidden; `Emulation.setEmulatedMedia` with
+  `prefers-color-scheme` or `forced-colors: active` switches the theme; and
+  `Page.captureScreenshot` shows the result. An announcement is the live region's text read
+  after the action: the window clears it and sets it 100 ms later.
+- It doesn't reach the tray menu, the UAC prompts, the `Run` key at login or Narrator, which stay
+  on the manual checklist.
+
 ### GUI accessibility pass (manual, GUI-5)
 
 Every part of the GUI can be used with only a keyboard, with Narrator, and in high contrast. A
