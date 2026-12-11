@@ -27,3 +27,23 @@ max_driver = "621.01"
 architecture = "Ampere"
 note = "RTX 3080 Ti: temps, clocks, power, utilization, VRAM, fan duty+RPM, limiters, offsets read back"
 evidence = "live read-only probe (cargo test -p sol-nvidia -- --ignored) on 2026-11-24, RTX 3080 Ti, VBIOS 94.02.71.80.9c"
+
+[[entry]]
+vendor = "nvidia"
+feature = "power_limit"
+status = "verified"
+min_driver = "621.47"
+max_driver = "621.47"
+architecture = "Ampere"
+note = "sol selftest on NVIDIA GeForce RTX 3080 Ti: power limit 360.0 W: Applied"
+evidence = "https://github.com/jwh3times/speed-of-light/issues/96"
+
+[[entry]]
+vendor = "nvidia"
+feature = "clock_offset"
+status = "verified"
+min_driver = "621.47"
+max_driver = "621.47"
+architecture = "Ampere"
+note = "sol selftest on NVIDIA GeForce RTX 3080 Ti: core offset +15 MHz: Applied; memory offset +50 MHz: Applied"
+evidence = "https://github.com/jwh3times/speed-of-light/issues/96"
