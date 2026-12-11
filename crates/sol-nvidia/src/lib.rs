@@ -11,13 +11,14 @@
 use nvml_wrapper::Nvml;
 use nvml_wrapper::bitmasks::device::ThrottleReasons;
 use nvml_wrapper::enum_wrappers::device::{Clock, PerformanceState, TemperatureSensor, TemperatureThreshold};
-use nvml_wrapper::error::NvmlError;
+use nvml_wrapper::error::{NvmlError, nvml_sym, nvml_try};
 use sol_core::backend::{Backend, BackendError, DeviceError, DeviceResult, GpuDevice};
 use sol_core::device::{
     Capabilities, ClockDomain, DeviceId, DeviceInfo, FanCaps, FanReading, OffsetCaps, PerfLimiter,
     PowerLimitCaps, Telemetry, TuningState, Vendor,
 };
 use sol_core::units::{Celsius, Mhz, MhzOffset, Milliwatts, Percent, Rpm};
+use std::os::raw::c_uint;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -152,6 +153,18 @@ fn limiters(r: ThrottleReasons) -> Vec<PerfLimiter> {
     map.into_iter().filter(|(bits, _)| r.intersects(*bits)).map(|(_, l)| l).collect()
 }
 
+/// `nvmlDeviceGetTargetFanSpeed`, the duty the driver is driving one fan towards, which
+/// `nvml-wrapper` doesn't wrap. `Device::fan_speed` (`nvmlDeviceGetFanSpeed_v2`) is where the fan
+/// is now.
+fn target_fan_speed(d: &nvml_wrapper::Device<'_>, fan: u32) -> Result<u32, NvmlError> {
+    let sym = nvml_sym(d.nvml().lib().nvmlDeviceGetTargetFanSpeed.as_ref())?;
+    let mut speed: c_uint = 0;
+    // SAFETY: `d.handle()` is the live handle `d` borrows from its `Nvml`, which outlives this
+    // call, and `speed` is a local `c_uint` that NVML writes once before returning.
+    nvml_try(unsafe { sym(d.handle(), fan, &mut speed) })?;
+    Ok(speed)
+}
+
 fn nvml_clock(domain: ClockDomain) -> Clock {
     match domain {
         ClockDomain::Core => Clock::Graphics,
@@ -269,6 +282,15 @@ impl GpuDevice for NvidiaDevice {
         })
     }
 
+    fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
+        self.with(|d| {
+            let count = opt(d.num_fans())?.unwrap_or(0);
+            (0..count)
+                .map(|fan| Ok(opt(target_fan_speed(d, fan))?.map(|v| Percent::clamped(v as f32))))
+                .collect()
+        })
+    }
+
     fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()> {
         self.with_mut(|d| d.set_power_management_limit(limit.0).map_err(map_err))
     }
@@ -346,7 +368,15 @@ mod tests {
             if let (Some(pl), Some(cur)) = (caps.power_limit, s.power_limit) {
                 assert!(pl.min <= cur && cur <= pl.max, "{pl:?} vs {cur:?}");
             }
-            eprintln!("{info:#?}\n{caps:#?}\n{t:#?}\n{s:#?}");
+            let targets = match d.fan_targets() {
+                Ok(targets) => {
+                    assert_eq!(targets.len(), t.fans.len(), "one fan target per fan");
+                    Some(targets)
+                }
+                Err(DeviceError::NotSupported) => None,
+                Err(e) => panic!("fan targets: {e}"),
+            };
+            eprintln!("{info:#?}\n{caps:#?}\n{t:#?}\n{s:#?}\nfan targets: {targets:?}");
         }
     }
 }

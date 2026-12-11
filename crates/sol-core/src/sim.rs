@@ -35,6 +35,12 @@ pub struct SimConfig {
     pub fan_count: u32,
     pub fan_min_duty: f32,
     pub fan_max_rpm: u32,
+    /// How fast the fans move towards the duty they're told to run at, in percentage points per
+    /// second of simulated time; telemetry reports where they are. `None` moves them at once.
+    /// Real fans take seconds to spin up or down.
+    pub fan_ramp_per_sec: Option<f32>,
+    /// Whether the device reports its fans' target duty (`GpuDevice::fan_targets`).
+    pub reports_fan_targets: bool,
     pub core_offset_range: (i32, i32),
     pub memory_offset_range: (i32, i32),
     pub slowdown_temp: f32,
@@ -58,6 +64,8 @@ impl Default for SimConfig {
             fan_count: 2,
             fan_min_duty: 30.0,
             fan_max_rpm: 3000,
+            fan_ramp_per_sec: None,
+            reports_fan_targets: true,
             core_offset_range: (-1000, 1000),
             memory_offset_range: (-2000, 2000),
             slowdown_temp: 88.0,
@@ -94,6 +102,8 @@ struct SimState {
     memory_offset: i32,
     /// `None` = firmware auto.
     fan_target: Option<f32>,
+    /// Where ramping fans are now (`SimConfig::fan_ramp_per_sec`); `None` until the first step.
+    fan_now: Option<f32>,
     faults: Faults,
     /// `Some` = advance physics on wall-clock time at every telemetry read.
     wall_clock: Option<Instant>,
@@ -128,6 +138,7 @@ impl SimulatedGpu {
             core_offset: 0,
             memory_offset: 0,
             fan_target: None,
+            fan_now: None,
             faults: Faults::default(),
             wall_clock: None,
         };
@@ -176,8 +187,17 @@ impl SimulatedGpu {
         (cfg.fan_min_duty + (temp - 45.0) * 2.5).clamp(cfg.fan_min_duty, 100.0)
     }
 
+    /// The duty the fans are told to run at: the software target, or the firmware's own.
     fn fan_duty(cfg: &SimConfig, s: &SimState) -> f32 {
         s.fan_target.unwrap_or_else(|| SimulatedGpu::auto_duty(cfg, s.temp))
+    }
+
+    /// The duty the fans are running at, which lags `fan_duty` while they ramp.
+    fn fan_duty_now(cfg: &SimConfig, s: &SimState) -> f32 {
+        match (cfg.fan_ramp_per_sec, s.fan_now) {
+            (Some(_), Some(now)) => now,
+            _ => SimulatedGpu::fan_duty(cfg, s),
+        }
     }
 
     fn power_draw_w(cfg: &SimConfig, s: &SimState) -> f32 {
@@ -196,7 +216,13 @@ impl SimulatedGpu {
 }
 
 fn step_state(cfg: &SimConfig, s: &mut SimState, dt: Duration) {
-    let fan = SimulatedGpu::fan_duty(cfg, s) / 100.0;
+    if let Some(rate) = cfg.fan_ramp_per_sec {
+        let told = SimulatedGpu::fan_duty(cfg, s);
+        let now = s.fan_now.unwrap_or(told);
+        let max_move = rate * dt.as_secs_f32();
+        s.fan_now = Some(now + (told - now).clamp(-max_move, max_move));
+    }
+    let fan = SimulatedGpu::fan_duty_now(cfg, s) / 100.0;
     let r = cfg.thermal_resistance_no_fan
         - (cfg.thermal_resistance_no_fan - cfg.thermal_resistance_full_fan) * fan;
     let mut power = SimulatedGpu::power_draw_w(cfg, s);
@@ -251,7 +277,7 @@ impl GpuDevice for SimulatedGpu {
             s.wall_clock = Some(now);
         }
         let power = SimulatedGpu::power_draw_w(c, &s);
-        let duty = SimulatedGpu::fan_duty(c, &s);
+        let duty = SimulatedGpu::fan_duty_now(c, &s);
         let mut limiters = Vec::new();
         if s.load < 0.05 {
             limiters.push(PerfLimiter::Idle);
@@ -304,6 +330,16 @@ impl GpuDevice for SimulatedGpu {
             core_offset: Some(MhzOffset(s.core_offset)),
             memory_offset: Some(MhzOffset(s.memory_offset)),
         })
+    }
+
+    fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
+        let s = self.lock();
+        self.check(&s)?;
+        if !self.cfg.reports_fan_targets {
+            return Err(DeviceError::NotSupported);
+        }
+        let told = SimulatedGpu::fan_duty(&self.cfg, &s);
+        Ok((0..self.cfg.fan_count).map(|_| Some(Percent::clamped(told))).collect())
     }
 
     fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()> {
@@ -432,5 +468,29 @@ mod tests {
             gpu.set_power_limit(Milliwatts::from_watts(999.0)),
             Err(DeviceError::InvalidValue(_))
         ));
+    }
+
+    #[test]
+    fn ramping_fans_move_at_their_rate_while_the_target_is_already_there() {
+        let mut gpu = SimulatedGpu::new(SimConfig { fan_ramp_per_sec: Some(4.0), ..SimConfig::default() });
+        let fans = |gpu: &SimulatedGpu| -> Vec<f32> {
+            gpu.telemetry().unwrap().fans.iter().map(|f| f.duty.unwrap().get()).collect()
+        };
+        let targets = |gpu: &SimulatedGpu| -> Vec<f32> {
+            gpu.fan_targets().unwrap().iter().map(|t| t.unwrap().get()).collect()
+        };
+        gpu.step(Duration::from_secs(1));
+        assert_eq!(fans(&gpu), [30.0, 30.0]);
+
+        gpu.set_fan_duty(Percent::new(70.0).unwrap()).unwrap();
+        assert_eq!(targets(&gpu), [70.0, 70.0]);
+        gpu.step(Duration::from_secs(3));
+        assert_eq!(fans(&gpu), [42.0, 42.0]);
+        gpu.step(Duration::from_secs(30));
+        assert_eq!(fans(&gpu), [70.0, 70.0]);
+
+        gpu.set_fan_duty(Percent::new(50.0).unwrap()).unwrap();
+        gpu.step(Duration::from_secs(2));
+        assert_eq!(fans(&gpu), [62.0, 62.0]);
     }
 }

@@ -14,7 +14,8 @@ What each vendor exposes, what this project uses, and what's missing. Items mark
 | --- | --- | --- |
 | Temps, clocks, power, utilization, VRAM, P-state | `nvmlDeviceGet*` | Read, verified on RTX 3080 Ti / 621.01 |
 | Throttle reasons | `nvmlDeviceGetCurrentClocksThrottleReasons` | Read, mapped to `PerfLimiter` |
-| Fan duty / RPM / min-max | `nvmlDeviceGetFanSpeed_v2`, `...FanSpeedRPM`, `...MinMaxFanSpeed` | Read, verified |
+| Fan duty / RPM / min-max | `nvmlDeviceGetFanSpeed_v2`, `...FanSpeedRPM`, `...MinMaxFanSpeed` | Read, verified. The duty is where the fan is now, which lags a write while the fan spins up, and may not share the target's scale (below) |
+| Fan target duty | `nvmlDeviceGetTargetFanSpeed`, called directly because `nvml-wrapper` doesn't wrap it | Read; a fan write is verified against it |
 | Power limit | `nvmlDeviceSetPowerManagementLimit` (admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
 | Core / memory offset | `nvmlDeviceSetClockOffsets` (R555+, admin) | Write verified on Ampere / 621.47 ([#96](https://github.com/jwh3times/speed-of-light/issues/96)) |
 | Fan duty | `nvmlDeviceSetFanSpeed_v2`, `...SetDefaultFanSpeed_v2` (admin) | Write implemented, unverified |
@@ -22,6 +23,11 @@ What each vendor exposes, what this project uses, and what's missing. Items mark
 
 Observed on RTX 3080 Ti, driver 621.01: core offset range −1000..=+1000 MHz, memory
 −2000..=+6000 MHz, power 100–450 W (default 400 W), 2 fans with a 30 % minimum.
+
+Observed on the same card (an ASUS board), driver 621.47, idle on firmware auto with ASUS's
+services stopped: both fans read 53 % at about 1,000 RPM, while their target read 30 %
+([#100](https://github.com/jwh3times/speed-of-light/pull/100)). Settled fans can sit away from
+their target on the duty scale, so a fan write is checked against the target, not the duty.
 
 ### Not in NVML
 
