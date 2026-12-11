@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.5] - 2026-12-10
+
+### Changed
+
+- The merging guide records that a code-scanning alert in a vendored library is dismissed after
+  checking its inputs, not patched, since the vendored file is kept as published (#89)
+
 ## [0.10.4] - 2026-12-10
 
 ### Changed
