@@ -80,8 +80,10 @@ which `mutate.mjs` finds from git's own install), so write it as any bash snippe
 instead, since the shell that calls `mutate.mjs` mangles them. The `outcome` of a run is `red`,
 `green`, `zero-match`, `timeout` or `error`; read `tail` for why. `error` means the command never
 ran or never finished on its own (it could not start, the shell did not find it, a signal ended
-it), or the checkout's package links point into the worktree (`checkoutChanged`, below): that run
-proves nothing either way, so the test or mutation it was for is reported unproven, never killed.
+it), or it failed and printed no test count, so its runner may never have started (a package
+manager that failed before it), or the checkout's package links point into the worktree
+(`checkoutChanged`, below): that run proves nothing either way, so the test or mutation it was for
+is reported unproven, never killed.
 A file inside a folder `setup` linked is never edited (`mutate.mjs` refuses it); a
 runner may still write its caches there.
 
@@ -105,8 +107,9 @@ failed; a skipped, todo or filtered-out test is not counted. `zero-match` means 
 selected nothing, or every test it selected skipped itself (a missing service or variable): the
 test as written never runs in that form, which is a finding, and the proof of that test stops
 there. `red` means it fails with the fix in place: report it and go on with the others.
-`error` with an empty `checkoutChanged` means the command never ran or never finished on its own:
-correct the command (and say which `Test commands` entry is wrong), or report the test unproven.
+`error` with an empty `checkoutChanged` means the command never ran, never finished on its own, or
+failed before its runner printed a count: correct the command (and say which `Test commands` entry
+is wrong), or report the test unproven.
 A `testCount` of `null` means the runner printed no count this script reads: give it `--count`, or
 name the test as unproven for want of a count.
 
@@ -118,12 +121,15 @@ node .agents/skills/test-prover/mutate.mjs revert --root "$root" --base "$base" 
 
 With every fix file put back as it was at the base (a file the fix added is removed for the run),
 each new test must be `red`. One that stays `green` is vacuous: it passes with the bug in place. A
-run that ends `error`, `timeout` or `zero-match` decides nothing: report that test unproven here.
-Read the `tail` of a red run: an assertion failing on the behaviour the fix changed is the proof; a
-test that fails only because it cannot load (an import the base lacks, a compile error) shows the
-test needs the new code, not that it detects the bug. Report it as `red (load)`; step 5 then
-carries its proof. With several fix files, revert each alone too when the combined revert does
-not say which file a test depends on.
+run that ends `error`, `timeout` or `zero-match` decides nothing: report that test unproven here,
+except for the load failure below. Read the `tail` of a red run: an assertion failing on the
+behaviour the fix changed is the proof; a test that fails only because it cannot load (an import
+the base lacks, a compile error) shows the test needs the new code, not that it detects the bug.
+Report it as `red (load)`; step 5 then carries its proof. A runner that prints no test count when a
+test file cannot load makes that run an `error`, so read the `tail` of an `error` too: one that
+shows the test file failing to load is `red (load)` as well, and one that failed before the runner
+started leaves the test unproven. With several fix files, revert each alone too when the combined
+revert does not say which file a test depends on.
 
 When the fix lives in the same file as its tests (a policy test that carries its own helper), a
 whole-file revert removes the new tests too, and the run is `zero-match`. Put back only the fix's
@@ -151,8 +157,9 @@ Text with quotes, backslashes or several lines goes in a JSON file (`{ "file", "
 The search must occur exactly once (`--occurrence <n>` picks one). A mutation is **killed** when
 at least one test under proof goes `red` (a `timeout` counts, and is named); it **survives** when
 they all stay `green`. One whose run ends `error` or `zero-match` is neither: name it untried. A
-mutation that stops the code compiling or loading proves nothing: drop it and say so. Keep to the
-guards the fix touches, twelve mutations at most; name the ones left untried.
+mutation that stops the code compiling or loading proves nothing, whatever its outcome: drop it
+and say so. Keep to the guards the fix touches, twelve mutations at most; name the ones left
+untried.
 
 A survivor is the finding that matters most: name the file and line, the mutation, and the input a
 test would need to catch it.
