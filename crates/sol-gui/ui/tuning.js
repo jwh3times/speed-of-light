@@ -6,7 +6,7 @@
 // Controls are updated in place, and a control the user is in is never overwritten by the poll,
 // so a drag or a half-typed number survives it.
 
-import { button, command, el, setText, setValue, uniqueId } from "./components.js";
+import { button, command, el, focusTrail, restoreFocus, setText, setValue, uniqueId } from "./components.js";
 import { FanEditor } from "./fan.js";
 
 /** One slider with its number box: the power limit, or a clock offset. */
@@ -139,6 +139,8 @@ class TuningPanel extends HTMLElement {
     const headingId = uniqueId("draft");
     this.name = el("h3");
     this.name.id = headingId;
+    // Focused, not tabbed to: a profile made on the Profiles tab opens here on its name.
+    this.name.tabIndex = -1;
     this.draftBox.setAttribute("role", "group");
     this.draftBox.setAttribute("aria-labelledby", headingId);
     this.state = el("p", "quiet");
@@ -205,6 +207,11 @@ class TuningPanel extends HTMLElement {
     this.fans.update(d.fan, enabled);
     this.apply.disabled = !enabled;
     this.save.disabled = false;
+  }
+
+  /** Focus the open draft's name, which a screen reader reads with the group it heads. */
+  focusDraft() {
+    if (!this.draftBox.hidden) this.name.focus();
   }
 
   /** The drafts first, then the saved profiles that aren't open. */
@@ -311,6 +318,9 @@ class QuestionDialog extends HTMLElement {
     this.title_ = el("h2");
     this.title_.id = headingId;
     this.text = el("p");
+    // Read with the title when the dialog opens: the focus lands on Cancel, not on the text.
+    this.text.id = uniqueId("question-text");
+    this.dialog.setAttribute("aria-describedby", this.text.id);
     this.choices = el("div", "actions");
     this.dialog.append(this.title_, this.text, this.choices);
     // Escape is Cancel.
@@ -320,6 +330,8 @@ class QuestionDialog extends HTMLElement {
     });
     this.append(this.dialog);
     this.key = null;
+    /** Where the focus was when the dialog opened: see `focusTrail`. */
+    this.opener = [];
   }
 
   update(q) {
@@ -327,14 +339,22 @@ class QuestionDialog extends HTMLElement {
     if (key === this.key) return;
     this.key = key;
     if (!q) {
-      if (this.dialog.open) this.dialog.close();
+      if (this.dialog.open) {
+        // The dialog gives the focus back to what opened it, unless the answer removed or hid
+        // that (a deleted profile, a closed draft): then near it.
+        this.dialog.close();
+        restoreFocus(this.opener);
+      }
       return;
     }
     setText(this.title_, q.title);
     setText(this.text, q.text);
     const buttons = q.choices.map((c) => button(c.label, () => command(this, "answer", { answer: c.answer })));
     this.choices.replaceChildren(...buttons);
-    if (!this.dialog.open) this.dialog.showModal();
+    if (!this.dialog.open) {
+      this.opener = focusTrail();
+      this.dialog.showModal();
+    }
     // Cancel, which every question has, has the focus: Enter never confirms by accident.
     buttons[q.choices.findIndex((c) => c.answer === "cancel")]?.focus();
   }
