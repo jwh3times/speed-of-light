@@ -1,5 +1,57 @@
 # Roadmap
 
+## Done (0.10.x, pre-alpha)
+
+- The first `verified` write entries in the compatibility matrix: power limit and clock offsets
+  (0.10.7), then fan control (0.10.9), on Ampere with NVIDIA driver 621.47, from the maintainer's
+  `sol selftest --write` on an RTX 3080 Ti (#14). On that driver no NVIDIA write needs
+  `--allow-unverified`.
+- A fixed fan duty is verified against the driver's target fan speed, not the fans' current
+  speed, so a working fan write is no longer reported `NOT ENFORCED` while the fans spin up
+  (0.10.8, #95).
+- The GUI's accessibility audit (GUI-5): focus stays where you were working, screen readers hear
+  every result, and the tabs take Home and End (0.10.3, #69).
+- The GUI's History tab graphs each GPU's last hour: temperature, clocks, power, utilization and
+  fan duty, recorded while the GUI runs, with a missing reading drawn as a break, never a zero
+  (0.10.0, #68). Its vendored libraries are checked against their hashes and licences in CI.
+
+## Done (0.9.0, pre-alpha)
+
+- The GUI's profile manager: a Profiles tab to create, rename, duplicate, delete and apply the
+  profiles in `%APPDATA%\SpeedOfLight\profiles`, and the tray's *Apply profile* menu (#67).
+- *Use at startup*, *Clear startup profile* and *Install the service* from the GUI, each one
+  `sol-service` command behind a single administrator prompt; the GUI never runs elevated (#67).
+- An opt-in autostart that starts the GUI in the tray at login (#67).
+
+## Done (0.8.0, pre-alpha)
+
+- The GUI's fan-curve editor: firmware, fixed, curve or left-alone fan modes, a curve edited with
+  the mouse or the keyboard, the driver's minimum duty and the critical band drawn on the graph,
+  and the curve's advanced settings (#66).
+
+## Done (0.7.0, pre-alpha)
+
+- `sol-service set-startup-profile <file>` and `--clear` change the installed service's startup
+  profile without reinstalling, with the same checks `install` gives it (#63).
+
+## Done (0.6.0, pre-alpha)
+
+- The GUI's Tuning screen: named profiles with power limit and clock offset sliders bounded by the
+  driver's range and the policy caps, apply results in plain words, a one-shot *Apply anyway* for
+  an unverified item, and Return to stock (#65).
+- Protocol 4: a blocked item carries a `cause`, `unverified` or `broken` (#65).
+
+## Done (0.5.0, pre-alpha)
+
+- The GUI, `sol-gui.exe`: a Tauri tray client with a read-only dashboard. It shows each GPU's
+  readings (`n/a`, never zero, for a missing sensor), the startup profile and the service's
+  notices, and names the fix when the service is missing, stopped or a different release (#64).
+
+## Done (0.4.0, pre-alpha)
+
+- Protocol 3: `sol status` says what the service did with its startup profile at this start and
+  shows the policy caps in force, so clients learn them from the service (#62).
+
 ## Done (0.3.0, pre-alpha)
 
 - A service config (`%ProgramData%\SpeedOfLight\config.toml`, set by `sol-service install
@@ -32,17 +84,19 @@
 
 ## Next: make NVIDIA writes trustworthy
 
-- [ ] Run `sol selftest --write` on the maintainer's RTX 3080 Ti (with Afterburner and Fan
-      Control closed). Commit the first `verified` write entries.
-- [ ] Recruit testers for Turing, Ada, Blackwell and laptops. Hardware-report issue template.
+- [ ] Recruit testers for Turing, Ada, Blackwell and laptops.
 - [ ] Record/replay device for turning user bug reports into CI regression tests.
 - [ ] Client-side verification of the pipe server's identity (`GetNamedPipeServerProcessId`
       plus a token/elevation check).
-- [ ] Profile store and per-application profiles (switch on game launch).
+- [ ] Profile store and per-application profiles (switch on game launch). The profile store
+      landed with the GUI (0.6.0, managed in its Profiles tab from 0.9.0); per-application
+      switching hasn't.
 
 ## Then: the things people actually install Afterburner for
 
 - [ ] GUI. Thin client over IPC, a Tauri app ([ADR 0004](docs/adr/0004-the-gui-is-tauri.md)).
+      Its slices have shipped (#64 to #69, under Done 0.5.0 to 0.10.x); it stays open while
+      its spec (#23) is.
 - [ ] Frame metrics through PresentMon (FPS, frame time, 1 %/0.1 % lows) with no injection.
 - [ ] Overlay: RTSS shared-memory integration first, then a native non-injecting overlay for
       borderless games.
