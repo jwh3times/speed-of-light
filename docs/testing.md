@@ -149,9 +149,10 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
    file, *Delete*, *Close* with unsaved changes, *Quit* with unsaved drafts): each opens with the
    focus on Cancel, Tab stays inside it, Escape cancels, and closing it puts the focus back on
    what opened it, or near it when the answer removed that.
-8. The tray: Win+B, then the arrow keys to the icon (Enter opens the overflow if it's there), and
-   Enter or Shift+F10 opens its menu. The arrow keys and Enter run *Open Speed of Light*, *Apply
-   profile ▸*, *Return to stock* and *Quit*.
+8. The tray: Win+B, then the arrow keys to the icon (Enter opens the overflow if it's there).
+   Enter opens the window, as a left click does, so close the window first to see it. Shift+F10
+   (or the menu key) opens its menu, as a right click does. The arrow keys and Enter run *Open
+   Speed of Light*, *Apply profile ▸*, *Return to stock* and *Quit*.
 9. The banners: Tab reaches *Install the service…* (don't press it), *Clear the crash guard* and
    the notice line's *Dismiss*.
 
