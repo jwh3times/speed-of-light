@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.14] - 2026-12-11
+
+### Changed
+
+- `ROADMAP.md` lists the GUI as done: its spec (#23) is complete, and the maintainer's smoke check
+  (#72) passed on 0.10.13, with its two failures filed as bugs (#106, #107).
+
 ## [0.10.13] - 2026-12-11
 
 ### Changed
