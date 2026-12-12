@@ -962,6 +962,26 @@ fn status_says_a_stored_startup_profile_that_wont_be_used_at_the_next_start() {
 }
 
 #[test]
+fn the_installed_service_reads_its_stored_startup_profile_only_when_administrators_own_it() {
+    let installed = Installed::new();
+    let stored = installed.state.join(STARTUP_PROFILE_FILE);
+    assert!(host::stored_startup_profile(&stored).is_none(), "nothing stored, nothing to load");
+
+    // A valid profile in a file this (unelevated) test created, which its owner, not only
+    // administrators, can change: the installed service must not trust it, at start or for the
+    // next start's report.
+    std::fs::write(&stored, profile_text("every")).unwrap();
+    assert!(
+        matches!(
+            host::stored_startup_profile(&stored),
+            Some(StartupProfile::Rejected { cause: RejectCause::Untrusted, .. })
+        ),
+        "{:?}",
+        host::stored_startup_profile(&stored)
+    );
+}
+
+#[test]
 fn a_console_session_says_nothing_about_its_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());
