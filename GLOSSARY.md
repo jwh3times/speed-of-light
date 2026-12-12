@@ -47,9 +47,9 @@ _Avoid_: boot profile, default profile
 
 **Service config**:
 The administrator-owned settings the installed service runs with: its policy caps, whether it
-allows unverified writes, how often it ticks, its stability window and how much it logs. Like
-the startup profile, it is a copy taken at install time, never the user's own file; a console
-session reads the file it was given.
+allows unverified writes, how often it ticks, its stability window and how much it logs. It is a
+copy taken at install time (the startup profile can also be set later), never the user's own
+file; a console session reads the file it was given.
 _Avoid_: settings file, config (on its own)
 
 **Policy caps**:
