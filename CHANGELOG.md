@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.13] - 2026-12-11
+
+### Changed
+
+- The merging guide records that a shared-skills PR's branch can be rewritten by the sync workflow
+  while it is being merged, with newer skills than the version approved, so a moved head there
+  needs approval again (#103)
+
 ## [0.10.12] - 2026-12-11
 
 ### Changed
