@@ -8,7 +8,7 @@ use crate::store::ProfileFile;
 use serde::Serialize;
 use sol_core::profile::Profile;
 use sol_core::tuner::{SafetyPolicy, plan};
-use sol_ipc::{DeviceStatus, PolicyCaps, StartupProfileStatus};
+use sol_ipc::{DeviceStatus, NextStartupProfile, PolicyCaps, StartupProfileStatus};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -17,7 +17,8 @@ use std::sync::Arc;
 pub struct ManagerView {
     /// Every profile file in the folder, valid or not.
     pub profiles: Vec<ManagedProfile>,
-    /// Offer *Clear startup profile*: the service answers and has one, applied or not.
+    /// Offer *Clear startup profile*: the service answers and has one stored for its next start,
+    /// usable or not (in a console session, which can't say, one loaded at this start).
     pub clear_offered: bool,
     /// Whether the GUI starts at login. Off unless the user turned it on.
     pub autostart: AutostartView,
@@ -31,8 +32,9 @@ pub struct ManagedProfile {
     pub name: Option<String>,
     /// Why it can't be used, when it isn't.
     pub problem: Option<String>,
-    /// The service's startup profile has this profile's name. The service applies the copy it
-    /// took when it was set, which a later edit to this file doesn't change.
+    /// The service's startup profile, the one its next start applies, has this profile's name.
+    /// The service applies the copy it took when it was set, which a later edit to this file
+    /// doesn't change.
     pub startup: bool,
 }
 
@@ -88,14 +90,21 @@ impl NoticeView {
 }
 
 impl ManagerView {
+    /// `startup` is what the service said about this start and, when it can say, its next: the
+    /// badge and *Clear* follow the next start, so a startup profile set or cleared while the
+    /// service runs shows at once (#106).
     pub(crate) fn build(
         files: Vec<ProfileFile>,
-        startup: Option<&StartupProfileStatus>,
+        startup: Option<(&StartupProfileStatus, Option<&NextStartupProfile>)>,
         autostart: &Result<bool, String>,
     ) -> Self {
-        let name = startup.and_then(startup_name);
+        let (name, clear_offered) = match startup {
+            None => (None, false),
+            Some((_, Some(next))) => (next_name(next), *next != NextStartupProfile::None),
+            Some((this, None)) => (startup_name(this), *this != StartupProfileStatus::None),
+        };
         ManagerView {
-            clear_offered: startup.is_some_and(|s| *s != StartupProfileStatus::None),
+            clear_offered,
             profiles: files
                 .into_iter()
                 .map(|f| ManagedProfile {
@@ -128,6 +137,14 @@ fn startup_name(s: &StartupProfileStatus) -> Option<&str> {
         | StartupProfileStatus::Applied { name, .. }
         | StartupProfileStatus::Skipped { name, .. } => Some(name),
         StartupProfileStatus::None | StartupProfileStatus::Rejected { .. } => None,
+    }
+}
+
+/// The name of the startup profile the next start applies, when it has one that can be used.
+fn next_name(s: &NextStartupProfile) -> Option<&str> {
+    match s {
+        NextStartupProfile::Set { name } => Some(name),
+        NextStartupProfile::None | NextStartupProfile::Rejected { .. } => None,
     }
 }
 

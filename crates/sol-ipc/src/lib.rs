@@ -11,8 +11,8 @@ pub mod pipe;
 pub mod protocol;
 
 pub use protocol::{
-    BackendState, BackendStatus, DeviceStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause,
-    Request, Response, SkipCause, StartupProfileStatus,
+    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, PROTOCOL_VERSION, PolicyCaps,
+    RejectCause, Request, Response, SkipCause, StartupProfileStatus,
 };
 
 /// Default pipe name. The service creates it; clients connect to it.

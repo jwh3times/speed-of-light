@@ -166,9 +166,14 @@ fn print_response(resp: &Response, json: bool) -> Result<i32> {
             }
             if reports.iter().all(|r| r.all_applied()) && !reports.is_empty() { 0 } else { 2 }
         }
-        Response::Status { devices, guard, backends, startup_profile, policy_caps } => {
+        Response::Status { devices, guard, backends, startup_profile, next_startup_profile, policy_caps } => {
             if !json {
                 println!("{}", format::startup_profile_line(startup_profile));
+                if let Some(line) =
+                    format::next_startup_profile_line(startup_profile, next_startup_profile.as_ref())
+                {
+                    println!("{line}");
+                }
                 println!("{}\n", format::policy_caps_line(policy_caps));
                 if let Some(line) = format::backends_line(backends, devices.is_empty()) {
                     println!("{line}\n");

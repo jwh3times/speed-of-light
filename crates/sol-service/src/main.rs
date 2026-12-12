@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
                 state_dir: state_dir.unwrap_or_else(host::default_state_dir),
                 pipe,
                 startup_profile: startup_profile.map(|p| host::load_startup_profile(&p, false)),
+                stored_startup_profile: None,
             };
             tracing::info!("Ctrl+C to stop");
             host::run(cfg, async {

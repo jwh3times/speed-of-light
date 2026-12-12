@@ -486,7 +486,7 @@ fn run_service(
     tracing::info!(version = crate::VERSION, ?sim, ?config, "service started");
 
     let stored = state_dir.join(STARTUP_PROFILE_FILE);
-    let startup_profile = stored.exists().then(|| host::load_startup_profile(&stored, true));
+    let startup_profile = host::stored_startup_profile(&stored);
     let cfg = HostConfig {
         sim,
         config,
@@ -494,6 +494,7 @@ fn run_service(
         state_dir,
         pipe: sol_ipc::PIPE_NAME.into(),
         startup_profile,
+        stored_startup_profile: Some(stored),
     };
     let stop = async {
         let _ = stop_rx.changed().await;

@@ -28,6 +28,11 @@
     clearing the crash guard doesn't apply a skipped profile until the service starts again.
     Clients learn both from the service, never from its files (protocol 3,
     [ADR 0004](adr/0004-the-gui-is-tauri.md)).
+  - `status` also carries `next_startup_profile`: what the installed service applies at its
+    next start, read from its stored copy for each `status`, so a startup profile
+    `set-startup-profile` sets or clears while the service runs shows at once. It is `none`,
+    `set` (with a `name`) or `rejected` (with a `cause` and `reason`, as above), and `null` in a
+    console session, whose next start uses whatever its command line names (protocol 5).
   - A `blocked` item in an apply's report carries a `cause`: `unverified` (no matrix entry
     vouches for it, and a request with `allow_unverified` goes through) or `broken` (always
     refused), so a client can offer its opt-in for the one and never for the other without

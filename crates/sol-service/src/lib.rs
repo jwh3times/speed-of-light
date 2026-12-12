@@ -30,8 +30,8 @@ use sol_core::profile::{FanSetting, Profile};
 use sol_core::tuner::{self, ApplyReport, Outcome, SafetyPolicy};
 use sol_core::units::{Celsius, Percent};
 use sol_ipc::{
-    BackendStatus, DeviceStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause, Request, Response,
-    SkipCause, StartupProfileStatus,
+    BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, PROTOCOL_VERSION, PolicyCaps, RejectCause,
+    Request, Response, SkipCause, StartupProfileStatus,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -98,6 +98,17 @@ pub enum StartupProfile {
 }
 
 impl StartupProfile {
+    /// What `status` says the next start will apply, given what is stored now.
+    fn next_status(stored: Option<StartupProfile>) -> NextStartupProfile {
+        match stored {
+            None => NextStartupProfile::None,
+            Some(StartupProfile::Trusted(p)) => NextStartupProfile::Set { name: p.name },
+            Some(StartupProfile::Rejected { cause, reason }) => {
+                NextStartupProfile::Rejected { cause, reason }
+            }
+        }
+    }
+
     /// What `status` says about it before any GPU is found.
     fn initial_status(profile: Option<&StartupProfile>) -> StartupProfileStatus {
         match profile {
@@ -213,7 +224,12 @@ pub struct Service {
     running_conflicts: Vec<Conflict>,
     /// What happened to the startup profile at this start, as `status` reports it.
     startup_profile_status: StartupProfileStatus,
+    /// Reads the stored startup profile, which the next start loads, for each `status`.
+    stored_startup_profile: Option<StoredStartupProfile>,
 }
+
+/// Reads the installed service's stored startup profile as its next start will (#106).
+type StoredStartupProfile = Box<dyn FnMut() -> Option<StartupProfile> + Send>;
 
 impl std::fmt::Debug for Service {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -252,6 +268,7 @@ impl Service {
             since_conflict_check: CONFLICT_RECHECK,
             running_conflicts: Vec::new(),
             startup_profile_status,
+            stored_startup_profile: None,
         };
         svc.poll_devices();
         svc
@@ -269,6 +286,18 @@ impl Service {
             opts,
             matrix,
         )
+    }
+
+    /// Report what the next start will apply: `read` loads the stored startup profile the way
+    /// that start will, and runs for each `status`, so a startup profile an administrator sets or
+    /// clears while the service runs shows at once. Without it (a console session, whose next
+    /// start uses whatever its command line names), `status` says nothing about the next start.
+    pub fn with_stored_startup_profile(
+        mut self,
+        read: impl FnMut() -> Option<StartupProfile> + Send + 'static,
+    ) -> Self {
+        self.stored_startup_profile = Some(Box::new(read));
+        self
     }
 
     /// Check for other tuning tools from [`Service::tick`], every [`CONFLICT_RECHECK`].
@@ -427,6 +456,10 @@ impl Service {
                     guard: self.tripped.clone(),
                     backends: self.backends.clone(),
                     startup_profile: self.startup_profile_status.clone(),
+                    next_startup_profile: self
+                        .stored_startup_profile
+                        .as_mut()
+                        .map(|read| StartupProfile::next_status(read())),
                     policy_caps: PolicyCaps::from(&self.opts.policy),
                 }
             }
