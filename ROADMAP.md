@@ -5,7 +5,8 @@
 - The GUI: a Tauri tray client over IPC ([ADR 0004](docs/adr/0004-the-gui-is-tauri.md)), its
   spec (#23) complete with the slices below and under Done 0.5.0 to 0.9.0 (#64 to #69). The
   maintainer's smoke check passed on 0.10.13 (#72); its two failures are bugs of their own: the
-  startup profile shown before a restart (#106) and the tray menu by keyboard (#107).
+  startup profile shown only after a restart (#106, fixed in 0.11.0, where `status` also reports
+  what the next start applies) and the tray menu by keyboard (#107).
 - The first `verified` write entries in the compatibility matrix: power limit and clock offsets
   (0.10.7), then fan control (0.10.9), on Ampere with NVIDIA driver 621.47, from the maintainer's
   `sol selftest --write` on an RTX 3080 Ti (#14). On that driver no NVIDIA write needs

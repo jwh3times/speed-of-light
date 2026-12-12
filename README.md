@@ -114,7 +114,8 @@ fully applied, or why it couldn't apply. Closing the window
 leaves it in the tray, using no GPU and a few MiB of memory, and launching it again opens the
 window it already has. The dashboard shows each GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
 its fan mode and active profile, and the service's notices. It also shows the startup profile
-(and which of your profile files has its name) and what the service did with it, each
+(and which of your profile files has its name) and what the service did with it, what the
+service applies at its next start once the startup profile was set or cleared since, each
 backend's state, and a tripped crash guard as a banner with **Clear**. When the service isn't
 installed, is stopped, or comes from a different release, the GUI says which and shows the
 command that fixes it, and its controls stay disabled. While the service isn't installed, it
@@ -154,7 +155,9 @@ GPU asks before it applies. **Return to stock**, at the top of every screen, res
 GPU at once.
 
 The **Profiles** screen lists every file in your profile folder, with why a file can't be used
-when it isn't a valid profile, and marks the one whose name the service's startup profile has.
+when it isn't a valid profile, and marks the one whose name the service's startup profile has:
+the one the installed service applies at its next start, so the mark moves as soon as **Use at
+startup** or **Clear startup profile** succeeds.
 **Create** makes a profile for the picked GPU and opens it in Tuning. **Rename**, **Duplicate**
 and **Delete** work on the files; delete asks first, and renaming a file you edited by hand asks
 before rewriting it, offering **Save a renamed copy** to keep the original. **Apply** applies the
@@ -188,7 +191,8 @@ change the service config, run `install` again. To change or remove the startup 
 reinstalling, run `sol-service set-startup-profile <file>` or `sol-service set-startup-profile
 --clear`, elevated (the GUI's **Use at startup** and **Clear startup profile** run them for
 you): it checks the file as `install` does, a bad one changes nothing, and the new profile
-applies when the service next starts.
+applies when the service next starts. `sol status` shows the change at once, as what the next
+start applies.
 
 The service config (`examples\config.toml` shows every key) holds your policy caps (the highest
 power limit and clock offsets the service will ever apply, whoever asks), the tick rate, the
@@ -201,10 +205,13 @@ settings (all but `mode = "auto"`) stay blocked unless the config sets `allow_un
 and the service log shows the profile as not fully applied. `sol status` (and `sol --json status`)
 starts with the startup profile and what happened to it at this start (applied, applied in part,
 waiting for a GPU, skipped because the crash guard tripped, writes are blocked or no GPU was
-found, or rejected and why) and the policy caps in force. To try the service without touching
-your GPU, install with `--simulate 1`. For a console session instead, use `sol-service run` from
-an elevated terminal while the service isn't running; it takes `--config` too, plus `--tick-ms`,
-`--stability-secs`, `--log-level` and `--allow-unverified`, which win over the file.
+found, or rejected and why), then, once the startup profile was set or cleared since, what the
+installed service's next start applies (`at the next start: ...`; the JSON always carries it as
+`next_startup_profile`, `null` in a console session), and the policy caps in force. To try the
+service without touching your GPU, install with `--simulate 1`. For a console session instead,
+use `sol-service run` from an elevated terminal while the service isn't running; it takes
+`--config` too, plus `--tick-ms`, `--stability-secs`, `--log-level` and `--allow-unverified`,
+which win over the file.
 
 ### Profiles
 

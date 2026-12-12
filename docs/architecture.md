@@ -64,12 +64,16 @@
     nothing remembers it. The profile manager is in the core too (`manager`): it lists every
     file in the profile folder, creates, renames, duplicates and deletes them (asking before a
     delete, and before a rename rewrites a hand-edited file), applies a saved file, and builds
-    the tray's *Apply profile* list. A tray apply never replaces a question the window is
-    asking, and tells the shell to open the window unless it applied in full. The dashboard's
-    startup profile names the user's file of the same name, matched by name only: the service
-    applies the copy it took, and the GUI never reads the service's files. Its tests drive it
-    against the real `Service` on simulated GPUs over in-memory streams served by
-    `serve_connection`, with a temporary profile folder and a fake per-OS module.
+    the tray's *Apply profile* list. Its startup badge and *Clear startup profile* follow
+    `next_startup_profile`, so they change as soon as *Use at startup* or *Clear* succeeds, and
+    fall back to this start's startup profile in a console session, which reports no next
+    start. A tray apply never replaces a question the window is asking, and tells the shell to
+    open the window unless it applied in full. The dashboard's startup profile names the user's
+    file of the same name, matched by name only: the service applies the copy it took, and the
+    GUI never reads the service's files. It adds what the next start applies when that differs
+    from this start. Its tests drive it against the real `Service` on simulated GPUs over
+    in-memory streams served by `serve_connection`, with a temporary profile folder and a fake
+    per-OS module.
   - **The per-OS module** (`platform`'s `Platform` trait; `windows` on Windows), everything
     that differs by OS: running a command as an administrator and waiting for its exit code
     (UAC, `ShellExecuteEx` with `runas`, waited on for up to 5 minutes), the per-user autostart
@@ -172,9 +176,11 @@ kept) and, when they are installed, `config.toml` (the service config) and
   `sol-service set-startup-profile <file>` (or `--clear`) replaces it. Both stage it through
   `startup_profile`: `check` reads, parses and validates the file before anything changes, and
   `Staging::store` takes the folder back, writes or removes the copy, and locks the folder down
-  again. Staging applies nothing: the service reads the copy when it starts, which `install`
-  does at once and `set-startup-profile` leaves to the next restart or boot. The service won't
-  apply a startup profile a non-administrator could change.
+  again. Staging applies nothing: the service applies the copy when it starts, which `install`
+  does at once and `set-startup-profile` leaves to the next restart or boot. While it runs, it
+  reads the copy again only to answer `status` with what the next start applies
+  (`next_startup_profile`). The service won't apply a startup profile a non-administrator could
+  change, and reports such a copy as `rejected` for the next start too.
 - The service reads its config once, at start. A missing one means the defaults, with no policy
   caps. One that is untrusted, unreadable or invalid doesn't stop the service: it runs and
   monitors, but refuses every write except a return to stock, and each GPU's notices say why
