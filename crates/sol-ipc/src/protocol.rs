@@ -10,7 +10,9 @@ use sol_core::units::Percent;
 /// service's files to learn either.
 /// 4: a `blocked` item carries a `cause` (`unverified` or `broken`), so a client can offer its
 /// opt-in for the one and never for the other without reading the reason's words.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// 5: `status` carries `next_startup_profile`, so a startup profile set or cleared while the
+/// service runs shows before its next start (#106).
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// What the service did with its startup profile at this start. On the wire it is an object
 /// tagged by `state`, e.g. `{"state":"applied","name":"quiet","all_applied":true}`. It says
@@ -32,6 +34,42 @@ pub enum StartupProfileStatus {
     /// Not used, for `cause`. It may never have been parsed, so it has no name; `reason` names
     /// the file and the problem.
     Rejected { cause: RejectCause, reason: String },
+}
+
+/// What the installed service will apply at its next start: its stored copy of the startup
+/// profile, as it reads now. It differs from [`StartupProfileStatus`] once an administrator
+/// sets or clears the startup profile while the service runs. On the wire it is an object tagged
+/// by `state`, e.g. `{"state":"set","name":"quiet"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NextStartupProfile {
+    /// None is stored: the GPUs start at stock.
+    None,
+    /// Stored and trusted: the service applies it, unless the crash guard or a rejected service
+    /// config stops it then.
+    Set { name: String },
+    /// Stored, but it won't be used, for `cause`; `reason` names the file and the problem.
+    Rejected { cause: RejectCause, reason: String },
+}
+
+impl NextStartupProfile {
+    /// Whether the next start differs from what this start loaded: a startup profile set, changed
+    /// or cleared since. A copy of the same name stored again doesn't count, nor a file rejected
+    /// then and now.
+    pub fn changed_since(&self, this_start: &StartupProfileStatus) -> bool {
+        use StartupProfileStatus as This;
+        match (self, this_start) {
+            (NextStartupProfile::None, This::None)
+            | (NextStartupProfile::Rejected { .. }, This::Rejected { .. }) => false,
+            (
+                NextStartupProfile::Set { name },
+                This::Pending { name: then }
+                | This::Applied { name: then, .. }
+                | This::Skipped { name: then, .. },
+            ) => name != then,
+            _ => true,
+        }
+    }
 }
 
 /// Why a trusted startup profile was not applied at this start.
@@ -158,6 +196,9 @@ pub enum Response {
         backends: Vec<BackendStatus>,
         /// What the service did with its startup profile at this start.
         startup_profile: StartupProfileStatus,
+        /// What the installed service will apply at its next start. `null` in a console session,
+        /// whose next start uses whatever file its command line names.
+        next_startup_profile: Option<NextStartupProfile>,
         /// The policy caps in force, each `null` when uncapped.
         policy_caps: PolicyCaps,
     },
@@ -249,7 +290,7 @@ mod tests {
             serde_json::from_str(r#"{"type":"apply_profile","profile":{"schema":1,"name":"x"}}"#).unwrap();
         assert!(matches!(r, Request::ApplyProfile { allow_unverified: false, .. }));
 
-        assert_eq!(PROTOCOL_VERSION, 4, "protocol 4 added the `cause` of a blocked item");
+        assert_eq!(PROTOCOL_VERSION, 5, "protocol 5 added `next_startup_profile` to `status`");
         let applied = Response::Applied {
             reports: vec![ApplyReport {
                 device: DeviceId("sim:0".into()),
@@ -281,6 +322,7 @@ mod tests {
                 devices: 0,
             }],
             startup_profile: StartupProfileStatus::Pending { name: "quiet".into() },
+            next_startup_profile: Some(NextStartupProfile::None),
             policy_caps: PolicyCaps {
                 max_power_percent: Some(90.0),
                 max_core_offset_mhz: None,
@@ -289,8 +331,56 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&status).unwrap(),
-            r#"{"type":"status","devices":[],"guard":null,"backends":[{"backend":"nvidia-nvml","status":"not_ready","detail":"NVIDIA driver is not loaded","devices":0}],"startup_profile":{"state":"pending","name":"quiet"},"policy_caps":{"max_power_percent":90.0,"max_core_offset_mhz":null,"max_memory_offset_mhz":500}}"#
+            r#"{"type":"status","devices":[],"guard":null,"backends":[{"backend":"nvidia-nvml","status":"not_ready","detail":"NVIDIA driver is not loaded","devices":0}],"startup_profile":{"state":"pending","name":"quiet"},"next_startup_profile":{"state":"none"},"policy_caps":{"max_power_percent":90.0,"max_core_offset_mhz":null,"max_memory_offset_mhz":500}}"#
         );
+    }
+
+    #[test]
+    fn every_next_startup_profile_state_has_a_pinned_wire_form() {
+        for (state, json) in [
+            (Some(NextStartupProfile::None), r#"{"state":"none"}"#),
+            (Some(NextStartupProfile::Set { name: "oc".into() }), r#"{"state":"set","name":"oc"}"#),
+            (
+                Some(NextStartupProfile::Rejected {
+                    cause: RejectCause::Untrusted,
+                    reason: "Users can write it".into(),
+                }),
+                r#"{"state":"rejected","cause":"untrusted","reason":"Users can write it"}"#,
+            ),
+            (None, "null"),
+        ] {
+            assert_eq!(serde_json::to_string(&state).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Option<NextStartupProfile>>(json).unwrap(), state);
+        }
+    }
+
+    #[test]
+    fn the_next_start_has_changed_only_when_another_startup_profile_or_none_is_stored() {
+        let set = |name: &str| NextStartupProfile::Set { name: name.into() };
+        let rejected = NextStartupProfile::Rejected { cause: RejectCause::Invalid, reason: "bad".into() };
+        let applied = StartupProfileStatus::Applied { name: "oc".into(), all_applied: true };
+        let skipped = StartupProfileStatus::Skipped {
+            name: "oc".into(),
+            cause: SkipCause::CrashGuard,
+            reason: "crash guard tripped".into(),
+        };
+        let this_rejected =
+            StartupProfileStatus::Rejected { cause: RejectCause::Untrusted, reason: "x".into() };
+        for (next, this, changed) in [
+            (NextStartupProfile::None, StartupProfileStatus::None, false),
+            (set("oc"), applied.clone(), false),
+            (set("oc"), skipped.clone(), false),
+            (set("oc"), StartupProfileStatus::Pending { name: "oc".into() }, false),
+            (rejected.clone(), this_rejected.clone(), false),
+            (set("every"), StartupProfileStatus::None, true),
+            (set("every"), applied.clone(), true),
+            (set("every"), this_rejected, true),
+            (NextStartupProfile::None, applied.clone(), true),
+            (NextStartupProfile::None, skipped, true),
+            (rejected, applied, true),
+        ] {
+            assert_eq!(next.changed_since(&this), changed, "{next:?} after {this:?}");
+        }
     }
 
     #[test]

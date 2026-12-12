@@ -23,7 +23,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   administrators can change it, a missing or invalid one changing nothing, clearing).
 - `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
   unserved pipe name), and that its text output through a pipe is UTF-8. Unit tests in
-  `format.rs` pin the text `sol status` prints for the startup profile and the policy caps.
+  `format.rs` pin the text `sol status` prints for the startup profile, what the next start
+  applies once that changed, and the policy caps.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
@@ -33,8 +34,10 @@ permission errors, dead sensors, failing fan writes, lost device), a driver that
 loading when the service starts, a tuning tool that starts later, policy caps binding the
 startup profile and every request, a rejected service config blocking every write but a return
 to stock, what `status` reports about the startup profile in each state and the caps in force,
-and uninstall's return to stock. Simulated time advances in
-1 s steps, so a 10-minute load test runs in milliseconds. These tests assert outcomes ("the
+what it reports for the installed service's next start when `set-startup-profile`'s staging sets
+or clears the startup profile while the service runs, or the stored copy can't be used (and
+nothing in a console session), and uninstall's return to stock. Simulated time advances in 1 s
+steps, so a 10-minute load test runs in milliseconds. These tests assert outcomes ("the
 GPU never reaches slowdown"), not implementation details.
 
 To add a fault, add a flag to `sim::Faults`, implement it in `SimulatedGpu`, and write a
@@ -71,6 +74,8 @@ duplicating and deleting files; applying a saved file rather than its draft; the
 profile* and when it opens the window; *Use at startup* and *Clear* reaching the installed
 service's `set-startup-profile` with the full path, the policy-caps warning, a failed or
 declined prompt, and one prompt at a time; the dashboard naming the startup profile's file;
+the badge, *Clear* and the dashboard's *At the next start* following a startup profile set or
+cleared while the service runs, before its next start;
 *Install the service* only while it isn't installed, and `--install-simulate`; and autostart,
 off by default. `crates/sol-gui/tests/history.rs` covers the history graphs' buffer, mostly
 with fixed times and no service: it keeps an hour per GPU, by slots and by time, and drops the

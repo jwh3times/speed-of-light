@@ -25,6 +25,9 @@ pub struct HostConfig {
     pub state_dir: PathBuf,
     pub pipe: String,
     pub startup_profile: Option<StartupProfile>,
+    /// The installed service's stored startup profile, read again for each `status` to say what
+    /// the next start applies (#106). `None` in a console session.
+    pub stored_startup_profile: Option<PathBuf>,
 }
 
 /// Load the installed service's config: a file a non-administrator could have changed is
@@ -64,6 +67,12 @@ pub fn load_startup_profile(path: &Path, require_admin_owned: bool) -> StartupPr
     }
 }
 
+/// The installed service's stored startup profile at `path`, as its start loads it: `None` when
+/// no file is there, and an administrator-owned file required.
+pub fn stored_startup_profile(path: &Path) -> Option<StartupProfile> {
+    path.exists().then(|| load_startup_profile(path, true))
+}
+
 /// Serve until `stop` completes (or the pipe fails), then stop gracefully.
 pub async fn run(cfg: HostConfig, stop: impl Future<Output = ()>) -> Result<()> {
     let Simulation { simulate, sim_load, sim_ignore_writes } = cfg.sim;
@@ -78,6 +87,9 @@ pub async fn run(cfg: HostConfig, stop: impl Future<Output = ()>) -> Result<()> 
     if simulate.is_none() {
         // Simulated GPUs can't conflict with real tools.
         service = service.with_conflict_detector(conflicts::detect);
+    }
+    if let Some(path) = cfg.stored_startup_profile.clone() {
+        service = service.with_stored_startup_profile(move || stored_startup_profile(&path));
     }
     let svc = Arc::new(Mutex::new(service));
 

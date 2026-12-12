@@ -223,7 +223,7 @@ class GpuCard extends HTMLElement {
   }
 }
 
-/** The startup profile, and what the service did with it at this start. */
+/** The startup profile, what the service did with it at this start, and any change since. */
 class StartupProfile extends HTMLElement {
   connectedCallback() {
     if (this.pairs) return;
@@ -241,10 +241,13 @@ class StartupProfile extends HTMLElement {
     this.hidden = s === null;
     if (s) {
       const profile = s.label;
-      updatePairs(this.pairs, [
+      const pairs = [
         ["Profile", profile],
         ["At this start", s.summary],
-      ]);
+      ];
+      // Set or cleared since this start: what the service applies when it next starts.
+      if (s.next) pairs.push(["At the next start", s.next]);
+      updatePairs(this.pairs, pairs);
     }
   }
 }

@@ -2,7 +2,10 @@
 
 use sol_core::device::{Capabilities, DeviceInfo, Telemetry};
 use sol_core::tuner::{ApplyReport, Outcome};
-use sol_ipc::{BackendState, BackendStatus, DeviceStatus, FanModeView, PolicyCaps, StartupProfileStatus};
+use sol_ipc::{
+    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, PolicyCaps,
+    StartupProfileStatus,
+};
 use std::fmt::Display;
 
 fn opt<T: Display>(v: Option<T>) -> String {
@@ -22,6 +25,20 @@ pub fn startup_profile_line(s: &StartupProfileStatus) -> String {
         StartupProfileStatus::Rejected { reason, .. } => format!("REJECTED: {reason}"),
     };
     format!("startup profile: {what}")
+}
+
+/// What the installed service applies at its next start, when that changed since this start: a
+/// startup profile set or cleared while it runs (#106).
+pub fn next_startup_profile_line(
+    this: &StartupProfileStatus,
+    next: Option<&NextStartupProfile>,
+) -> Option<String> {
+    let what = match next.filter(|n| n.changed_since(this))? {
+        NextStartupProfile::None => "none (cleared since this start)".to_string(),
+        NextStartupProfile::Set { name } => format!("{name} (set since this start)"),
+        NextStartupProfile::Rejected { reason, .. } => format!("REJECTED: {reason}"),
+    };
+    Some(format!("at the next start: {what}"))
 }
 
 /// The policy caps in force, each or "uncapped", or "none" when nothing is capped.
@@ -184,6 +201,31 @@ mod tests {
             ),
         ] {
             assert_eq!(startup_profile_line(&state), line);
+        }
+    }
+
+    #[test]
+    fn the_next_start_line_shows_only_a_change_since_this_start() {
+        let none = StartupProfileStatus::None;
+        let applied = StartupProfileStatus::Applied { name: "every".into(), all_applied: true };
+        let set = NextStartupProfile::Set { name: "every".into() };
+        let rejected = NextStartupProfile::Rejected {
+            cause: RejectCause::Untrusted,
+            reason: "Users can write it".into(),
+        };
+        for (this, next, line) in [
+            (&none, Some(&set), Some("at the next start: every (set since this start)")),
+            (
+                &applied,
+                Some(&NextStartupProfile::None),
+                Some("at the next start: none (cleared since this start)"),
+            ),
+            (&none, Some(&rejected), Some("at the next start: REJECTED: Users can write it")),
+            (&applied, Some(&set), None),
+            (&none, Some(&NextStartupProfile::None), None),
+            (&none, None, None),
+        ] {
+            assert_eq!(next_startup_profile_line(this, next).as_deref(), line, "{this:?} then {next:?}");
         }
     }
 

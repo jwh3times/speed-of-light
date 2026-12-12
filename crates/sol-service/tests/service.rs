@@ -9,12 +9,14 @@ use sol_core::sim::{SimConfig, SimulatedGpu};
 use sol_core::tuner::{Outcome, SafetyPolicy};
 use sol_core::units::{MhzOffset, Percent};
 use sol_ipc::{
-    BackendState, BackendStatus, FanModeView, PROTOCOL_VERSION, PolicyCaps, RejectCause, Request, Response,
-    SkipCause, StartupProfileStatus,
+    BackendState, BackendStatus, FanModeView, NextStartupProfile, PROTOCOL_VERSION, PolicyCaps, RejectCause,
+    Request, Response, SkipCause, StartupProfileStatus,
 };
 use sol_service::backends::Opened;
 use sol_service::config::ServiceConfig;
-use sol_service::{DeviceSource, Service, ServiceOptions, StartupProfile};
+use sol_service::registration::STARTUP_PROFILE_FILE;
+use sol_service::startup_profile::{self, Change};
+use sol_service::{DeviceSource, Service, ServiceOptions, StartupProfile, host};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -853,6 +855,140 @@ fn status_says_why_the_startup_profile_was_rejected() {
         startup_state(&mut svc),
         StartupProfileStatus::Rejected { cause: RejectCause::Untrusted, reason: why.into() }
     );
+}
+
+/// What `status` says the next start applies.
+fn next_start(svc: &mut Service) -> Option<NextStartupProfile> {
+    match svc.handle(Request::Status) {
+        Response::Status { next_startup_profile, .. } => next_startup_profile,
+        other => panic!("expected Status, got {other:?}"),
+    }
+}
+
+/// An installed service's state folder, with the profile files an administrator stages from.
+struct Installed {
+    dir: tempfile::TempDir,
+    state: std::path::PathBuf,
+}
+
+impl Installed {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("SpeedOfLight");
+        std::fs::create_dir(&state).unwrap();
+        Installed { dir, state }
+    }
+
+    /// What `set-startup-profile <file>` stores, for a profile named `name`. Staging locks the
+    /// state folder, which an unelevated test can't write to again: stage once per test.
+    fn set(&self, name: &str) {
+        let file = self.dir.path().join(format!("{name}.toml"));
+        std::fs::write(&file, profile_text(name)).unwrap();
+        startup_profile::stage(&self.state, Change::Set(&file), false).unwrap();
+    }
+
+    /// A startup profile named `name` stored before the test, as `install` leaves it.
+    fn installed_with(name: &str) -> Self {
+        let installed = Installed::new();
+        std::fs::write(installed.state.join(STARTUP_PROFILE_FILE), profile_text(name)).unwrap();
+        installed
+    }
+
+    /// What `set-startup-profile --clear` does.
+    fn clear(&self) {
+        startup_profile::stage(&self.state, Change::Clear, false).unwrap();
+    }
+
+    /// A running installed service, started with what is stored now, as `winsvc` starts it.
+    fn start(&self, gpu: &SimulatedGpu) -> Service {
+        let stored = self.state.join(STARTUP_PROFILE_FILE);
+        let mut opts = options(&self.state);
+        opts.startup_profile = load_stored(&stored);
+        Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default())
+            .with_stored_startup_profile(move || load_stored(&stored))
+    }
+}
+
+fn profile_text(name: &str) -> String {
+    format!("schema = 1\nname = \"{name}\"\n")
+}
+
+/// [`host::stored_startup_profile`] without its administrator-owned check, which a test's own
+/// files can't pass.
+fn load_stored(path: &Path) -> Option<StartupProfile> {
+    path.exists().then(|| host::load_startup_profile(path, false))
+}
+
+#[test]
+fn status_shows_a_startup_profile_set_while_the_service_runs_before_its_next_start() {
+    let installed = Installed::new();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut svc = installed.start(&gpu);
+    assert_eq!(next_start(&mut svc), Some(NextStartupProfile::None));
+
+    installed.set("every");
+    assert_eq!(next_start(&mut svc), Some(NextStartupProfile::Set { name: "every".into() }));
+    // This start is what it was: nothing was applied.
+    assert_eq!(startup_state(&mut svc), StartupProfileStatus::None);
+}
+
+#[test]
+fn status_shows_a_startup_profile_cleared_while_the_service_runs_before_its_next_start() {
+    let installed = Installed::installed_with("every");
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut svc = installed.start(&gpu);
+    assert_eq!(startup_state(&mut svc), applied("every", true));
+    assert_eq!(next_start(&mut svc), Some(NextStartupProfile::Set { name: "every".into() }));
+
+    installed.clear();
+    assert_eq!(next_start(&mut svc), Some(NextStartupProfile::None));
+    assert_eq!(startup_state(&mut svc), applied("every", true));
+}
+
+#[test]
+fn status_says_a_stored_startup_profile_that_wont_be_used_at_the_next_start() {
+    let installed = Installed::new();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut svc = installed.start(&gpu);
+    std::fs::write(installed.state.join(STARTUP_PROFILE_FILE), "schema = 1\n").unwrap();
+    assert!(
+        matches!(
+            next_start(&mut svc),
+            Some(NextStartupProfile::Rejected { cause: RejectCause::Invalid, .. })
+        ),
+        "{:?}",
+        next_start(&mut svc)
+    );
+}
+
+#[test]
+fn the_installed_service_reads_its_stored_startup_profile_only_when_administrators_own_it() {
+    let installed = Installed::new();
+    let stored = installed.state.join(STARTUP_PROFILE_FILE);
+    assert!(host::stored_startup_profile(&stored).is_none(), "nothing stored, nothing to load");
+
+    // A valid profile in a file this (unelevated) test created, which its owner, not only
+    // administrators, can change: the installed service must not trust it, at start or for the
+    // next start's report.
+    std::fs::write(&stored, profile_text("every")).unwrap();
+    assert!(
+        matches!(
+            host::stored_startup_profile(&stored),
+            Some(StartupProfile::Rejected { cause: RejectCause::Untrusted, .. })
+        ),
+        "{:?}",
+        host::stored_startup_profile(&stored)
+    );
+}
+
+#[test]
+fn a_console_session_says_nothing_about_its_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut cfg = options(dir.path());
+    cfg.startup_profile = Some(StartupProfile::Trusted(profile_named("every", "")));
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
+    assert_eq!(next_start(&mut svc), None);
 }
 
 #[test]

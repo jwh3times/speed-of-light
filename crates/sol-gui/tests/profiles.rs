@@ -14,8 +14,8 @@ use sol_core::sim::SimulatedGpu;
 use sol_core::tuner::SafetyPolicy;
 use sol_core::units::Milliwatts;
 use sol_gui::{
-    Answer, GuiCore, ManagedProfile, ManagerView, NotRun, NoticeKind, NoticeView, ServiceView, TuningView,
-    Unreachable, View,
+    Answer, GuiCore, ManagedProfile, ManagerView, NotRun, NoticeKind, NoticeView, ServiceView, StartupState,
+    TuningView, Unreachable, View,
 };
 use sol_service::{Service, StartupProfile};
 use std::path::{Path, PathBuf};
@@ -651,6 +651,83 @@ async fn the_dashboard_names_the_file_the_startup_profile_came_from() {
     let manager = gui.tuning().manager;
     assert!(manager.profiles[0].startup, "{manager:?}");
     assert!(manager.clear_offered, "there is a startup profile to clear");
+}
+
+/// An installed service on one simulated GPU, started with the startup profile stored in `state`
+/// (`startup-profile.toml`, a file the test changes the way `set-startup-profile` does), and a
+/// GUI whose profile folder holds `quiet.toml`. Returns the stored file's path.
+async fn installed_service(state: &Path, root: &Path) -> (Running, GuiCore<Duplex>, PathBuf) {
+    let stored = state.join("startup-profile.toml");
+    let load = {
+        let stored = stored.clone();
+        // As `host::stored_startup_profile` loads it, but a test's file isn't administrator-owned.
+        move || stored.exists().then(|| sol_service::host::load_startup_profile(&stored, false))
+    };
+    let mut opts = options(state);
+    opts.startup_profile = load.clone()();
+    let gpu = sim("sim:0");
+    let service = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default())
+        .with_stored_startup_profile(load);
+    let running = Running::with(service, vec![gpu]);
+    let folder = root.join("profiles");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("quiet.toml"), QUIET).unwrap();
+    let (mut gui, _) = gui_with_profiles(&running, &folder);
+    gui.poll().await;
+    (running, gui, stored)
+}
+
+#[tokio::test]
+async fn a_startup_profile_set_while_the_service_runs_shows_before_its_next_start() {
+    let (state, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_running, mut gui, stored) = installed_service(state.path(), root.path()).await;
+    let manager = gui.tuning().manager;
+    assert!(!manager.profiles[0].startup && !manager.clear_offered, "{manager:?}");
+
+    // *Use at startup* on quiet.toml, once the administrator prompt is answered.
+    std::fs::write(&stored, QUIET).unwrap();
+    let view = gui.poll().await;
+
+    let manager = gui.tuning().manager;
+    assert!(manager.profiles[0].startup, "the badge moves at once: {manager:?}");
+    assert!(manager.clear_offered, "there is a startup profile to clear");
+    let startup = view.startup_profile.unwrap();
+    assert_eq!(startup.state, StartupState::None, "nothing was applied at this start");
+    assert_eq!(
+        startup.next.as_deref(),
+        Some("\"quiet\", set since this start: the service applies it when it next starts.")
+    );
+}
+
+#[tokio::test]
+async fn a_startup_profile_cleared_while_the_service_runs_shows_before_its_next_start() {
+    let (state, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(state.path().join("startup-profile.toml"), QUIET).unwrap();
+    let (_running, mut gui, stored) = installed_service(state.path(), root.path()).await;
+    assert!(gui.tuning().manager.profiles[0].startup);
+
+    // *Clear startup profile*, once the administrator prompt is answered.
+    std::fs::remove_file(&stored).unwrap();
+    let view = gui.poll().await;
+
+    let manager = gui.tuning().manager;
+    assert!(!manager.profiles[0].startup, "the badge goes at once: {manager:?}");
+    assert!(!manager.clear_offered, "there is nothing left to clear");
+    let startup = view.startup_profile.unwrap();
+    assert_eq!(startup.state, StartupState::Applied, "this start applied it");
+    assert_eq!(startup.name.as_deref(), Some("quiet"));
+    assert_eq!(
+        startup.next.as_deref(),
+        Some("None, cleared since this start: the GPUs start at stock from the next start.")
+    );
+}
+
+#[tokio::test]
+async fn the_next_start_goes_unsaid_while_it_is_what_this_start_loaded() {
+    let (state, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(state.path().join("startup-profile.toml"), QUIET).unwrap();
+    let (_running, mut gui, _) = installed_service(state.path(), root.path()).await;
+    assert_eq!(gui.poll().await.startup_profile.unwrap().next, None);
 }
 
 #[tokio::test]

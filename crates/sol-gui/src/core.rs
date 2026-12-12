@@ -98,8 +98,16 @@ impl<C: Connector> GuiCore<C> {
     /// Ask the service for its status, connecting first if needed, and return what to show.
     pub async fn poll(&mut self) -> View {
         let (mut view, why) = match self.request(&Request::Status).await {
-            Ok(Response::Status { devices, guard, backends, startup_profile, policy_caps }) => {
-                let snapshot = Snapshot { devices, guard, backends, startup_profile, policy_caps };
+            Ok(Response::Status {
+                devices,
+                guard,
+                backends,
+                startup_profile,
+                next_startup_profile,
+                policy_caps,
+            }) => {
+                let snapshot =
+                    Snapshot { devices, guard, backends, startup_profile, next_startup_profile, policy_caps };
                 // A request that succeeded left its connection open.
                 let view = match &self.connection {
                     Some(c) => (View::connected(&c.service_version, &snapshot), None),
@@ -156,7 +164,7 @@ impl<C: Connector> GuiCore<C> {
     /// asks the service nothing.
     pub fn tuning(&self) -> TuningView {
         let files = self.profiles.list();
-        let startup = self.snapshot.as_ref().map(|s| &s.startup_profile);
+        let startup = self.snapshot.as_ref().map(|s| (&s.startup_profile, s.next_startup_profile.as_ref()));
         let manager = ManagerView::build(files.clone(), startup, &self.autostart);
         TuningView::build(&self.tuning, self.devices(), &self.policy(), files, manager, self.notice.clone())
     }

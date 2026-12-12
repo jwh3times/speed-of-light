@@ -356,6 +356,7 @@ fn service_reporting(devices: Vec<DeviceStatus>) -> Handler {
             guard: None,
             backends: Vec::new(),
             startup_profile: StartupProfileStatus::None,
+            next_startup_profile: None,
             policy_caps: PolicyCaps::default(),
         },
         other => Response::Error { message: format!("not this test's request: {other:?}") },

@@ -5,7 +5,10 @@ use crate::connection::Unreachable;
 use serde::Serialize;
 use sol_core::crashguard::Sentinel;
 use sol_core::device::{FanReading, PerfLimiter, Telemetry};
-use sol_ipc::{BackendState, BackendStatus, DeviceStatus, FanModeView, PolicyCaps, StartupProfileStatus};
+use sol_ipc::{
+    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, PolicyCaps,
+    StartupProfileStatus,
+};
 use std::fmt::Display;
 
 /// A sensor the driver doesn't expose. Never zero (MON-3).
@@ -18,6 +21,7 @@ pub(crate) struct Snapshot {
     pub guard: Option<Sentinel>,
     pub backends: Vec<BackendStatus>,
     pub startup_profile: StartupProfileStatus,
+    pub next_startup_profile: Option<NextStartupProfile>,
     pub policy_caps: PolicyCaps,
 }
 
@@ -79,6 +83,9 @@ pub struct StartupProfileView {
     pub label: String,
     pub state: StartupState,
     pub summary: String,
+    /// What the next start applies, when the startup profile was set or cleared since this start
+    /// (#106): the line the dashboard shows under *At the next start*.
+    pub next: Option<String>,
 }
 
 /// The protocol's startup-profile states, without their details.
@@ -148,7 +155,10 @@ impl View {
             controls_enabled: true,
             devices: devices.iter().map(DeviceView::from_status).collect(),
             guard,
-            startup_profile: Some(StartupProfileView::from_status(&status.startup_profile)),
+            startup_profile: Some(StartupProfileView::from_status(
+                &status.startup_profile,
+                status.next_startup_profile.as_ref(),
+            )),
             backends: status.backends.iter().map(BackendView::from_status).collect(),
             tooltip: truncate(tooltip, TOOLTIP_MAX),
         }
@@ -156,7 +166,16 @@ impl View {
 }
 
 impl StartupProfileView {
-    fn from_status(s: &StartupProfileStatus) -> Self {
+    fn from_status(s: &StartupProfileStatus, next: Option<&NextStartupProfile>) -> Self {
+        let next = next.filter(|n| n.changed_since(s)).map(|n| match n {
+            NextStartupProfile::Set { name } => {
+                format!("\"{name}\", set since this start: the service applies it when it next starts.")
+            }
+            NextStartupProfile::None => {
+                "None, cleared since this start: the GPUs start at stock from the next start.".into()
+            }
+            NextStartupProfile::Rejected { reason, .. } => format!("Won't be used: {reason}"),
+        });
         let (name, state, summary) = match s {
             StartupProfileStatus::None => {
                 (None, StartupState::None, "None set: the GPUs start at stock.".to_string())
@@ -186,6 +205,7 @@ impl StartupProfileView {
             file: None,
             state,
             summary,
+            next,
         }
     }
 
