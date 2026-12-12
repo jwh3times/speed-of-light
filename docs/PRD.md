@@ -90,7 +90,7 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 | MON-3 | Sensors the driver doesn't expose are reported as absent | P0 | Done |
 | MON-4 | Hotspot and memory-junction temperature where a vendor API exposes them | P1 | Planned |
 | MON-5 | Logging to CSV/JSON with a configurable interval | P1 | Planned |
-| MON-6 | History graphs in the GUI | P0 | Planned (M2) |
+| MON-6 | History graphs in the GUI | P0 | Done (the GUI's History tab: each GPU's last hour, recorded even in the tray, a missing reading drawn as a gap; #68) |
 
 ### 7.2 Tuning
 
@@ -159,11 +159,11 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 
 | ID | Requirement | Pri | Status |
 | --- | --- | --- | --- |
-| GUI-1 | Thin client over IPC that runs unelevated | P0 | Planned (M2) |
-| GUI-2 | Dashboard, tuning panel, fan curve editor (drag points), profile manager | P0 | Planned (M2) |
-| GUI-3 | Apply results shown per item, with NotEnforced and Blocked explained in plain language | P0 | Planned (M2) |
-| GUI-4 | Tray icon; closes to tray; zero GPU usage when hidden | P0 | Planned (M2) |
-| GUI-5 | Keyboard-accessible, screen-reader labels, high-contrast support | P1 | Planned |
+| GUI-1 | Thin client over IPC that runs unelevated | P0 | Done (`sol-gui`; administrator actions go through a UAC prompt to the service's own commands; #64, #67) |
+| GUI-2 | Dashboard, tuning panel, fan curve editor (drag points), profile manager | P0 | Done (#64 to #67). The startup profile it shows lags a change until the service restarts (#106) |
+| GUI-3 | Apply results shown per item, with NotEnforced and Blocked explained in plain language | P0 | Done (#65) |
+| GUI-4 | Tray icon; closes to tray; zero GPU usage when hidden | P0 | Done (0 % GPU and about 7 MiB with the window closed for an hour; #64, #68) |
+| GUI-5 | Keyboard-accessible, screen-reader labels, high-contrast support | P1 | In part: the window passes the GUI accessibility pass, Narrator and high contrast included (#69, #72); the tray menu can't be opened from the keyboard (#107) |
 
 ### 7.9 Integration and distribution
 
