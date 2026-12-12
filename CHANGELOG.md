@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.10.15] - 2026-12-12
+
+### Changed
+
+- `docs/PRD.md` records the GUI's requirements as done: MON-6 and GUI-1 to GUI-4. GUI-5 is in
+  part, because the tray menu can't yet be opened from the keyboard (#107).
+
 ## [0.10.14] - 2026-12-11
 
 ### Changed
