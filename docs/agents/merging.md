@@ -43,13 +43,22 @@ From an open pull request to a merged, released and packaged version. What CI ru
 refused). Once one PR merges, the next shows `BEHIND`: `gh pr update-branch <n>`, poll
 `mergeStateStatus` until `CLEAN`, then `gh pr merge <n> --merge`.
 
-- **PRs merge in any order.** No branch names a version or edits `CHANGELOG.md`: each writes its
-  own `changelog.d/<branch-slug>.md` fragment
-  ([ADR 0001](../adr/0001-stamp-changelog-on-tag.md)), so open PRs don't collide over the changelog.
+- **PRs merge in any order.** No branch names a version or edits `CHANGELOG.md`: each writes at
+  most its own `changelog.d/<branch-slug>.md` fragment
+  ([ADR 0001](../adr/0001-stamp-changelog-on-tag.md)), and a merge that adds none (a Dependabot or
+  shared-skills PR) gets its section from its PR title, so open PRs don't collide over the
+  changelog.
 - **Wait for the stamp before updating the next branch.** About a minute after each merge, the
   release workflow's `tag` job pushes a `chore(release): v<x.y.z> [skip ci]` commit that moves
   `main` again. Run `gh pr update-branch` after that, or the branch needs a second update and a
   second CI run.
+- **A shared-skills PR's branch can be rewritten under you.** `chore/take-skills`, opened by
+  `app/release-stamper`, belongs to the Consumers workflow in `jwh3times/skills`, which (its PR
+  body says) rewrites the branch from this repository's `main` whenever a run has something to
+  sync. On PR #103, within a minute of `gh pr update-branch 103`, the head became a fresh
+  single-parent commit on the current `main` that took a newer `jwh3times/skills` commit (24
+  files instead of 18), and the update-branch merge was gone. A rewrite can carry new content, so
+  a moved head there needs the user's approval again before the merge, as for any other PR.
 
 ## After the merge
 
