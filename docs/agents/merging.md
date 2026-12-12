@@ -43,9 +43,11 @@ From an open pull request to a merged, released and packaged version. What CI ru
 refused). Once one PR merges, the next shows `BEHIND`: `gh pr update-branch <n>`, poll
 `mergeStateStatus` until `CLEAN`, then `gh pr merge <n> --merge`.
 
-- **PRs merge in any order.** No branch names a version or edits `CHANGELOG.md`: each writes its
-  own `changelog.d/<branch-slug>.md` fragment
-  ([ADR 0001](../adr/0001-stamp-changelog-on-tag.md)), so open PRs don't collide over the changelog.
+- **PRs merge in any order.** No branch names a version or edits `CHANGELOG.md`: each writes at
+  most its own `changelog.d/<branch-slug>.md` fragment
+  ([ADR 0001](../adr/0001-stamp-changelog-on-tag.md)), and a merge that adds none (a Dependabot or
+  shared-skills PR) gets its section from its PR title, so open PRs don't collide over the
+  changelog.
 - **Wait for the stamp before updating the next branch.** About a minute after each merge, the
   release workflow's `tag` job pushes a `chore(release): v<x.y.z> [skip ci]` commit that moves
   `main` again. Run `gh pr update-branch` after that, or the branch needs a second update and a
