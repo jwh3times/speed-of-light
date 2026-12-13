@@ -107,9 +107,9 @@ sol-service run --simulate 2 --pipe \\.\pipe\sol-dev
 ```
 
 It lives in the system tray: the tooltip shows each GPU's temperature and fan mode, and the
-menu has **Open**, **Apply profile** (each of your saved profiles), **Return to stock** (every
-GPU, at once) and **Quit**. Applying from the tray opens the window only when there is
-something to see: a question (a profile for several GPUs asks first), a result that isn't
+menu has **Open Speed of Light**, **Apply profile** (each of your saved profiles), **Return to
+stock** (every GPU, at once) and **Quit**. Applying from the tray opens the window only when
+there is something to see: a question (a profile for several GPUs asks first), a result that isn't
 fully applied, or why it couldn't apply. Closing the window
 leaves it in the tray, using no GPU and a few MiB of memory, and launching it again opens the
 window it already has. The dashboard shows each GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
