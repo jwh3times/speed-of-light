@@ -15,7 +15,10 @@
     LocalSystem from an administrator-only copy under `%ProgramFiles%\SpeedOfLight`, starts at
     boot, and is restarted by Windows within seconds if it dies (ADR 0002).
   - In a console (`sol-service run`), it serves until Ctrl+C. Both run `host::run`; they
-    differ only in what asks them to stop.
+    differ only in what asks them to stop. Elevated or as SYSTEM, it makes Administrators its
+    pipe's owner. Run unelevated, as a `--simulate` session can be, it needs a custom `--pipe`:
+    clients trust the default pipe only when an administrator or SYSTEM owns it
+    ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)).
   - It serves the pipe from the moment it starts. Until a GPU is ready (the driver can still
     be loading at boot), it re-opens the backends with backoff, and `status` says what it is
     waiting for.
@@ -157,7 +160,9 @@
 ## Why JSON lines over a named pipe
 
 Language-neutral and debuggable. A client can be written in anything without linking Rust code,
-and third-party integrations get a stable, documented protocol. The GUI is a Tauri app
+and third-party integrations get a stable, documented protocol. A client that opens the pipe
+itself must first check who owns it, as `sol-ipc` does
+([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)). The GUI is a Tauri app
 ([ADR 0004](adr/0004-the-gui-is-tauri.md)): its Rust side uses `sol-ipc`'s client, but only the
 same documented protocol. Its three administrator actions run `sol-service` commands instead,
 through the per-OS module, never the protocol.

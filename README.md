@@ -122,7 +122,8 @@ its fan mode and active profile, and the service's notices. It also shows the st
 service applies at its next start once the startup profile was set or cleared since, each
 backend's state, and a tripped crash guard as a banner with **Clear**. When the service isn't
 installed, is stopped, or comes from a different release, the GUI says which and shows the
-command that fixes it, and its controls stay disabled. While the service isn't installed, it
+command that fixes it; when an impostor holds the pipe, it names that process and how to end it.
+Either way, its controls stay disabled. While the service isn't installed, it
 also offers **Install the service**: one administrator prompt, then `install` of the
 `sol-service.exe` beside the GUI, with no service config or startup profile (the defaults, with
 no caps). It

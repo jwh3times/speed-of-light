@@ -56,7 +56,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `tuner` (plan / gate / write / verify), `fan` (curve engine), `profile` (TOML),
   `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection).
 - `crates/sol-nvidia`: NVML backend. `sol-amd` / `sol-intel`: detection stubs.
-- `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL.
+- `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL, and
+  `identity`, the clients' check of who owns the pipe (ADR 0006).
 - `crates/sol-service`: `Service` (sync, transport-free, tested in `tests/service.rs`) plus
   `host` (tokio, pipe), shared by `run` in a console and the Windows service in `winsvc`
   (`install` / `uninstall` / `set-startup-profile` and what the SCM starts). Also `cli` (the

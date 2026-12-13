@@ -29,7 +29,9 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 - `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
   unserved pipe name), and that its text output through a pipe is UTF-8. Unit tests in
   `format.rs` pin the text `sol status` prints for the startup profile, what the next start
-  applies once that changed, and the policy caps.
+  applies once that changed, and the policy caps; unit tests in `main.rs` pin what it says when
+  it refuses an impostor or couldn't check who serves the pipe, neither of them "can't reach the
+  service".
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
@@ -55,8 +57,9 @@ for a given reason, which ends every open connection. That covers the poll and w
 dashboard and the tray tooltip show (`n/a` for a sensor the driver doesn't expose, limiters as
 reasons, notices, the startup profile and backends), the crash-guard banner and Clear, and the
 unreachable states: not installed, stopped, a development pipe nothing serves, a service that
-stops mid-session and comes back, and one that speaks another protocol version, which gets
-nothing but the handshake. `crates/sol-gui/tests/tuning.rs` covers the tuning panel the same
+stops mid-session and comes back, one that speaks another protocol version, which gets
+nothing but the handshake, and an impostor on the pipe, named with no install offered, the GUI
+connecting once it is gone. `crates/sol-gui/tests/tuning.rs` covers the tuning panel the same
 way, with a temporary profile folder: drafts (unsaved marking, outliving the service, the
 questions before Close and Quit), the sliders' bounds at the driver's range and the policy caps, saving and opening
 profiles with the question before overwriting a hand-edited file, every apply outcome (Not
@@ -90,14 +93,16 @@ last reading is an hour old; setting the clock back keeps the times in order; pe
 0 to 100; and each line's summary in words. Two of its tests go through the GUI core against
 the real `Service`: every poll fills it with no window open, and a poll while the service is
 down is a gap. All five files share `tests/common`. The Windows per-OS module's command-line
-quoting has unit tests in `crates/sol-gui/src/windows.rs`. The Tauri shell, the Windows
-connector, the rest of the Windows per-OS module (the UAC prompt, the `Run` key) and the
-frontend aren't automated: each GUI change carries a manual smoke checklist run against
-`sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`, and *Install the service* is
-tried with `sol-gui --install-simulate 1`, which registers a real Windows service on a simulated
-GPU, so it is asked for like `sol-service install --simulate`. Without `--allow-unverified`,
-every write to a simulated GPU comes back Blocked as unverified; `--sim-ignore-writes` makes
-the simulated GPUs keep their power limit and offsets, so those writes come back Not enforced.
+quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows connector's choice of
+what to show for a pipe it couldn't open or refused has them in `crates/sol-gui/src/pipe.rs`. The
+Tauri shell, the rest of the Windows connector, the rest of the Windows per-OS module (the UAC
+prompt, the `Run` key) and the frontend aren't automated: each GUI change carries a manual
+smoke checklist run against `sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`,
+and *Install the service* is tried with `sol-gui --install-simulate 1`, which registers a real
+Windows service on a simulated GPU, so it is asked for like `sol-service install --simulate`.
+Without `--allow-unverified`, every write to a simulated GPU comes back Blocked as unverified;
+`--sim-ignore-writes` makes the simulated GPUs keep their power limit and offsets, so those
+writes come back Not enforced.
 
 The window can be read and driven without looking at the screen, through WebView2's remote
 debugger (the Chrome DevTools Protocol), as #64's, #67's and #69's checks were (#72):
