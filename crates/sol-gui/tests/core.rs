@@ -265,7 +265,7 @@ async fn an_impostor_on_the_pipe_is_named_with_no_install_offered_and_the_gui_co
     assert_unreachable(
         &view,
         "Something else is answering as the Speed of Light service.",
-        r#"Process 4321, running as DESKTOP\sam, holds the service's pipe, so the service can't use it. End it in Task Manager (Details tab, PID 4321), then start "Speed of Light" in the Services app."#,
+        r#"Process 4321, running as DESKTOP\sam, holds the service's pipe, so the service can't start while it runs. End it in Task Manager (Details tab, PID 4321), then start "Speed of Light" in the Services app."#,
     );
     // Installing isn't the fix.
     assert!(matches!(view.service, ServiceView::Unreachable { install: false, .. }), "{:?}", view.service);
@@ -276,23 +276,19 @@ async fn an_impostor_on_the_pipe_is_named_with_no_install_offered_and_the_gui_co
     assert_eq!(view.devices.len(), 1);
 }
 
-fn gui_impostor_without_pid() -> Unreachable {
-    Unreachable::from(sol_ipc::identity::Impostor {
+#[test]
+fn an_impostor_on_a_console_sessions_pipe_whose_process_windows_didnt_name_is_found_by_its_account() {
+    let why = Unreachable::from(sol_ipc::identity::Impostor {
         pipe: r"\\.\pipe\sol-dev".into(),
         kind: sol_ipc::identity::PipeKind::Custom,
         pid: None,
         account: "S-1-5-21-1-2-3-1002".into(),
-    })
-}
-
-#[test]
-fn an_impostor_whose_process_windows_didnt_name_is_found_by_its_account() {
-    let why = gui_impostor_without_pid();
-    assert_eq!(why, Unreachable::Impostor { pid: None, account: "S-1-5-21-1-2-3-1002".into() });
+    });
     assert_eq!(serde_json::to_value(why.clone()).unwrap()["kind"], "impostor");
+    // A console session's pipe: the installed service and the Services app are beside the point.
     assert_eq!(
         why.fix(),
-        r#"A process running as S-1-5-21-1-2-3-1002 holds the service's pipe, so the service can't use it. End it in Task Manager (Details tab, User name column), then start "Speed of Light" in the Services app."#
+        r"A process running as S-1-5-21-1-2-3-1002 holds \\.\pipe\sol-dev. End it in Task Manager (Details tab, User name column), then start your console session again: `sol-service run --pipe \\.\pipe\sol-dev`."
     );
 }
 

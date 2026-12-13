@@ -32,4 +32,4 @@ trust only what administrators own.
   Development and tests use a custom pipe.
 - An attacker with administrator or SYSTEM rights is out of scope. They already control the
   machine and the service.
-- External clients that open the pipe themselves must run the same check. `SECURITY.md` says so.
+- External clients that open the pipe themselves must run the same check.

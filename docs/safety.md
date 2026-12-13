@@ -63,9 +63,8 @@ tripped (`crashguard::tests::corrupt_sentinel_still_counts_as_armed`).
 
 ## Server identity
 
-A fake service could report fans under control that nothing drives. Clients refuse one before
-they send anything ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md),
-SECURITY.md).
+An impostor on the pipe could report fans under control that nothing drives. Clients refuse it
+before they send anything ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)).
 
 | Invariant | Where | Guarded by |
 | --- | --- | --- |

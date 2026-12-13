@@ -123,12 +123,16 @@ async fn connect(
 
 /// The error for a pipe `sol` couldn't open, or refused.
 fn open_error(pipe: &str, e: sol_ipc::pipe::OpenError) -> anyhow::Error {
+    use sol_ipc::identity::PipeKind;
+    use sol_ipc::pipe::OpenError;
     let e = match e {
-        sol_ipc::pipe::OpenError::Io(e) => e,
-        sol_ipc::pipe::OpenError::Impostor(i) => return anyhow::anyhow!(i.to_string()),
+        OpenError::Io(e) => e,
+        // Something answers, so "can't reach the service" would be wrong: say what is.
+        e @ OpenError::Unverified { .. } => return anyhow::Error::new(e),
+        OpenError::Impostor(i) => return anyhow::Error::new(i),
     };
     // Only the default pipe is the installed service's; a custom one is a console session.
-    let why = if pipe == sol_ipc::PIPE_NAME {
+    let why = if PipeKind::of(pipe) == PipeKind::Default {
         format!("can't reach the service on {pipe}: {}", sol_service::winsvc::installed_state().explain())
     } else {
         format!("can't reach the service on {pipe}. Is `sol-service run --pipe {pipe}` running?")
@@ -315,6 +319,21 @@ mod tests {
                 r"refused \\.\pipe\speed-of-light: the process serving it (PID 4321) runs as DESKTOP\sam, not as SYSTEM or an administrator, so it isn't Speed of Light's service. Nothing was sent."
             ]
         );
+    }
+
+    #[test]
+    fn a_server_that_couldnt_be_checked_is_not_reported_as_unreachable() {
+        let e = OpenError::Unverified {
+            pipe: r"\\.\pipe\sol-dev".into(),
+            source: io::Error::from_raw_os_error(5),
+        };
+        let chain: Vec<String> = open_error(r"\\.\pipe\sol-dev", e).chain().map(|c| c.to_string()).collect();
+        assert_eq!(chain.len(), 1, "{chain:?}");
+        assert!(
+            chain[0].starts_with(r"couldn't check who serves \\.\pipe\sol-dev, so nothing was sent to it: "),
+            "{chain:?}"
+        );
+        assert!(chain[0].contains("os error 5"), "{chain:?}");
     }
 
     #[test]

@@ -31,18 +31,6 @@ not in public issues.
 - **Anti-squatting.** The service creates the pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so it
   refuses to start if another process already owns the name. That stops it from serving
   alongside an impostor.
-- **Server identity.** Before a client sends anything, even its handshake, it reads the owner of
-  the pipe it opened. On `\\.\pipe\speed-of-light` it goes on only if SYSTEM or Administrators
-  owns the pipe, which no non-administrator can arrange. A custom `--pipe` (a console session)
-  may also be owned by the client's own account. Anything else is an impostor: a non-admin
-  process that took the name while the service was stopped, another user's process, or a
-  low-privilege service account. The client refuses it, sends nothing, and names its PID and
-  account. An elevated server owns its pipe as Administrators explicitly, whatever the local
-  default-owner policy says. Clients open the pipe for identification only, so a server can't
-  act as the client, even an elevated one. A process running as an administrator or as SYSTEM
-  can pass the check, but such an attacker already controls the machine and is out of scope.
-  An external client that opens the pipe itself should run the same check before sending
-  anything. See [ADR 0006](docs/adr/0006-clients-trust-only-an-admin-owned-pipe.md).
 - **Input limits.** Messages are capped at 1 MiB. Malformed JSON gets an error response.
   Profiles are strictly validated (unknown keys, ranges, schema version) before anything else
   happens. Every value is range-checked against the driver's reported limits.
@@ -52,4 +40,7 @@ not in public issues.
 
 ## Known gaps
 
+- Clients don't yet verify that the process serving the pipe is the genuine, elevated service.
+  A malicious unelevated process that starts *before* the service could impersonate it to
+  clients. It still couldn't touch hardware, but it could lie about status. Tracked in #18.
 - Release binaries aren't signed yet.

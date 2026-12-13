@@ -2,6 +2,7 @@
 //! doesn't answer.
 
 use crate::connection::{Connector, Unreachable};
+use sol_ipc::identity::PipeKind;
 use sol_ipc::pipe::OpenError;
 use sol_service::winsvc::{InstalledState, installed_state};
 use tokio::net::windows::named_pipe::NamedPipeClient;
@@ -34,13 +35,15 @@ fn unreachable(pipe: &str, e: OpenError, installed: impl FnOnce() -> InstalledSt
         OpenError::Io(e) => e,
         // Refused before anything was sent; nothing it says is shown.
         OpenError::Impostor(i) => return Unreachable::from(i),
+        // Something answers, so none of the service's states explains it: say what happened.
+        e @ OpenError::Unverified { .. } => return Unreachable::Other { detail: e.to_string() },
     };
     if e.kind() != std::io::ErrorKind::NotFound {
         return Unreachable::Other { detail: e.to_string() };
     }
     // Nothing serves the pipe. Only the default one is the installed service's; a custom one is a
     // console session's.
-    if pipe != sol_ipc::PIPE_NAME {
+    if PipeKind::of(pipe) == PipeKind::Custom {
         return Unreachable::NoConsoleSession { pipe: pipe.to_string() };
     }
     match installed() {
@@ -74,7 +77,14 @@ mod tests {
         let why = unreachable(sol_ipc::PIPE_NAME, OpenError::Impostor(impostor), || {
             panic!("the service's state is not why an impostor holds its pipe")
         });
-        assert_eq!(why, Unreachable::Impostor { pid: Some(4321), account: r"DESKTOP\sam".into() });
+        assert_eq!(
+            why,
+            Unreachable::Impostor {
+                pipe: sol_ipc::PIPE_NAME.into(),
+                pid: Some(4321),
+                account: r"DESKTOP\sam".into()
+            }
+        );
     }
 
     #[test]

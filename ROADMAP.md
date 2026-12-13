@@ -1,5 +1,11 @@
 # Roadmap
 
+## Done (0.12.0, pre-alpha)
+
+- Clients verify the pipe server's identity: before sending anything, `sol` and the GUI check
+  who owns the pipe, and refuse an impostor that no administrator owns, naming its process
+  ([ADR 0006](docs/adr/0006-clients-trust-only-an-admin-owned-pipe.md)) (#18).
+
 ## Done (0.10.x, pre-alpha)
 
 - The GUI: a Tauri tray client over IPC ([ADR 0004](docs/adr/0004-the-gui-is-tauri.md)), its
@@ -92,8 +98,6 @@
 
 - [ ] Recruit testers for Turing, Ada, Blackwell and laptops.
 - [ ] Record/replay device for turning user bug reports into CI regression tests.
-- [x] Client-side verification of the pipe server's identity: clients trust only a pipe that
-      SYSTEM or Administrators owns (ADR 0006).
 - [ ] Profile store and per-application profiles (switch on game launch). The profile store
       landed with the GUI (0.6.0, managed in its Profiles tab from 0.9.0); per-application
       switching hasn't.

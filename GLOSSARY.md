@@ -19,8 +19,9 @@ like any other: closing it changes nothing the service is doing.
 _Avoid_: app, frontend, tray app, dashboard (the dashboard is one of its screens)
 
 **Impostor**:
-A process answering on the **Service**'s pipe that runs as neither SYSTEM nor an administrator,
-so it cannot be the **Service**. **Clients** refuse it before sending anything.
+Whatever answers on the **Service**'s pipe when no administrator owns that pipe, so it cannot be
+the **Service**. On a console session's pipe, the **Client**'s own account may own it too.
+**Clients** refuse an impostor before sending anything.
 _Avoid_: fake server, spoofed service, squatter
 
 **Backend**:

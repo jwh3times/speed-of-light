@@ -7,7 +7,7 @@
 //!
 //! Server identity: before a client sends anything, [`open`] reads who owns the pipe and refuses an
 //! impostor ([`crate::identity`], ADR 0006). It opens the pipe for identification only, so a server
-//! can't act as the client. See SECURITY.md for the threat model.
+//! can't act as the client. See SECURITY.md for the threat model and ADR 0006 for this check.
 
 use crate::framing::{Client, Handler, serve_connection};
 use crate::identity::{Impostor, PipeKind, is_genuine};
@@ -93,9 +93,11 @@ pub async fn serve(name: &str, handler: Handler, mut shutdown: watch::Receiver<b
 /// Why a client couldn't open the pipe.
 #[derive(Debug)]
 pub enum OpenError {
-    /// Opening it failed: nothing serves it (`NotFound`), every instance stayed busy, access was
-    /// denied, or its owner couldn't be read.
+    /// Opening it failed: nothing serves it (`NotFound`), every instance stayed busy, or access was
+    /// denied.
     Io(io::Error),
+    /// It opened, but who serves it couldn't be checked, so it isn't trusted. Nothing was sent.
+    Unverified { pipe: String, source: io::Error },
     /// Something serves it that isn't trusted to be the service. Nothing was sent to it.
     Impostor(Impostor),
 }
@@ -104,6 +106,9 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::Io(e) => e.fmt(f),
+            OpenError::Unverified { pipe, source } => {
+                write!(f, "couldn't check who serves {pipe}, so nothing was sent to it: {source}")
+            }
             OpenError::Impostor(i) => i.fmt(f),
         }
     }
@@ -140,8 +145,9 @@ async fn open_as(name: &str, kind: PipeKind) -> Result<NamedPipeClient, OpenErro
 /// one the session then uses, so nothing can swap the server between the check and the use.
 fn check_server(client: &NamedPipeClient, name: &str, kind: PipeKind) -> Result<(), OpenError> {
     let handle = client.as_raw_handle();
-    let owner = win::pipe_owner(handle)?;
-    if is_genuine(&owner.sid, &win::current_user_sid()?, kind) {
+    let unverified = |source| OpenError::Unverified { pipe: name.to_string(), source };
+    let owner = win::pipe_owner(handle).map_err(unverified)?;
+    if is_genuine(&owner.sid, &win::current_user_sid().map_err(unverified)?, kind) {
         return Ok(());
     }
     Err(OpenError::Impostor(Impostor {
