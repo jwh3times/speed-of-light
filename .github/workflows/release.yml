@@ -19,9 +19,12 @@ name: Release
 #
 # The push uses a token from the release GitHub App, which the main ruleset lists as its one bypass
 # actor: `GITHUB_TOKEN` cannot bypass a ruleset. The App's client ID is the RELEASE_APP_CLIENT_ID
-# variable and its private key the RELEASE_APP_PRIVATE_KEY secret. `[skip ci]` keeps the App's push
-# from starting CI or this workflow again. Nothing deploys from main, so nothing else acts on the
-# stamp commit.
+# variable and its private key the RELEASE_APP_PRIVATE_KEY secret. That secret is an environment
+# secret of `release`, not a repository secret, because a repository secret is readable by a
+# workflow on any branch. `release`'s deployment-branch policy admits only `main`, so only a job
+# running on main can read the key. The environment and its policy live in repository settings,
+# not in this file. `[skip ci]` keeps the App's push from starting CI or this workflow again.
+# Nothing deploys from main, so nothing else acts on the stamp commit.
 #
 # To see which release a checkout corresponds to: git describe --tags
 
@@ -37,6 +40,8 @@ jobs:
     name: Stamp the changelog and tag
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Holds the release App's private key; its branch policy admits only main (see header).
+    environment: release
     permissions:
       contents: write # gh release create with GITHUB_TOKEN
     # Stamps take turns and never cancel a running one. GitHub still replaces a waiting run when a
