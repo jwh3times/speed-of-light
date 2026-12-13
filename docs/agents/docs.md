@@ -7,8 +7,9 @@
   `sol` or `sol-service` command or flag changes (`crates/sol-cli/src/main.rs`,
   `crates/sol-service/src/cli.rs`), what `install` sets up changes
   (`crates/sol-service/src/winsvc.rs`, `registration.rs`), when the release zip's contents change
-  (`.github/workflows/release.yml`'s `package` job), or when a build step or the toolchain pin
-  (`rust-toolchain.toml`) changes.
+  (`.github/workflows/release.yml`'s `package` job), when a build step or the toolchain pin
+  (`rust-toolchain.toml`) changes, or when a GUI screen or feature is added or changes
+  (`crates/sol-gui/ui/index.html`, `crates/sol-gui/ui/*.js`, `crates/sol-gui/src/`).
 - `ROADMAP.md`: what is done and what comes next. Update its "Done" list when a feature lands;
   reordering or adding plans is the owner's call.
 - `CONTRIBUTING.md`: how to contribute hardware reports and code, the checks a PR passes, the
@@ -65,7 +66,10 @@
   tag rulesets do.
 - `docs/agents/dependabot.md`: what reviewing a Dependabot pull request takes here, read by the
   `dependabot` skill. Update when `.github/dependabot.yml`, a workflow's toolchain or install steps,
-  `rust-toolchain.toml` or the workspace's main dependencies change.
+  `rust-toolchain.toml` or the workspace's main dependencies change, or when a vendored library is
+  added, re-vendored or removed (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the
+  `-text` rule in `.gitattributes`); `docs/adr/0005-the-gui-frontend-has-no-build-step.md` too
+  when the vendoring policy itself changes.
 - `docs/agents/guard.md`: the commands `scripts/guard.mjs` denies or asks about here, and the
   paths it protects, on top of its universal rules. Update when a `sol` or `sol-service` command
   that writes to hardware is added or renamed, or a never-remove path in

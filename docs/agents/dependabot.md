@@ -23,6 +23,9 @@ and in the scheduled review. These facts apply to this repository only.
   MSRV). Dependabot does not bump it.
 - **Node 26** (`.nvmrc`) runs the repository scripts, which have no dependencies and no
   `package.json`.
+- **The GUI's vendored frontend libraries** (`crates/sol-gui/ui/vendor/`, uPlot 1.6.32): outside
+  Dependabot. A new version is re-vendored by hand from the `source` its `manifest.json` records,
+  with the new SHA-256s there, and `node scripts/check-vendored.mjs` checks the bytes and licences.
 
 `.github/workflows/ci.yml` runs three jobs, all required on `main`: `rust` (on `windows-latest`:
 `rustup toolchain install`, then `cargo fmt --all --check`, `cargo clippy --workspace
