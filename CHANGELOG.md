@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.11.2] - 2026-12-12
+
+### Changed
+
+- The GUI accessibility pass in `docs/testing.md` now expects the tray icon's Enter to open the
+  window, as a left click does, and Shift+F10 to open its menu. It said either key opens the menu,
+  and the tray keyboard bug filed from that (#107) did not reproduce.
+
 ## [0.11.1] - 2026-12-12
 
 ### Changed
