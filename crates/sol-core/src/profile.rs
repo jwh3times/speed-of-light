@@ -132,8 +132,10 @@ impl Profile {
         Ok(profile)
     }
 
+    /// The profile as TOML that reads like one written by hand: empty tables left out, and arrays,
+    /// a curve's points among them, kept on one line. It parses back to the same profile.
     pub fn to_toml(&self) -> Result<String, ProfileError> {
-        toml::to_string_pretty(self).map_err(|e| ProfileError::Parse(e.to_string()))
+        toml::to_string(&TomlView::from(self)).map_err(|e| ProfileError::Parse(e.to_string()))
     }
 
     /// Device-independent checks. Range checks against a real card happen in the tuner.
@@ -180,6 +182,41 @@ impl Profile {
             }
         }
         if issues.is_empty() { Ok(()) } else { Err(ProfileError::Invalid(issues)) }
+    }
+}
+
+/// How `to_toml` lays a profile out. It leaves out the tables `#[serde(default)]` fills back in
+/// when they are empty, which `Profile`'s own `Serialize` keeps: that one is also the JSON of the
+/// `apply_profile` request, a wire contract.
+#[derive(Serialize)]
+struct TomlView<'a> {
+    schema: u32,
+    name: &'a str,
+    #[serde(skip_serializing_if = "DeviceMatch::is_empty")]
+    target: &'a DeviceMatch,
+    power: &'a Option<PowerSetting>,
+    #[serde(skip_serializing_if = "ClockSettings::is_empty")]
+    clocks: &'a ClockSettings,
+    fan: &'a Option<FanSetting>,
+}
+
+impl<'a> From<&'a Profile> for TomlView<'a> {
+    fn from(profile: &'a Profile) -> Self {
+        // No `..`: a field added to `Profile` fails to build here until the view writes it.
+        let Profile { schema, name, target, power, clocks, fan } = profile;
+        TomlView { schema: *schema, name, target, power, clocks, fan }
+    }
+}
+
+impl DeviceMatch {
+    fn is_empty(&self) -> bool {
+        *self == DeviceMatch::default()
+    }
+}
+
+impl ClockSettings {
+    fn is_empty(&self) -> bool {
+        *self == ClockSettings::default()
     }
 }
 
@@ -246,6 +283,44 @@ points = [[40, 30], [60, 45], [75, 70], [85, 100]]
         let p = Profile::from_toml(FULL).unwrap();
         let again = Profile::from_toml(&p.to_toml().unwrap()).unwrap();
         assert_eq!(p, again);
+    }
+
+    /// A saved profile reads like one written by hand (#108): no empty tables, and a curve's
+    /// points on one line, as `[[t, d], ...]`.
+    #[test]
+    fn writes_profiles_as_a_person_would() {
+        let p = Profile {
+            schema: SCHEMA_VERSION,
+            name: "fans".into(),
+            target: DeviceMatch { id: Some(DeviceId("sim:0".into())), name_contains: None },
+            power: None,
+            clocks: ClockSettings::default(),
+            fan: Some(FanSetting::Curve {
+                points: vec![(33.0, 35.0), (85.0, 100.0)],
+                tuning: FanTuning::default(),
+            }),
+        };
+        let text = p.to_toml().unwrap();
+        assert!(!text.contains("[clocks]"), "no empty [clocks] table:\n{text}");
+        assert!(text.contains("points = [[33.0, 35.0], [85.0, 100.0]]\n"), "points on one line:\n{text}");
+        assert_eq!(Profile::from_toml(&text).unwrap(), p, "what is written reads back the same");
+
+        let any_card =
+            Profile { target: DeviceMatch::default(), power: Some(PowerSetting::Percent(90.0)), ..p.clone() };
+        let text = any_card.to_toml().unwrap();
+        assert!(!text.contains("[target]"), "no empty [target] table:\n{text}");
+        assert_eq!(Profile::from_toml(&text).unwrap(), any_card, "what is written reads back the same");
+
+        // A table with only its second field set is not empty, and is kept.
+        let partly_set = Profile {
+            target: DeviceMatch { id: None, name_contains: Some("3080".into()) },
+            clocks: ClockSettings { core_offset_mhz: None, memory_offset_mhz: Some(500) },
+            ..p
+        };
+        let text = partly_set.to_toml().unwrap();
+        assert!(text.contains("[target]\nname_contains = \"3080\"\n"), "[target] kept:\n{text}");
+        assert!(text.contains("[clocks]\nmemory_offset_mhz = 500\n"), "[clocks] kept:\n{text}");
+        assert_eq!(Profile::from_toml(&text).unwrap(), partly_set, "what is written reads back the same");
     }
 
     #[test]
