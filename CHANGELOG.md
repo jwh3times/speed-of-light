@@ -15,6 +15,17 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.11.5] - 2026-12-13
+
+### Changed
+
+- `docs/safety.md`'s row for "the installed service applies no startup profile a non-administrator
+  could have changed" now names `host::stored_startup_profile`, the one loader that requires an
+  administrator-owned file, which the installed service's start and each `status` read of its next
+  start go through, and its guard,
+  `service::the_installed_service_reads_its_stored_startup_profile_only_when_administrators_own_it`.
+  It also says that test covers the loader, not the places that call it (#115)
+
 ## [0.11.4] - 2026-12-13
 
 ### Fixed
