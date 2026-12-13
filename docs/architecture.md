@@ -39,7 +39,8 @@
     reading the reason's words (protocol 4).
 - **Clients** (`sol`, `sol-gui`, Stream Deck plugins, scripts) talk to the service over a
   named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
-  `selftest` (evidence gathering).
+  `selftest` (evidence gathering). Before sending anything, `sol-ipc` checks who owns the pipe
+  and refuses an impostor ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)).
 - **`sol-gui`** is the tray client, an unelevated Tauri app ([ADR 0004](adr/0004-the-gui-is-tauri.md)),
   in three layers:
   - **The GUI core** (`GuiCore`), the only layer with logic. It is transport-free: it owns a
@@ -97,7 +98,8 @@
     the protocol, and each command does exactly what it does from an elevated terminal (#23).
   - **The Windows connector** (`pipe`), which opens the pipe and, when nothing answers, asks
     the Service Control Manager whether the service is missing, stopped, starting or stopping.
-    A custom `--pipe` is a console session's, so it is never looked up. A service that answers
+    A custom `--pipe` is a console session's, so it is never looked up. A pipe served by an
+    impostor is named by its process and account, with nothing it says shown. A service that answers
     the handshake with another protocol version gets nothing else. In every unreachable state
     the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
   - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan

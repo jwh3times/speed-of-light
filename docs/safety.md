@@ -61,6 +61,20 @@ it can't tell that from a PC crash, and skipping fails safe. Guarded by
 `service::guard_disarms_once_the_stability_window_passes`. An unreadable sentinel counts as
 tripped (`crashguard::tests::corrupt_sentinel_still_counts_as_armed`).
 
+## Server identity
+
+A fake service could report fans under control that nothing drives. Clients refuse one before
+they send anything ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md),
+SECURITY.md).
+
+| Invariant | Where | Guarded by |
+| --- | --- | --- |
+| On the default pipe a client trusts only a pipe SYSTEM or Administrators owns; a custom pipe may also be owned by the client's own account; anything else is an impostor | `identity::is_genuine` | `identity::tests::the_default_pipe_trusts_only_system_and_administrators`, `identity::tests::a_custom_pipe_also_trusts_the_clients_own_user` |
+| An impostor gets nothing, not even the handshake, and every client built on `sol-ipc` checks | `pipe::open` (`check_server`) | `pipe::tests::a_pipe_the_client_owns_is_refused_as_the_default_pipe_and_nothing_reaches_it`, `pipe::tests::a_pipe_the_client_owns_is_trusted_as_a_custom_pipe` |
+| A server can identify its client but never act as it | `pipe::open_stream` (QoS) | `pipe::tests::a_server_can_identify_its_client_but_never_act_as_it` |
+| An elevated server owns its pipe as Administrators, whatever the local default-owner policy | `pipe::server_sddl`, `win::owns_as_administrators` | `pipe::tests::an_elevated_server_owns_its_pipe_as_administrators_and_keeps_the_same_dacl`, `pipe::tests::a_server_owns_its_pipe_as_administrators_exactly_when_it_runs_elevated` (the real LocalSystem service: [acceptance run](testing.md#service-acceptance-run-manual-elevated-simulated-gpus)) |
+| An impostor's own words are never shown; the user is told which process holds the pipe | `sol-cli` `open_error`, `sol-gui` `pipe::unreachable` and `Unreachable::Impostor` | `sol-cli` `tests::an_impostor_is_refused_in_its_own_words_alone`, `sol-gui` `pipe::tests::a_refused_server_is_shown_as_an_impostor_without_asking_windows_about_the_service`, `core::an_impostor_on_the_pipe_is_named_with_no_install_offered_and_the_gui_connects_once_it_is_gone` |
+
 ## Known gaps
 
 These are tracked in ROADMAP.md, or in the issue named:
@@ -76,5 +90,3 @@ These are tracked in ROADMAP.md, or in the issue named:
   (#33).
 - **Clock offsets are not stability-tested.** The tool verifies that the driver applied an
   offset, not that the GPU is stable at it. A built-in stability test is on the roadmap.
-- **Pipe server identity.** Clients don't yet verify that the process on the pipe is the real
-  service. See SECURITY.md.

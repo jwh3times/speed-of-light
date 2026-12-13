@@ -24,12 +24,13 @@ cargo fmt --all                                     # CI runs `cargo fmt --all -
 
 cargo test -p sol-nvidia -- --ignored --nocapture   # live READ-ONLY probe, needs an NVIDIA GPU
 cargo run -p sol-cli -- probe                       # read-only, real hardware
-cargo run -p sol-service -- run --simulate 1        # service on simulated GPUs
-cargo run -p sol-cli -- status                      # talk to it
+cargo run -p sol-service -- run --simulate 1 --pipe \\.\pipe\sol-dev   # service on simulated GPUs
+cargo run -p sol-cli -- --pipe \\.\pipe\sol-dev status                 # talk to it
 ```
 
-In Git Bash, backslashes in `\\.\pipe\...` get mangled. Pass a custom `--pipe` from PowerShell,
-or leave the default.
+An unelevated service needs a custom `--pipe`: on the default pipe, clients refuse a server that
+no administrator owns (ADR 0006). In Git Bash, backslashes in `\\.\pipe\...` get mangled, so
+pass `--pipe` from PowerShell.
 
 The repository scripts need only Node 26 (`.nvmrc`), with nothing to install. CI's `agents` and
 `changelog` jobs run them:

@@ -92,8 +92,8 @@
 
 - [ ] Recruit testers for Turing, Ada, Blackwell and laptops.
 - [ ] Record/replay device for turning user bug reports into CI regression tests.
-- [ ] Client-side verification of the pipe server's identity (`GetNamedPipeServerProcessId`
-      plus a token/elevation check).
+- [x] Client-side verification of the pipe server's identity: clients trust only a pipe that
+      SYSTEM or Administrators owns (ADR 0006).
 - [ ] Profile store and per-application profiles (switch on game launch). The profile store
       landed with the GUI (0.6.0, managed in its Profiles tab from 0.9.0); per-application
       switching hasn't.

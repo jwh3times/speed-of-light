@@ -83,12 +83,16 @@ sol probe                    # GPUs, capabilities, live readings, conflicting to
 sol doctor -o report.json    # redacted hardware report
 
 # Try everything safely against a simulated GPU
-sol-service run --simulate 1          # in one terminal
-sol status                            # in another
-sol apply --allow-unverified examples\profiles\quiet-curve.toml
-sol watch
-sol reset
+sol-service run --simulate 1 --pipe \\.\pipe\sol-dev    # in one terminal
+sol --pipe \\.\pipe\sol-dev status                      # in another
+sol --pipe \\.\pipe\sol-dev apply --allow-unverified examples\profiles\quiet-curve.toml
+sol --pipe \\.\pipe\sol-dev watch
+sol --pipe \\.\pipe\sol-dev reset
 ```
+
+A service you run unelevated needs its own pipe name: on the default pipe, `sol` and the GUI
+trust only a service running as an administrator or SYSTEM, and refuse anything else as an
+impostor.
 
 ### The GUI
 

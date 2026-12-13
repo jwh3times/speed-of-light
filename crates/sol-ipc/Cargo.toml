@@ -16,7 +16,8 @@ tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+# Pipes: GetNamedPipeServerProcessId. Storage_FileSystem: SECURITY_IDENTIFICATION, the client's QoS.
+windows-sys = { workspace = true, features = ["Win32_System_Pipes", "Win32_Storage_FileSystem"] }
 
 [lints]
 workspace = true

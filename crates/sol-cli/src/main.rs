@@ -118,15 +118,22 @@ fn read_profile(path: &PathBuf) -> Result<Profile> {
 async fn connect(
     pipe: &str,
 ) -> Result<sol_ipc::framing::Client<tokio::net::windows::named_pipe::NamedPipeClient>> {
-    sol_ipc::pipe::connect(pipe).await.map_err(|e| {
-        // Only the default pipe is the installed service's; a custom one is a console session.
-        let why = if pipe == sol_ipc::PIPE_NAME {
-            format!("can't reach the service on {pipe}: {}", sol_service::winsvc::installed_state().explain())
-        } else {
-            format!("can't reach the service on {pipe}. Is `sol-service run --pipe {pipe}` running?")
-        };
-        unreachable_error(why, e)
-    })
+    sol_ipc::pipe::connect(pipe).await.map_err(|e| open_error(pipe, e))
+}
+
+/// The error for a pipe `sol` couldn't open, or refused.
+fn open_error(pipe: &str, e: sol_ipc::pipe::OpenError) -> anyhow::Error {
+    let e = match e {
+        sol_ipc::pipe::OpenError::Io(e) => e,
+        sol_ipc::pipe::OpenError::Impostor(i) => return anyhow::anyhow!(i.to_string()),
+    };
+    // Only the default pipe is the installed service's; a custom one is a console session.
+    let why = if pipe == sol_ipc::PIPE_NAME {
+        format!("can't reach the service on {pipe}: {}", sol_service::winsvc::installed_state().explain())
+    } else {
+        format!("can't reach the service on {pipe}. Is `sol-service run --pipe {pipe}` running?")
+    };
+    unreachable_error(why, e)
 }
 
 /// The error for a pipe `sol` couldn't open. Not found means only that nothing serves the pipe,
@@ -285,8 +292,30 @@ async fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::unreachable_error;
+    use super::{open_error, unreachable_error};
+    use sol_ipc::identity::{Impostor, PipeKind};
+    use sol_ipc::pipe::OpenError;
     use std::io;
+
+    #[test]
+    fn an_impostor_is_refused_in_its_own_words_alone() {
+        let impostor = Impostor {
+            pipe: r"\\.\pipe\speed-of-light".into(),
+            kind: PipeKind::Default,
+            pid: Some(4321),
+            account: r"DESKTOP\sam".into(),
+        };
+        let e = open_error(r"\\.\pipe\speed-of-light", OpenError::Impostor(impostor));
+        let chain: Vec<String> = e.chain().map(|c| c.to_string()).collect();
+        // Not "can't reach the service", and nothing about whether it's installed: it is the
+        // impostor that is in the way.
+        assert_eq!(
+            chain,
+            [
+                r"refused \\.\pipe\speed-of-light: the process serving it (PID 4321) runs as DESKTOP\sam, not as SYSTEM or an administrator, so it isn't Speed of Light's service. Nothing was sent."
+            ]
+        );
+    }
 
     #[test]
     fn not_found_drops_the_raw_error_and_anything_else_keeps_it() {

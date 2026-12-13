@@ -33,8 +33,17 @@ pub enum Unreachable {
     /// The service speaks another protocol version than the GUI's (`PROTOCOL_VERSION`): they come
     /// from different releases. `service_said` is its reply to the handshake, as it sent it.
     ProtocolMismatch { service_said: String },
+    /// Something that isn't trusted to be the service holds its pipe (an **Impostor**, ADR 0006).
+    /// The GUI refused it before sending anything, and shows nothing it says.
+    Impostor { pid: Option<u32>, account: String },
     /// Anything else, in the words of whatever failed.
     Other { detail: String },
+}
+
+impl From<sol_ipc::identity::Impostor> for Unreachable {
+    fn from(i: sol_ipc::identity::Impostor) -> Self {
+        Unreachable::Impostor { pid: i.pid, account: i.account }
+    }
 }
 
 impl Unreachable {
@@ -51,6 +60,9 @@ impl Unreachable {
             Unreachable::NoConsoleSession { pipe } => format!("Nothing is serving {pipe}."),
             Unreachable::ProtocolMismatch { .. } => {
                 "The service and this GUI come from different releases.".into()
+            }
+            Unreachable::Impostor { .. } => {
+                format!("Something else is answering as the {DISPLAY_NAME} service.")
             }
             Unreachable::Other { .. } => format!("Can't reach the {DISPLAY_NAME} service."),
         }
@@ -81,6 +93,15 @@ impl Unreachable {
             Unreachable::ProtocolMismatch { service_said } => format!(
                 "Install the service from the same release as this GUI: in this release's folder, run `.\\sol-service.exe install` {ELEVATED}. (The service said: {service_said}.)"
             ),
+            Unreachable::Impostor { pid, account } => {
+                let (who, find) = match pid {
+                    Some(pid) => (format!("Process {pid}, running as {account},"), format!("PID {pid}")),
+                    None => (format!("A process running as {account}"), "User name column".into()),
+                };
+                format!(
+                    "{who} holds the service's pipe, so the service can't use it. End it in Task Manager (Details tab, {find}), then start \"{DISPLAY_NAME}\" in the Services app."
+                )
+            }
             Unreachable::Other { detail } => {
                 format!("Check that \"{DISPLAY_NAME}\" is running in the Services app. ({detail})")
             }

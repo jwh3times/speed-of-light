@@ -11,7 +11,12 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
   the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics.
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
-  input), and a real named-pipe round trip including the anti-squatting check.
+  input), and a real named-pipe round trip including the anti-squatting check. Server identity
+  (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
+  a real pipe the test's own account owns refused as the default pipe with nothing reaching it
+  and trusted as a custom one, identification-only QoS read back from an impersonating server,
+  and the owner an elevated server sets. The impostor tests set their pipe's owner to the test's
+  own account, so they pass elevated (as in CI) and unelevated.
 - `sol-nvidia`: error and throttle-reason mapping.
 - `sol-service`: the Windows service's registration (account, start type, recovery actions, a
   command line holding only the simulation, and uninstall reading simulated registrations from
@@ -196,7 +201,11 @@ the startup profile with `sol-service set-startup-profile` (a bad file changing 
 page [Service-Acceptance-Run-2026-11-26](https://github.com/jwh3times/speed-of-light/wiki/Service-Acceptance-Run-2026-11-26);
 the first run passed every step (#35). That run predates `set-startup-profile`, whose steps are
 on [Startup-Profile-Acceptance-Run-2026-12-08](https://github.com/jwh3times/speed-of-light/wiki/Startup-Profile-Acceptance-Run-2026-12-08)
-(#78).
+(#78). Server identity (ADR 0006) adds two checks the suite can't make, because no unelevated
+test can create a pipe SYSTEM or Administrators owns: an unelevated `sol status` and GUI connect
+to the installed service; and with the service stopped, an unelevated `sol-service run
+--simulate 1` on the default pipe is refused by `sol status` and shown as an impostor by the
+GUI.
 
 ## Layer 3: live read-only probes (manual, on real hardware)
 
