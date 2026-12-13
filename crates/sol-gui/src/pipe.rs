@@ -88,6 +88,26 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_couldnt_be_checked_is_shown_in_its_own_words_without_asking_windows_about_the_service() {
+        let e = OpenError::Unverified {
+            pipe: sol_ipc::PIPE_NAME.into(),
+            source: std::io::Error::from_raw_os_error(5),
+        };
+        let why = unreachable(sol_ipc::PIPE_NAME, e, || {
+            panic!("something answers, so the service's state doesn't explain it")
+        });
+        match why {
+            Unreachable::Other { detail } => assert!(
+                detail.starts_with(
+                    r"couldn't check who serves \\.\pipe\speed-of-light, so nothing was sent to it: "
+                ),
+                "{detail}"
+            ),
+            other => panic!("expected the reason in its own words, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn nothing_on_the_default_pipe_is_explained_by_the_services_state() {
         let not_found = OpenError::Io(std::io::Error::from_raw_os_error(2));
         assert_eq!(
