@@ -107,9 +107,9 @@ sol-service run --simulate 2 --pipe \\.\pipe\sol-dev
 ```
 
 It lives in the system tray: the tooltip shows each GPU's temperature and fan mode, and the
-menu has **Open**, **Apply profile** (each of your saved profiles), **Return to stock** (every
-GPU, at once) and **Quit**. Applying from the tray opens the window only when there is
-something to see: a question (a profile for several GPUs asks first), a result that isn't
+menu has **Open Speed of Light**, **Apply profile** (each of your saved profiles), **Return to
+stock** (every GPU, at once) and **Quit**. Applying from the tray opens the window only when
+there is something to see: a question (a profile for several GPUs asks first), a result that isn't
 fully applied, or why it couldn't apply. Closing the window
 leaves it in the tray, using no GPU and a few MiB of memory, and launching it again opens the
 window it already has. The dashboard shows each GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
@@ -247,8 +247,8 @@ Hardware reports are the most valuable contribution, and they don't need any cod
 1. Close other tuning tools.
 2. `sol doctor -o report.json` (read-only; GPU IDs are hashed).
 3. Optional, from an elevated terminal: `sol selftest --write`. It nudges each control for a
-   few seconds (power −10 %, core +15 MHz, memory +50 MHz, fans 60 %), verifies it, and
-   restores the original.
+   few seconds (power −10 %, core +15 MHz, memory +50 MHz, fans 60 %, or 75 % when they
+   already run near 60 %), verifies it, and restores the original.
 4. [Open a hardware report](https://github.com/jwh3times/speed-of-light/issues/new?template=hardware-report.yml)
    with both outputs.
 

@@ -207,9 +207,10 @@ you can get access to, on every new driver.
 ## Layer 4: hardware selftest (manual, opt-in, writes)
 
 `sol selftest --write` (elevated, other tuning tools closed) nudges each control: power limit
-−10 %, core +15 MHz, memory +50 MHz, fans to 60 %. It reads each one back, restores the
-original values, and confirms the restore. It prints ready-to-paste `compat/matrix.toml` entries.
-This is how the matrix grows. See [compat-matrix.md](compat-matrix.md).
+−10 %, core +15 MHz, memory +50 MHz, fans to 60 % (or 75 % when they already run within 10
+points of 60 %). It reads each one back, restores the original values, and confirms the restore.
+It prints ready-to-paste `compat/matrix.toml` entries. This is how the matrix grows. See
+[compat-matrix.md](compat-matrix.md).
 
 ## Layer 5: community hardware reports
 
