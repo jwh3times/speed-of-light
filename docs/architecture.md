@@ -15,7 +15,10 @@
     LocalSystem from an administrator-only copy under `%ProgramFiles%\SpeedOfLight`, starts at
     boot, and is restarted by Windows within seconds if it dies (ADR 0002).
   - In a console (`sol-service run`), it serves until Ctrl+C. Both run `host::run`; they
-    differ only in what asks them to stop.
+    differ only in what asks them to stop. Elevated or as SYSTEM, it makes Administrators its
+    pipe's owner. Run unelevated, as a `--simulate` session can be, it needs a custom `--pipe`:
+    clients trust the default pipe only when an administrator or SYSTEM owns it
+    ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)).
   - It serves the pipe from the moment it starts. Until a GPU is ready (the driver can still
     be loading at boot), it re-opens the backends with backoff, and `status` says what it is
     waiting for.
@@ -39,7 +42,8 @@
     reading the reason's words (protocol 4).
 - **Clients** (`sol`, `sol-gui`, Stream Deck plugins, scripts) talk to the service over a
   named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
-  `selftest` (evidence gathering).
+  `selftest` (evidence gathering). Before sending anything, `sol-ipc` checks who owns the pipe
+  and refuses an impostor ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)).
 - **`sol-gui`** is the tray client, an unelevated Tauri app ([ADR 0004](adr/0004-the-gui-is-tauri.md)),
   in three layers:
   - **The GUI core** (`GuiCore`), the only layer with logic. It is transport-free: it owns a
@@ -97,7 +101,8 @@
     the protocol, and each command does exactly what it does from an elevated terminal (#23).
   - **The Windows connector** (`pipe`), which opens the pipe and, when nothing answers, asks
     the Service Control Manager whether the service is missing, stopped, starting or stopping.
-    A custom `--pipe` is a console session's, so it is never looked up. A service that answers
+    A custom `--pipe` is a console session's, so it is never looked up. A pipe served by an
+    impostor is named by its process and account, with nothing it says shown. A service that answers
     the handshake with another protocol version gets nothing else. In every unreachable state
     the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
   - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
@@ -155,7 +160,9 @@
 ## Why JSON lines over a named pipe
 
 Language-neutral and debuggable. A client can be written in anything without linking Rust code,
-and third-party integrations get a stable, documented protocol. The GUI is a Tauri app
+and third-party integrations get a stable, documented protocol. A client that opens the pipe
+itself must first check who owns it, as `sol-ipc` does
+([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)). The GUI is a Tauri app
 ([ADR 0004](adr/0004-the-gui-is-tauri.md)): its Rust side uses `sol-ipc`'s client, but only the
 same documented protocol. Its three administrator actions run `sol-service` commands instead,
 through the per-OS module, never the protocol.

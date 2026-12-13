@@ -18,6 +18,12 @@ The optional, unelevated tray client for people who don't use the command line. 
 like any other: closing it changes nothing the service is doing.
 _Avoid_: app, frontend, tray app, dashboard (the dashboard is one of its screens)
 
+**Impostor**:
+Whatever answers on the **Service**'s pipe when no administrator owns that pipe, so it cannot be
+the **Service**. On a console session's pipe, the **Client**'s own account may own it too.
+**Clients** refuse an impostor before sending anything.
+_Avoid_: fake server, spoofed service, squatter
+
 **Backend**:
 The thin translation layer between the service and one vendor's API.
 _Avoid_: driver, plugin, provider

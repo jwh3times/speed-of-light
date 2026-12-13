@@ -7,9 +7,9 @@ and in the scheduled review. These facts apply to this repository only.
 
 - **The Rust workspace** (`Cargo.toml`, `Cargo.lock`, `crates/*`): a Windows GPU tuning tool.
   `nvml-wrapper` binds NVIDIA's NVML (`sol-nvidia`); `windows-sys` covers the named pipe, its DACL
-  (`sol-ipc`), the process scan, the state folder's ACL and the elevation check
-  (`sol-service`), and the message box `sol-gui` shows when it can't start; `windows-service`
-  registers and runs the Windows service; `tauri` (with `tray-icon`) and
+  and the clients' check of who owns it (`sol-ipc`), the process scan, the state folder's ACL
+  and the elevation check (`sol-service`), and the message box `sol-gui` shows when it can't
+  start; `windows-service` registers and runs the Windows service; `tauri` (with `tray-icon`) and
   `tauri-plugin-single-instance` make the tray client's window, tray icon and single-instance
   handover, and the build dependency `tauri-build` embeds its frontend and icon (`sol-gui`, declared
   in `crates/sol-gui/Cargo.toml` rather than `[workspace.dependencies]`, Windows-only); `tokio`
@@ -45,8 +45,9 @@ and in the scheduled review. These facts apply to this repository only.
 - **`nvml-wrapper`, on any bump.** It binds the driver's NVML ABI, and a change in how it maps an
   NVML call or error reaches real hardware, which no CI job has. The
   tests use fakes, so a green CI does not show the mapping is still right.
-- **`windows-sys`, on any bump.** The pipe's security descriptor (`crates/sol-ipc/src/pipe.rs`)
-  depends on its types and feature names; a minor can rename a feature the workspace enables.
+- **`windows-sys`, on any bump.** The pipe's security descriptor and the clients' owner check
+  (`crates/sol-ipc/src/pipe.rs`) depend on its types and feature names; a minor can rename a
+  feature the workspace or `crates/sol-ipc/Cargo.toml` enables.
 - **`tauri`, `tauri-plugin-single-instance` or `tauri-build`, on any bump.** CI builds the GUI's
   shell but runs none of it: the tray, the window and the single-instance handover have no
   automated test (`docs/testing.md`), so a green CI does not show they still work. Ask the
@@ -65,7 +66,8 @@ and in the scheduled review. These facts apply to this repository only.
 
 - `Cargo.toml`'s `[workspace.dependencies]` (versions and enabled features, the `windows-sys`
   feature list above all) and `[workspace.lints]`.
-- `crates/sol-nvidia/src/lib.rs` (nvml-wrapper), `crates/sol-ipc/src/pipe.rs`,
+- `crates/sol-nvidia/src/lib.rs` (nvml-wrapper), `crates/sol-ipc/Cargo.toml` (its own
+  `windows-sys` features) and `crates/sol-ipc/src/pipe.rs`,
   `crates/sol-service/src/conflicts.rs`, `trust.rs` and `winsvc.rs` (windows-sys),
   `crates/sol-service/src/winsvc.rs` (windows-service, tracing-appender),
   `crates/sol-ipc/src/protocol.rs` (serde, the pinned wire format),

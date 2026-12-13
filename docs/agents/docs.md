@@ -37,7 +37,9 @@
   that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
   `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, and the unit tests in
   `crates/sol-service/src/registration.rs`, `trust.rs`, `winsvc.rs`, `config.rs` and
-  `startup_profile.rs`, and `crates/sol-gui/tests/profiles.rs`).
+  `startup_profile.rs`, `crates/sol-ipc/src/identity.rs` and `pipe.rs`, the tests in
+  `crates/sol-cli/src/main.rs`, `crates/sol-gui/src/pipe.rs`, and `crates/sol-gui/tests/profiles.rs`
+  and `core.rs`).
 - `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware
   reports) and how to add coverage. Update when a test layer, a fault in `sim::Faults` or a test
   command changes.

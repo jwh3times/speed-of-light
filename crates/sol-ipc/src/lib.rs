@@ -6,6 +6,7 @@
 //! mismatch.
 
 pub mod framing;
+pub mod identity;
 #[cfg(windows)]
 pub mod pipe;
 pub mod protocol;

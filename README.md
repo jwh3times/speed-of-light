@@ -83,12 +83,16 @@ sol probe                    # GPUs, capabilities, live readings, conflicting to
 sol doctor -o report.json    # redacted hardware report
 
 # Try everything safely against a simulated GPU
-sol-service run --simulate 1          # in one terminal
-sol status                            # in another
-sol apply --allow-unverified examples\profiles\quiet-curve.toml
-sol watch
-sol reset
+sol-service run --simulate 1 --pipe \\.\pipe\sol-dev    # in one terminal
+sol --pipe \\.\pipe\sol-dev status                      # in another
+sol --pipe \\.\pipe\sol-dev apply --allow-unverified examples\profiles\quiet-curve.toml
+sol --pipe \\.\pipe\sol-dev watch
+sol --pipe \\.\pipe\sol-dev reset
 ```
+
+A service you run unelevated needs its own pipe name: on the default pipe, `sol` and the GUI
+trust only a service running as an administrator or SYSTEM, and refuse anything else as an
+impostor.
 
 ### The GUI
 
@@ -118,7 +122,8 @@ its fan mode and active profile, and the service's notices. It also shows the st
 service applies at its next start once the startup profile was set or cleared since, each
 backend's state, and a tripped crash guard as a banner with **Clear**. When the service isn't
 installed, is stopped, or comes from a different release, the GUI says which and shows the
-command that fixes it, and its controls stay disabled. While the service isn't installed, it
+command that fixes it; when an impostor holds the pipe, it names that process and how to end it.
+Either way, its controls stay disabled. While the service isn't installed, it
 also offers **Install the service**: one administrator prompt, then `install` of the
 `sol-service.exe` beside the GUI, with no service config or startup profile (the defaults, with
 no caps). It
