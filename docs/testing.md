@@ -104,13 +104,14 @@ reconnect (which checks from scratch, even after a change by hand), an applicati
 running, the *Automatic switching* toggle (also while the service can't be reached), a rules
 file breaking during a switch, an apply by hand the service refuses, a rule that can't take over
 from the switch in effect, quitting during a switch with nothing switching again on the way
-out, and a rename or delete carrying the rules along. The rules file's own parsing has
-unit tests in `crates/sol-gui/src/apps.rs`. All six files share `tests/common`. The Windows
-per-OS module's command-line quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows connector's choice of
-what to show for a pipe it couldn't open or refused has them in `crates/sol-gui/src/pipe.rs`. The
-Tauri shell, the rest of the Windows connector, the rest of the Windows per-OS module (the UAC
-prompt, the `Run` key, the process snapshot, reading the installed startup profile) and the
-frontend aren't automated: each GUI change carries a manual
+out, adding, removing and changing a rule, *Add* offering the running executables without a
+rule, and a rename or delete carrying the rules along. The rules file's own parsing has unit
+tests in `crates/sol-gui/src/apps.rs`. All six files share `tests/common`. The Windows per-OS
+module's command-line quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows
+connector's choice of what to show for a pipe it couldn't open or refused has them in
+`crates/sol-gui/src/pipe.rs`. The Tauri shell, the rest of the Windows connector, the rest of
+the Windows per-OS module (the UAC prompt, the `Run` key, the process snapshot, reading the
+installed startup profile) and the frontend aren't automated: each GUI change carries a manual
 smoke checklist run against `sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`,
 and *Install the service* is tried with `sol-gui --install-simulate 1`, which registers a real
 Windows service on a simulated GPU, so it is asked for like `sol-service install --simulate`.

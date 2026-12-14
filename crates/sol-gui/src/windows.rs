@@ -1,5 +1,6 @@
 //! The Windows per-OS module: UAC for the elevated commands, the per-user `Run` key for
-//! autostart, `%APPDATA%` for the profile folder, and Windows command lines.
+//! autostart, `%APPDATA%` for the profile folder, Windows command lines, and for the app rules a
+//! process snapshot and the installed startup profile's copy.
 
 use crate::platform::{NotRun, Platform};
 use sol_service::registration::{EXE_NAME, STARTUP_PROFILE_FILE, install_dir, state_dir};

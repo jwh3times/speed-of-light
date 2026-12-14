@@ -68,13 +68,15 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
   `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, the fan-curve
-  editor's `fans`, the profile manager's `manager`, and the history graphs' `history`) is
-  transport-free and tested in `tests/core.rs`, `tests/tuning.rs`, `tests/fan.rs`,
-  `tests/profiles.rs` and `tests/history.rs`. `platform` is the per-OS module's trait (elevated
-  commands, autostart, the profile folder), which the tests fake and `windows` implements; `pipe`
-  is the Windows connector, `main.rs` the thin Tauri shell, and `ui/` the no-build-step frontend
-  (ADR 0005), which only presents. Its libraries are vendored in `ui/vendor/`, each listed with
-  its SHA-256 and licence in `manifest.json`, which `scripts/check-vendored.mjs` checks.
+  editor's `fans`, the profile manager's `manager`, the history graphs' `history`, and the app
+  rules' `apps`) is transport-free and tested in `tests/core.rs`, `tests/tuning.rs`,
+  `tests/fan.rs`, `tests/profiles.rs`, `tests/history.rs` and `tests/apps.rs`. `platform` is the
+  per-OS module's trait (elevated commands, autostart, the profile folder, the running
+  executables, the installed startup profile's copy), which the tests fake and `windows`
+  implements; `pipe` is the Windows connector, `main.rs` the thin Tauri shell, and `ui/` the
+  no-build-step frontend (ADR 0005), which only presents. Its libraries are vendored in
+  `ui/vendor/`, each listed with its SHA-256 and licence in `manifest.json`, which
+  `scripts/check-vendored.mjs` checks.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.

@@ -77,7 +77,8 @@
     what the next start applies when that differs from this start. The app rules (`apps`, #19,
     [ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)) are in the core too: the
     user's `app-rules.toml` beside the profile folder, strict and schema-versioned, pairs an
-    executable's file name with a profile name. Every 2 s the core compares the running
+    executable's file name with a profile name; renaming a profile carries its rules along, and
+    deleting it names them and removes them. Every 2 s the core compares the running
     executables with the rules and switches with the same `ApplyProfile` a click sends, never
     with `allow_unverified`: to the most recent matched launch's profile, and back to what the
     service reported before the first switch once none is left (the installed startup profile's
@@ -85,9 +86,9 @@
     the one file of the service's the GUI reads; otherwise it never does. A change by hand from
     any client, seen on the same connection, ends a switch until a reconnect, which checks from
     scratch; a tripped crash guard pauses switching, and turning switching off or a rules file
-    that doesn't read switches back. Its tests drive it against the real `Service` on simulated GPUs over
-    in-memory streams served by `serve_connection`, with a temporary profile folder and a fake
-    per-OS module.
+    that doesn't read switches back. Its tests drive it against the real `Service` on simulated
+    GPUs over in-memory streams served by `serve_connection`, with a temporary profile folder and
+    a fake per-OS module.
   - **The per-OS module** (`platform`'s `Platform` trait; `windows` on Windows), everything
     that differs by OS: running a command as an administrator and waiting for its exit code
     (UAC, `ShellExecuteEx` with `runas`, waited on for up to 5 minutes), the per-user autostart
@@ -95,9 +96,9 @@
     `"<sol-gui.exe>" --background`, read as on only when it starts this copy of the GUI), the
     profile folder, where the installed and the bundled `sol-service.exe` are, the running
     executables (a `CreateToolhelp32Snapshot` process snapshot, which needs no rights) and the
-    installed startup profile's text. The GUI never runs elevated. The three actions that need an administrator are each one
-    `sol-service` command, which the core queues and the shell runs off the core's lock so the
-    poll goes on while the prompt is open, one at a time:
+    installed startup profile's text. The GUI never runs elevated. The three actions that need an
+    administrator are each one `sol-service` command, which the core queues and the shell runs
+    off the core's lock so the poll goes on while the prompt is open, one at a time:
     - *Use at startup* runs the installed, administrator-only copy
       (`%ProgramFiles%\SpeedOfLight\sol-service.exe`) with `set-startup-profile <full path>`,
       after a warning when `sol-core`'s planner finds the policy caps from `Status` would refuse
@@ -120,12 +121,12 @@
     mode, and second the app rules' switch when there is one; its menu Open, *Apply profile*
     with each saved profile, rebuilt when the list changes, Return to stock for every GPU,
     *Automatic switching*, and Quit, which asks first while a draft is unsaved and switches back
-    before it exits, waiting at most 2 s), one
-    window, which `--background` (autostart's flag) doesn't open at start, single-instance
-    handover, and the commands the window calls: `view`, `tuning` and `history` to read, and
-    one per core method (`apply`, `reset`, `save`, `answer` and so on) that returns the panel's
-    new view. It polls `Status` once a second from start to quit, window open or not, and has
-    the core check the app rules every 2 s; nothing is streamed. Each poll goes into the core's history (`history`): the last hour of every
+    before it exits, waiting at most 2 s), one window, which `--background` (autostart's flag)
+    doesn't open at start, single-instance handover, and the commands the window calls: `view`,
+    `tuning` and `history` to read, and one per core method (`apply`, `reset`, `save`, `answer`
+    and so on) that returns the panel's new view. It polls `Status` once a second from start to
+    quit, window open or not, and has the core check the app rules every 2 s; nothing is
+    streamed. Each poll goes into the core's history (`history`): the last hour of every
     GPU's readings, one slot per poll on a clock that only moves forward, in memory only, with a
     missing reading, a failed read or an unreachable poll kept as a gap. The window reads the
     latest views from the shell, so its polling never waits on the pipe. Closing the window
@@ -139,11 +140,10 @@
     the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
     last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in
     words for a screen reader), Tuning and Profiles (`ui/profiles.js`, with the *App rules*
-    section), under a header that
-    holds the GPU picker and Return to stock on all of them, with the core's notice line (an
-    administrator prompt waited on, what came of it, or why a tray action didn't happen) above
-    each; the core's questions are a modal dialog. The Tuning screen's fan-curve editor is a
-    hand-written SVG (`ui/fan.js`).
+    section), under a header that holds the GPU picker and Return to stock on all of them, with
+    the core's notice line (an administrator prompt waited on, what came of it, or why a tray
+    action didn't happen) above each; the core's questions are a modal dialog. The Tuning
+    screen's fan-curve editor is a hand-written SVG (`ui/fan.js`).
 - Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
   while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 
@@ -179,7 +179,9 @@ itself must first check who owns it, as `sol-ipc` does
 ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)). The GUI is a Tauri app
 ([ADR 0004](adr/0004-the-gui-is-tauri.md)): its Rust side uses `sol-ipc`'s client, but only the
 same documented protocol. Its three administrator actions run `sol-service` commands instead,
-through the per-OS module, never the protocol.
+through the per-OS module, never the protocol. The one file of the service's it reads is the
+installed startup profile's copy, so the app rules can go back to it
+([ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)).
 `PROTOCOL_VERSION` plus a `Hello` handshake guards compatibility.
 
 ## State

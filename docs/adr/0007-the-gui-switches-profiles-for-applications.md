@@ -26,7 +26,9 @@ cost: nothing switches while the tray isn't running.
 - Quitting the tray switches back first. A GUI that is killed leaves the application's profile
   applied, the same as a profile the user applied by hand.
 - A manual apply or reset by any client ends the current switch, and the application's exit then
-  changes nothing, so the GUI never undoes a choice the user made.
+  changes nothing, so the GUI doesn't undo a choice the user made. The GUI can only tell a change
+  by hand from a service restart while it stays connected, so a reconnect checks from scratch: if
+  a matched application still runs then, its profile is applied again.
 - Going back to the startup profile means sending it again, and the service keeps its own copy,
   which the user's file of the same name may no longer match. So the GUI reads that copy,
   `startup-profile.toml` in the service's state folder, which Users may read. This is the one

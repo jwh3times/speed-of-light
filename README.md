@@ -112,8 +112,8 @@ sol-service run --simulate 2 --pipe \\.\pipe\sol-dev
 
 It lives in the system tray: the tooltip shows each GPU's temperature and fan mode, and the
 menu has **Open Speed of Light**, **Apply profile** (each of your saved profiles), **Return to
-stock** (every GPU, at once), **Automatic switching** (below) and **Quit**. Applying from the tray opens the window only when
-there is something to see: a question (a profile for several GPUs asks first), a result that isn't
+stock** (every GPU, at once), **Automatic switching** (below) and **Quit**. Applying from the
+tray opens the window only when there is something to see: a question (a profile for several GPUs asks first), a result that isn't
 fully applied, or why it couldn't apply. Closing the window
 leaves it in the tray, using no GPU and a few MiB of memory, and launching it again opens the
 window it already has. The dashboard shows each GPU's telemetry (a sensor the driver doesn't expose reads `n/a`), what is limiting its clocks,
@@ -178,12 +178,15 @@ it is off until you turn it on.
 `Cyberpunk2077.exe` runs, apply `gaming`, say. Pick the application from those running now, type
 its executable's name or browse for it; a rule matches the file name, whatever its folder or case.
 When it starts, the GUI applies the profile, as **Apply** would, and when it exits, the GPUs go
-back to what they had before (stock, if that profile is gone). The tray's tooltip and the status
-line say what has switched. Applying a profile or returning to stock by hand ends a switch, and
-the application's exit then changes nothing. Switching pauses while the crash guard is tripped,
-never lets an unverified write through, and can be turned off with **Automatic switching**. It
-needs the GUI running in the tray: quitting it switches back first, but if it is killed, the
-application's profile stays applied. The rules are in `%APPDATA%\SpeedOfLight\app-rules.toml`.
+back to what they had before (stock, if that profile is gone or the GPUs had different ones).
+The tray's tooltip and the status line say what has switched. Applying a profile or returning to
+stock by hand ends a switch, and the application's exit then changes nothing, until the GUI next
+reconnects to the service, when it looks again from scratch. Switching pauses while the crash
+guard is tripped, never lets an unverified write through, and can be turned off with
+**Automatic switching**. Renaming a profile carries its rules along, and deleting it says which
+rules go with it. It needs the GUI running in the tray: quitting it switches back first, but if
+it is killed, the application's profile stays applied. The rules are in
+`%APPDATA%\SpeedOfLight\app-rules.toml`.
 
 To control a real GPU, install the service from an **elevated** terminal (or with the GUI's
 **Install the service**, which takes no service config or startup profile). Close Afterburner,
