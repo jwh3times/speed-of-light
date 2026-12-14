@@ -15,7 +15,7 @@ _Avoid_: frontend, app
 
 **GUI**:
 The optional, unelevated tray client for people who don't use the command line. It is a client
-like any other: closing it changes nothing the service is doing.
+like any other: closing its window changes nothing the service is doing.
 _Avoid_: app, frontend, tray app, dashboard (the dashboard is one of its screens)
 
 **Impostor**:
@@ -53,7 +53,8 @@ _Avoid_: boot profile, default profile
 
 **App rule**:
 An application, named by its executable's file name, paired with the **Profile** to apply while it
-runs. When the application exits, the GPUs go back to what was in effect before it started.
+runs. When the application exits, or the **GUI** quits while it runs, the GPUs go back to what was
+in effect before it started.
 _Avoid_: per-game profile, trigger
 
 **Service config**:

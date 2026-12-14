@@ -31,15 +31,15 @@
   why Rust. Update when a crate is added or its role changes (`Cargo.toml` members), or the
   service's process model, state folder or IPC transport does (`crates/sol-service/src/main.rs`,
   `host.rs`, `winsvc.rs`, `registration.rs`, `trust.rs`, `config.rs`, `startup_profile.rs`,
-  `crates/sol-ipc/`), or how the GUI reaches the service or the OS (`crates/sol-gui/src/platform.rs`,
-  `windows.rs`, `manager.rs`, `pipe.rs`).
+  `crates/sol-ipc/`), or how the GUI reaches the service or the OS, or what it does on its own
+  (`crates/sol-gui/src/platform.rs`, `windows.rs`, `manager.rs`, `pipe.rs`, `core.rs`, `apps.rs`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
   that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
   `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, and the unit tests in
   `crates/sol-service/src/registration.rs`, `trust.rs`, `winsvc.rs`, `config.rs` and
   `startup_profile.rs`, `crates/sol-ipc/src/identity.rs` and `pipe.rs`, the tests in
-  `crates/sol-cli/src/main.rs`, `crates/sol-gui/src/pipe.rs`, and `crates/sol-gui/tests/profiles.rs`
-  and `core.rs`).
+  `crates/sol-cli/src/main.rs`, `crates/sol-gui/src/pipe.rs` and `apps.rs`, and
+  `crates/sol-gui/tests/profiles.rs`, `core.rs` and `apps.rs`).
 - `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware
   reports) and how to add coverage. Update when a test layer, a fault in `sim::Faults` or a test
   command changes.
@@ -57,7 +57,9 @@
   rewrite.
 - `AGENTS.md`: guidance for every coding agent: what this is, commands, layout, the rules for every
   change, the area guides, the development flow and the agent skills. Update when a command, a crate,
-  a top-level folder (`assets/`) or a rule changes, or `.claude/settings.json` does. The `shared:`
+  a top-level folder (`assets/`) or a rule changes, when a crate gains, loses or renames a module or
+  test file its layout line names (`crates/*/src/`, `crates/*/tests/`) or a trait method that line
+  lists (`crates/sol-gui/src/platform.rs`), or when `.claude/settings.json` changes. The `shared:`
   blocks are written by `scripts/sync-agents.mjs`; never edit them here.
 - `CLAUDE.md`: imports `AGENTS.md` for Claude Code. `owner-only`.
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process
@@ -68,8 +70,10 @@
   tag rulesets do.
 - `docs/agents/dependabot.md`: what reviewing a Dependabot pull request takes here, read by the
   `dependabot` skill. Update when `.github/dependabot.yml`, a workflow's toolchain or install steps,
-  `rust-toolchain.toml` or the workspace's main dependencies change, or when a vendored library is
-  added, re-vendored or removed (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the
+  `rust-toolchain.toml` or the workspace's main dependencies change, when an existing dependency
+  gains a feature or a new use (the `features` lists in `Cargo.toml` and `crates/*/Cargo.toml`, such
+  as `sol-gui`'s `windows-sys`), or when a vendored library is added, re-vendored or removed
+  (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the
   `-text` rule in `.gitattributes`); `docs/adr/0005-the-gui-frontend-has-no-build-step.md` too
   when the vendoring policy itself changes.
 - `docs/agents/guard.md`: the commands `scripts/guard.mjs` denies or asks about here, and the

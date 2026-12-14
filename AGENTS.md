@@ -71,12 +71,12 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   editor's `fans`, the profile manager's `manager`, the history graphs' `history`, and the app
   rules' `apps`) is transport-free and tested in `tests/core.rs`, `tests/tuning.rs`,
   `tests/fan.rs`, `tests/profiles.rs`, `tests/history.rs` and `tests/apps.rs`. `platform` is the
-  per-OS module's trait (elevated commands, autostart, the profile folder, the running
-  executables, the installed startup profile's copy), which the tests fake and `windows`
-  implements; `pipe` is the Windows connector, `main.rs` the thin Tauri shell, and `ui/` the
-  no-build-step frontend (ADR 0005), which only presents. Its libraries are vendored in
-  `ui/vendor/`, each listed with its SHA-256 and licence in `manifest.json`, which
-  `scripts/check-vendored.mjs` checks.
+  per-OS module's trait (elevated commands, autostart, the profile folder, where the installed
+  and bundled `sol-service.exe` are, the running executables, the installed startup profile's
+  copy), which the tests fake and `windows` implements; `pipe` is the Windows connector, `main.rs`
+  the thin Tauri shell, and `ui/` the no-build-step frontend (ADR 0005), which only presents. Its
+  libraries are vendored in `ui/vendor/`, each listed with its SHA-256 and licence in
+  `manifest.json`, which `scripts/check-vendored.mjs` checks.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.

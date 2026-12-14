@@ -170,6 +170,10 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
 6. Profiles: *Create* opens the new profile in Tuning with the focus on its name. *Rename…* opens
    the name box, where Enter renames and Escape cancels, and either way the focus is back on that
    row's *Rename…*. After *Delete…* is confirmed, the focus is on the next profile's buttons.
+   App rules: Tab goes from *Automatic switching* (Space turns it on and off) to each rule's
+   Profile picker and *Remove*, then the Application box, *Browse for the application*, Profile
+   and *Add*. Enter in the Application box adds the rule and empties the box. After a rule's
+   profile is changed, the focus stays on that row's Profile picker.
 7. The dialogs (*Apply anyway*, applying to several GPUs, overwriting or renaming a hand-edited
    file, *Delete*, *Close* with unsaved changes, *Quit* with unsaved drafts): each opens with the
    focus on Cancel, Tab stays inside it, Escape cancels, and closing it puts the focus back on
@@ -177,7 +181,8 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
 8. The tray: Win+B, then the arrow keys to the icon (Enter opens the overflow if it's there).
    Enter opens the window, as a left click does, so close the window first to see it. Shift+F10
    (or the menu key) opens its menu, as a right click does. The arrow keys and Enter run *Open
-   Speed of Light*, *Apply profile ▸*, *Return to stock* and *Quit*.
+   Speed of Light*, *Apply profile ▸*, *Return to stock*, *Automatic switching* (a check item) and
+   *Quit*.
 9. The banners: Tab reaches *Install the service…* (don't press it), *Clear the crash guard* and
    the notice line's *Dismiss*.
 
