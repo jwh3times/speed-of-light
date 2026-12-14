@@ -163,6 +163,9 @@ impl<C: Connector> GuiCore<C> {
         {
             if view.guard.is_none() {
                 view.status_line = line.clone();
+            } else {
+                // The guard's own words stay first: they say what to do.
+                view.status_line += " Automatic switching is paused until it is cleared.";
             }
             view.tooltip = crate::view::with_second_line(&view.tooltip, line);
         }
@@ -702,12 +705,16 @@ impl<C: Connector> GuiCore<C> {
     /// `ApplyProfile` a click sends, never with `allow_unverified`, so the service's policy caps,
     /// compatibility matrix and crash guard check it like any other.
     pub async fn check_apps(&mut self) {
-        let rules = match self.rules.load() {
-            Ok(r) => r,
-            Err(why) => {
-                self.switcher.paused = Some(format!("Automatic switching is off: {why}"));
-                return;
-            }
+        if self.switcher.ended {
+            return;
+        }
+        // A rules file that doesn't read is as good as switching off, until it is fixed.
+        let (rules, off_because) = match self.rules.load() {
+            Ok(r) => (r, None),
+            Err(why) => (
+                AppRules { switching: false, ..AppRules::default() },
+                Some(format!("Automatic switching is off: {why}")),
+            ),
         };
         let exes = match self.platform.running_executables() {
             Ok(e) => e,
@@ -718,9 +725,9 @@ impl<C: Connector> GuiCore<C> {
             }
         };
         self.switcher.observe(&rules, &exes);
-        if !rules.switching {
-            self.switcher.paused = None;
-            self.switch_back().await;
+        // Off with nothing to switch back from: nothing to send.
+        if !rules.switching && self.switcher.switch.is_none() {
+            self.switcher.paused = off_because;
             return;
         }
         let devices = match self.request(&Request::Status).await {
@@ -743,6 +750,13 @@ impl<C: Connector> GuiCore<C> {
             }
         };
         self.switcher.paused = None;
+        // Turned off (or the file broke) during a switch: back, as an exit would.
+        if !rules.switching {
+            self.switcher.paused = off_because;
+            self.switch_back().await;
+            return;
+        }
+        self.switcher.connected(self.connections);
 
         // Is the switch still what the service has? A change on the same connection was made by
         // someone else, and stands. Across a new one (a reconnect, a service restart), the switch
@@ -755,7 +769,7 @@ impl<C: Connector> GuiCore<C> {
                     .any(|d| d.info.id == *id && d.active_profile.as_deref() == Some(s.profile.as_str()))
             });
             if s.connection == self.connections && !holds {
-                self.switcher.step_aside("the profile was changed by hand");
+                self.switcher.step_aside("the profile was changed by hand", self.connections);
             } else if holds {
                 s.connection = self.connections;
             } else {
@@ -895,8 +909,17 @@ impl<C: Connector> GuiCore<C> {
         Ok(self.profiles.load(&file.file)?.profile)
     }
 
+    /// A change by hand ends the switch, once the service has made it: one it refused changed
+    /// nothing, so the switch stands.
+    fn stepped_aside_for(&mut self, response: &Response, how: &str) {
+        if matches!(response, Response::Applied { .. }) {
+            self.switcher.step_aside(how, self.connections);
+        }
+    }
+
     /// Switch back before the GUI quits, so quitting leaves no application's profile applied.
     pub async fn end_switch(&mut self) {
+        self.switcher.ended = true;
         self.switch_back().await;
     }
 
@@ -1058,7 +1081,7 @@ impl<C: Connector> GuiCore<C> {
 
     async fn reset(&mut self, device: Option<DeviceId>) -> Result<(), String> {
         let response = self.request(&Request::Reset { device }).await.map_err(|why| why.title())?;
-        self.switcher.step_aside("you returned to stock by hand");
+        self.stepped_aside_for(&response, "you returned to stock by hand");
         let result = self.result(What::Reset, response);
         self.tuning.show(result);
         Ok(())
@@ -1127,7 +1150,7 @@ impl<C: Connector> GuiCore<C> {
     async fn send_apply(&mut self, profile: Profile) -> Result<(), String> {
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
         let response = self.request(&request).await.map_err(|why| why.title())?;
-        self.switcher.step_aside("you applied a profile by hand");
+        self.stepped_aside_for(&response, "you applied a profile by hand");
         let result = self.result(What::Apply(profile), response);
         self.tuning.show(result);
         Ok(())
@@ -1143,7 +1166,7 @@ impl<C: Connector> GuiCore<C> {
         narrowed.target.id = Some(device.clone());
         let request = Request::ApplyProfile { profile: narrowed.clone(), allow_unverified: true };
         let response = self.request(&request).await.map_err(|why| why.title())?;
-        self.switcher.step_aside("you applied a profile by hand");
+        self.stepped_aside_for(&response, "you applied a profile by hand");
         let again = self.result(What::Apply(narrowed), response);
         let mut result = self.tuning.result.take().ok_or("Nothing has been applied.")?;
         match again.error {

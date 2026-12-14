@@ -122,7 +122,7 @@ impl ManagerView {
                 Err(why) => AutostartView { on: false, note: Some(why.clone()) },
             },
             // The core fills it in from the rules file.
-            apps: AppsView { switching: true, rules: Vec::new(), problem: None, line: None },
+            apps: AppsView::default(),
         }
     }
 

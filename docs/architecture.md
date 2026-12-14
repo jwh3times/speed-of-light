@@ -81,9 +81,11 @@
     executables with the rules and switches with the same `ApplyProfile` a click sends, never
     with `allow_unverified`: to the most recent matched launch's profile, and back to what the
     service reported before the first switch once none is left (the installed startup profile's
-    own copy when that was it, which Users may read; stock when it can't be found). A change by
-    hand from any client, seen on the same connection, ends a switch; a tripped crash guard
-    pauses switching. Its tests drive it against the real `Service` on simulated GPUs over
+    own copy when that was it, which Users may read; stock when it can't be found). That copy is
+    the one file of the service's the GUI reads; otherwise it never does. A change by hand from
+    any client, seen on the same connection, ends a switch until a reconnect, which checks from
+    scratch; a tripped crash guard pauses switching, and turning switching off or a rules file
+    that doesn't read switches back. Its tests drive it against the real `Service` on simulated GPUs over
     in-memory streams served by `serve_connection`, with a temporary profile folder and a fake
     per-OS module.
   - **The per-OS module** (`platform`'s `Platform` trait; `windows` on Windows), everything

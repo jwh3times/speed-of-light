@@ -4,8 +4,8 @@
 
 - App rules: the tray GUI applies an application's profile when it starts and returns the GPUs to
   what they had when it exits, with a manual change always winning
-  ([ADR 0007](docs/adr/0007-the-gui-switches-profiles-for-applications.md)) (#19). It was in
-  *Next* here, but it is part of M3 in the PRD, and the PRD is right: M1 is about verified writes.
+  ([ADR 0007](docs/adr/0007-the-gui-switches-profiles-for-applications.md)) (#19). Hotkeys, the
+  other half of the PRD's PRO-4, are #130.
 
 ## Done (0.12.0, pre-alpha)
 
@@ -108,8 +108,6 @@
 
 ## Then: the things people actually install Afterburner for
 
-- [ ] Hotkeys: apply a profile, return to stock or turn automatic switching on and off from the
-      keyboard, the other half of PRO-4 (#130).
 - [ ] Frame metrics through PresentMon (FPS, frame time, 1 %/0.1 % lows) with no injection.
 - [ ] Overlay: RTSS shared-memory integration first, then a native non-injecting overlay for
       borderless games.

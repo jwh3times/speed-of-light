@@ -27,3 +27,8 @@ cost: nothing switches while the tray isn't running.
   applied, the same as a profile the user applied by hand.
 - A manual apply or reset by any client ends the current switch, and the application's exit then
   changes nothing, so the GUI never undoes a choice the user made.
+- Going back to the startup profile means sending it again, and the service keeps its own copy,
+  which the user's file of the same name may no longer match. So the GUI reads that copy,
+  `startup-profile.toml` in the service's state folder, which Users may read. This is the one
+  file of the service's the GUI reads, an exception to ADR 0004's "only through the documented
+  protocol". It only reads it, and what it sends back is an ordinary `ApplyProfile`.

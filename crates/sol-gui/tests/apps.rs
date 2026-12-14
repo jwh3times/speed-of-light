@@ -138,6 +138,15 @@ impl Setup {
         assert!(matches!(reply, Response::Applied { .. }), "{reply:?}");
     }
 
+    /// From now on the service refuses every apply, as it does when its config was rejected. The
+    /// GUI's connection stays up.
+    fn block_writes(&self) {
+        let mut svc = self.running.service.lock().unwrap();
+        let devices = self.running.gpus.iter().map(|g| Box::new(g.clone()) as Box<dyn GpuDevice>).collect();
+        let opts = ServiceOptions { config_rejected: Some("a test".into()), ..options(self.state.path()) };
+        *svc = Service::with_devices(devices, opts, CompatMatrix::default());
+    }
+
     /// The service stops gracefully and starts again, applying `startup` if given, while the GUI's
     /// connection is down.
     fn restart(&self, startup: Option<&str>) {
@@ -252,19 +261,58 @@ async fn applying_a_profile_or_returning_to_stock_by_hand_ends_the_switch_and_th
 }
 
 #[tokio::test]
-async fn a_change_by_hand_survives_a_reconnect_before_the_next_check() {
+async fn a_reconnect_checks_from_scratch_even_after_a_change_by_hand() {
     let mut s = Setup::new(1).await;
     s.rule(GAME, "gaming").await;
     s.launch(GAME).await;
-    assert_eq!(s.power(0), GAMING);
-
     s.gui.reset_all().await.unwrap();
-    // The service blinks before the GUI looks again: a new connection must not read the user's
-    // stock as a service restart that lost the switch.
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), STOCK, "on the same connection, the change by hand stands");
+
+    // Across a reconnect, nothing seen counts as a change by hand: the game still runs, so its
+    // profile is applied again.
     s.link.take_down(Unreachable::Stopped);
     s.link.bring_up();
     s.gui.check_apps().await;
-    assert_eq!(s.power(0), STOCK);
+    assert_eq!(s.power(0), GAMING);
+    assert_eq!(s.line().as_deref(), Some("stock → Cyberpunk2077.exe: gaming"));
+}
+
+#[tokio::test]
+async fn an_apply_by_hand_the_service_refuses_leaves_the_switch_in_place() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+
+    s.block_writes();
+    let _ = s.gui.apply_profile("bench.toml").await;
+    assert_eq!(
+        s.line().as_deref(),
+        Some("quiet → Cyberpunk2077.exe: gaming"),
+        "a refused apply changed nothing, so the switch stands"
+    );
+}
+
+#[tokio::test]
+async fn a_rule_that_cant_take_over_says_why_beside_the_switch_still_in_effect() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.rule(BENCHMARK, "bench").await;
+    s.launch(GAME).await;
+    s.launch(BENCHMARK).await;
+    assert_eq!(s.power(0), BENCH);
+
+    std::fs::remove_file(s.folder().join("gaming.toml")).unwrap();
+    s.exit(BENCHMARK).await;
+    assert_eq!(s.power(0), BENCH, "the GPUs stay as they are");
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Cyberpunk2077.exe wasn't switched to \"gaming\": there's no profile named \"gaming\" in your profile folder (still in effect: quiet → bench.exe: bench)"
+        )
+    );
 }
 
 #[tokio::test]
@@ -328,7 +376,12 @@ async fn switching_pauses_while_the_crash_guard_is_tripped_and_resumes_once_it_i
         )
     );
     let view = s.gui.poll().await;
-    assert!(view.status_line.starts_with("The crash guard tripped"), "the guard keeps the status line");
+    assert!(view.status_line.starts_with("The crash guard tripped"), "the guard comes first");
+    assert!(
+        view.status_line.ends_with(" Automatic switching is paused until it is cleared."),
+        "{}",
+        view.status_line
+    );
 
     s.gui.clear_guard().await.unwrap();
     s.gui.check_apps().await;
@@ -544,6 +597,46 @@ async fn quitting_during_a_switch_switches_back_first() {
     s.gui.end_switch().await;
     assert_eq!(s.power(0), QUIET);
     assert_eq!(s.line(), None);
+    // A check that runs between switching back and the exit, with the game still running.
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), QUIET, "nothing switches again on the way out");
+}
+
+#[tokio::test]
+async fn turning_switching_off_while_the_service_cant_be_reached_switches_back_once_it_can() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+
+    s.link.take_down(Unreachable::Stopped);
+    s.gui.set_switching(false).await.unwrap();
+    assert_eq!(s.power(0), GAMING, "nothing reached the service");
+    assert!(s.line().unwrap().starts_with("Automatic switching is waiting: "), "{:?}", s.line());
+
+    s.link.bring_up();
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), QUIET, "the switch wasn't forgotten while the service was away");
+}
+
+#[tokio::test]
+async fn a_rules_file_that_breaks_during_a_switch_switches_back() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+
+    let broken = std::fs::read_to_string(s.rules_path()).unwrap() + "colour = \"red\"\n";
+    std::fs::write(s.rules_path(), &broken).unwrap();
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), QUIET);
+    assert!(
+        s.line().unwrap().starts_with("Automatic switching is off: app-rules.toml can't be read: "),
+        "{:?}",
+        s.line()
+    );
+    assert_eq!(std::fs::read_to_string(s.rules_path()).unwrap(), broken);
 }
 
 #[tokio::test]

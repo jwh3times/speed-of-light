@@ -100,8 +100,11 @@ switch, a tripped crash guard pausing switching, no unverified write and no *app
 a rule whose profile is gone, a rules file that doesn't read and is never saved over, going
 back to stock when the earlier profile is gone or the GPUs had different ones, the startup
 profile coming back from the service's own copy, switching again after a service restart or a
-reconnect, an application already running, the *Automatic switching* toggle, quitting during
-a switch, and a rename or delete carrying the rules along. The rules file's own parsing has
+reconnect (which checks from scratch, even after a change by hand), an application already
+running, the *Automatic switching* toggle (also while the service can't be reached), a rules
+file breaking during a switch, an apply by hand the service refuses, a rule that can't take over
+from the switch in effect, quitting during a switch with nothing switching again on the way
+out, and a rename or delete carrying the rules along. The rules file's own parsing has
 unit tests in `crates/sol-gui/src/apps.rs`. All six files share `tests/common`. The Windows
 per-OS module's command-line quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows connector's choice of
 what to show for a pipe it couldn't open or refused has them in `crates/sol-gui/src/pipe.rs`. The

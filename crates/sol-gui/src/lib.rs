@@ -9,7 +9,9 @@
 //! by OS (`tests/profiles.rs`).
 //!
 //! The GUI is a client like any other (ADR 0004): it reaches the service only through the
-//! documented protocol, never runs a service of its own and never touches hardware.
+//! documented protocol, never runs a service of its own and never touches hardware. The one
+//! exception is reading the installed startup profile's copy, so the app rules can go back to it
+//! (ADR 0007).
 
 mod apps;
 mod connection;

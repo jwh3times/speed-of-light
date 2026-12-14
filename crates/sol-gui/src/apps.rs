@@ -138,6 +138,13 @@ pub struct AppsView {
     pub line: Option<String>,
 }
 
+/// Before anything is read: no rules, switching on, as with no file.
+impl Default for AppsView {
+    fn default() -> Self {
+        AppsView { switching: true, rules: Vec::new(), problem: None, line: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppRuleView {
     pub app: String,
@@ -209,8 +216,13 @@ pub(crate) struct Switcher {
     running: Vec<String>,
     pub switch: Option<Switch>,
     /// A change by hand ended the last switch: nothing switches again until another matched
-    /// application starts, or every one of them has exited.
+    /// application starts, every one of them has exited, or the GUI reconnects.
     quiet: bool,
+    /// The connection the change by hand was seen on. Across a new one, the GUI checks from
+    /// scratch: a change seen across a reconnect never counts as one by hand.
+    quiet_on: u64,
+    /// Quitting switched back: nothing switches again before the GUI exits.
+    pub ended: bool,
     /// Why switching isn't happening now: worked out again at every check.
     pub paused: Option<String>,
     /// The last thing worth telling about a switch that isn't in effect any more.
@@ -242,6 +254,13 @@ impl Switcher {
         }
     }
 
+    /// A new connection: a change by hand seen on an earlier one no longer stands.
+    pub fn connected(&mut self, connection: u64) {
+        if self.quiet_on != connection {
+            self.quiet = false;
+        }
+    }
+
     /// The rule that should hold the switch now: the most recent launch's, unless a change by
     /// hand is standing.
     pub fn wanted<'r>(&self, rules: &'r AppRules) -> Option<&'r AppRule> {
@@ -252,20 +271,26 @@ impl Switcher {
     }
 
     /// A change by hand ends the switch, and the application's exit then changes nothing.
-    pub fn step_aside(&mut self, how: &str) {
+    pub fn step_aside(&mut self, how: &str, connection: u64) {
         if let Some(s) = self.switch.take() {
             self.quiet = true;
+            self.quiet_on = connection;
             self.message =
                 Some(format!("Automatic switching stepped aside: {how}, so it stays when {} exits.", s.app));
         }
     }
 
-    /// What the status line and the tray tooltip say about switching.
+    /// What the status line and the tray tooltip say about switching. A message beside a switch
+    /// is newer than it (a rule that couldn't take over), so it comes first.
     pub fn line(&self) -> Option<String> {
-        self.paused
-            .clone()
-            .or_else(|| self.switch.as_ref().map(Switch::line))
-            .or_else(|| self.message.clone())
+        if let Some(p) = &self.paused {
+            return Some(p.clone());
+        }
+        match (&self.message, &self.switch) {
+            (Some(m), Some(s)) => Some(format!("{m} (still in effect: {})", s.line())),
+            (None, Some(s)) => Some(s.line()),
+            (m, None) => m.clone(),
+        }
     }
 
     pub fn holds(&self, app: &str) -> bool {

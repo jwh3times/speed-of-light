@@ -286,10 +286,9 @@ class AppRules extends HTMLElement {
     this.profile.replaceChildren(...names.map((n) => Object.assign(el("option", "", n), { value: n })));
     if (names.includes(chosen)) this.profile.value = chosen;
     this.add.disabled = names.length === 0 || a.problem !== null;
-    // The box empties once its rule is made.
-    if (document.activeElement !== this.app && a.rules.some((r) => r.app.toLowerCase() === this.app.value.trim().toLowerCase())) {
-      this.app.value = "";
-    }
+    // The box empties once its rule is made: the core said yes by listing one more.
+    if (this.ruleCount !== undefined && a.rules.length > this.ruleCount) this.app.value = "";
+    this.ruleCount = a.rules.length;
   }
 
   row(r, names) {

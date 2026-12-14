@@ -110,9 +110,16 @@ mod app {
         tuning: Mutex<Option<TuningView>>,
         /// The history graphs as the window last asked for them, for when a poll holds `core`.
         history: Mutex<Option<HistoryView>>,
-        /// The profiles the tray's *Apply profile* menu lists now, and whether its *Automatic
-        /// switching* is ticked, so it is rebuilt only when they change.
-        tray_menu: Mutex<Option<(Vec<TrayProfile>, bool)>>,
+        /// What the tray's menu shows now, so it is rebuilt only when that changes.
+        tray_menu: Mutex<Option<TrayMenu>>,
+    }
+
+    /// What the tray's menu shows that can change: the profiles *Apply profile* lists, and whether
+    /// *Automatic switching* is ticked.
+    #[derive(PartialEq)]
+    struct TrayMenu {
+        profiles: Vec<TrayProfile>,
+        switching: bool,
     }
 
     impl Gui {
@@ -440,29 +447,32 @@ mod app {
                 profiles: Vec::new(),
                 clear_offered: false,
                 autostart: AutostartView { on: false, note: None },
-                apps: AppsView { switching: true, rules: Vec::new(), problem: None, line: None },
+                apps: AppsView::default(),
             },
             notice: None,
         }
     }
 
     async fn refresh(app: &AppHandle, gui: &Gui) {
-        let (view, tuning, profiles) = {
+        let (view, tuning, shown) = {
             let mut core = gui.core.lock().await;
             let view = core.poll().await;
             let tuning = core.tuning();
             // From the same listing of the folder as the window's.
-            let menu = (tuning.manager.tray_profiles(), tuning.manager.apps.switching);
-            (view, tuning, menu)
+            let shown = TrayMenu {
+                profiles: tuning.manager.tray_profiles(),
+                switching: tuning.manager.apps.switching,
+            };
+            (view, tuning, shown)
         };
         if let Some(tray) = app.tray_by_id(TRAY) {
             let _ = tray.set_tooltip(Some(&view.tooltip));
             let mut listed = gui.tray_menu.lock().unwrap_or_else(|e| e.into_inner());
-            if listed.as_ref() != Some(&profiles)
-                && let Ok(menu) = tray_menu(app, &profiles.0, profiles.1)
+            if listed.as_ref() != Some(&shown)
+                && let Ok(menu) = tray_menu(app, &shown.profiles, shown.switching)
             {
                 let _ = tray.set_menu(Some(menu));
-                *listed = Some(profiles);
+                *listed = Some(shown);
             }
         }
         *gui.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(view);
