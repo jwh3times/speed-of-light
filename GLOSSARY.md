@@ -51,6 +51,11 @@ administrator-owned copy, taken when the service is installed or when an adminis
 never the user's own file; a console session reads the file it was given.
 _Avoid_: boot profile, default profile
 
+**App rule**:
+An application, named by its executable's file name, paired with the **Profile** to apply while it
+runs. When the application exits, the GPUs go back to what was in effect before it started.
+_Avoid_: per-game profile, trigger
+
 **Service config**:
 The administrator-owned settings the installed service runs with: its policy caps, whether it
 allows unverified writes, how often it ticks, its stability window and how much it logs. It is a

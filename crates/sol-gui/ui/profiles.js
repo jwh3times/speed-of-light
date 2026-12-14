@@ -58,7 +58,9 @@ class ProfileManager extends HTMLElement {
     this.autostartNote = el("p", "warning");
     auto.append(this.autostart, autoLabel);
 
-    this.append(create, createHint, this.empty, this.list, startup, auto, this.autostartNote);
+    this.apps = document.createElement("sol-app-rules");
+
+    this.append(create, createHint, this.empty, this.list, startup, auto, this.autostartNote, this.apps);
   }
 
   update(t) {
@@ -106,6 +108,7 @@ class ProfileManager extends HTMLElement {
     if (document.activeElement !== this.autostart) this.autostart.checked = m.autostart.on;
     this.autostartNote.hidden = m.autostart.note === null;
     setText(this.autostartNote, m.autostart.note ?? "");
+    this.apps.update(m.apps, m.profiles);
   }
 
   row(p, enabled) {
@@ -184,6 +187,143 @@ class ProfileManager extends HTMLElement {
 }
 
 /**
+ * App rules (#19): an application paired with the profile to apply while it runs. The core does
+ * the switching and says what it is doing; this only lists the rules and sends the changes.
+ */
+class AppRules extends HTMLElement {
+  connectedCallback() {
+    if (this.list) return;
+    this.setAttribute("role", "region");
+    this.setAttribute("aria-label", "App rules");
+    const heading = el("h3", "", "App rules");
+    const help = el(
+      "p",
+      "quiet",
+      "While Speed of Light runs in the tray, an application with a rule gets its profile when it starts, and the GPUs go back to what they had when it exits. Applying a profile or returning to stock by hand ends a switch. Nothing switches while the tray isn't running.",
+    );
+
+    const toggle = el("div", "set-row");
+    const toggleId = uniqueId("switching");
+    this.switching = el("input");
+    Object.assign(this.switching, { id: toggleId, type: "checkbox" });
+    this.switching.addEventListener("change", () => command(this, "set_switching", { on: this.switching.checked }));
+    const toggleLabel = el("label", "inline", "Automatic switching");
+    toggleLabel.htmlFor = toggleId;
+    toggle.append(this.switching, toggleLabel);
+
+    this.problem = el("p", "warning");
+    this.line = el("p", "quiet");
+    this.empty = el("p", "quiet", "No app rules yet.");
+    this.list = el("ul", "profiles");
+
+    // Add: an executable's name, typed, picked from those running now, or browsed for.
+    const add = el("div", "field");
+    const appId = uniqueId("app");
+    const appLabel = el("label", "", "Application");
+    appLabel.htmlFor = appId;
+    this.app = el("input");
+    const runningId = uniqueId("running");
+    Object.assign(this.app, { id: appId, type: "text", placeholder: "game.exe" });
+    this.app.setAttribute("list", runningId);
+    this.running = el("datalist");
+    this.running.id = runningId;
+    // The applications running now, offered as the box is used.
+    this.app.addEventListener("focus", async () => {
+      try {
+        const apps = await window.__TAURI__.core.invoke("running_apps");
+        this.running.replaceChildren(...apps.map((a) => Object.assign(el("option"), { value: a })));
+      } catch {
+        this.running.replaceChildren();
+      }
+    });
+    this.browse = el("input");
+    // The browser gives a file's name, never its folder: the name is all a rule keeps.
+    Object.assign(this.browse, { type: "file", accept: ".exe" });
+    this.browse.setAttribute("aria-label", "Browse for the application");
+    this.browse.addEventListener("change", () => {
+      if (this.browse.files.length > 0) this.app.value = this.browse.files[0].name;
+      this.browse.value = "";
+      this.app.focus();
+    });
+    const profileId = uniqueId("rule-profile");
+    const profileLabel = el("label", "", "Profile");
+    profileLabel.htmlFor = profileId;
+    this.profile = el("select");
+    this.profile.id = profileId;
+    this.add = button("Add", () =>
+      command(this, "add_app_rule", { exe: this.app.value, profile: this.profile.value }),
+    );
+    this.app.addEventListener("keydown", (e) => e.key === "Enter" && this.add.click());
+    add.append(appLabel, this.app, this.running, this.browse, profileLabel, this.profile, this.add);
+
+    this.append(heading, help, toggle, this.problem, this.line, this.empty, this.list, add);
+  }
+
+  update(a, profiles) {
+    if (document.activeElement !== this.switching) this.switching.checked = a.switching;
+    this.switching.disabled = a.problem !== null;
+    this.problem.hidden = a.problem === null;
+    setText(this.problem, a.problem ?? "");
+    this.line.hidden = a.line === null;
+    setText(this.line, a.line ?? "");
+    this.empty.hidden = a.rules.length > 0 || a.problem !== null;
+
+    const names = profiles.filter((p) => p.name !== null).map((p) => p.name);
+    const key = JSON.stringify([a.rules, names, a.problem]);
+    if (this.list.dataset.key === key) return;
+    this.list.dataset.key = key;
+    const focused = document.activeElement?.closest?.("li")?.dataset.app;
+    const focusedAction = document.activeElement?.dataset?.action;
+    this.list.replaceChildren(...a.rules.map((r) => this.row(r, names)));
+    if (focused !== undefined) {
+      [...this.list.children]
+        .find((li) => li.dataset.app === focused)
+        ?.querySelector(`[data-action="${focusedAction}"]`)
+        ?.focus();
+    }
+
+    const chosen = this.profile.value;
+    this.profile.replaceChildren(...names.map((n) => Object.assign(el("option", "", n), { value: n })));
+    if (names.includes(chosen)) this.profile.value = chosen;
+    this.add.disabled = names.length === 0 || a.problem !== null;
+    // The box empties once its rule is made: the core said yes by listing one more.
+    if (this.ruleCount !== undefined && a.rules.length > this.ruleCount) this.app.value = "";
+    this.ruleCount = a.rules.length;
+  }
+
+  row(r, names) {
+    const li = el("li", "profile");
+    li.dataset.app = r.app;
+    const headingId = uniqueId("rule");
+    li.setAttribute("role", "group");
+    li.setAttribute("aria-labelledby", headingId);
+    const head = el("p", "profile-head");
+    head.id = headingId;
+    head.append(el("strong", "", r.app));
+    if (r.active) head.append(el("span", "badge", "Switched now"));
+    li.append(head);
+    if (r.missing) li.append(el("p", "warning", `There's no profile named "${r.profile}" in your profile folder, so this rule can't switch.`));
+
+    const actions = el("div", "actions");
+    const id = uniqueId("rule-choice");
+    const label = el("label", "inline", "Profile");
+    label.htmlFor = id;
+    const choice = el("select");
+    choice.id = id;
+    choice.dataset.action = "profile";
+    const options = r.missing ? [r.profile, ...names] : names;
+    choice.replaceChildren(...options.map((n) => Object.assign(el("option", "", n), { value: n })));
+    choice.value = r.profile;
+    choice.addEventListener("change", () => command(this, "set_app_rule_profile", { exe: r.app, profile: choice.value }));
+    const remove = button("Remove", () => command(this, "remove_app_rule", { exe: r.app }));
+    remove.dataset.action = "remove";
+    actions.append(label, choice, remove);
+    li.append(actions);
+    return li;
+  }
+}
+
+/**
  * One line above every screen: an administrator prompt being waited on, what came of it, or why
  * a tray action didn't happen. The window has no pop-ups of its own; a screen reader hears it.
  */
@@ -209,5 +349,6 @@ class Notice extends HTMLElement {
   }
 }
 
+customElements.define("sol-app-rules", AppRules);
 customElements.define("sol-profile-manager", ProfileManager);
 customElements.define("sol-notice", Notice);

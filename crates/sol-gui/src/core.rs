@@ -1,5 +1,9 @@
 //! [`GuiCore`]: the connection, the poll and the latest snapshot, and the tuning panel's drafts.
 
+use crate::apps::{
+    AppRule, AppRuleView, AppRules, AppsView, Before, RULES_FILE, RulesFile, Switch, Switcher, app_name,
+    same_app,
+};
 use crate::connection::{Connector, Unreachable};
 use crate::fans::{self, FanMemory, FanModeChoice, FanTuningField};
 use crate::history::{History, HistoryView};
@@ -16,7 +20,7 @@ use sol_core::device::{ClockDomain, DeviceId};
 use sol_core::profile::{DeviceMatch, PowerSetting, Profile, SCHEMA_VERSION};
 use sol_core::tuner::ApplyReport;
 use sol_ipc::framing::Client;
-use sol_ipc::{DeviceStatus, PROTOCOL_VERSION, PolicyCaps, Request, Response};
+use sol_ipc::{DeviceStatus, PROTOCOL_VERSION, PolicyCaps, Request, Response, StartupProfileStatus};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
@@ -45,6 +49,11 @@ pub struct GuiCore<C: Connector> {
     /// Development only: *Install the service* installs one on this many simulated GPUs.
     install_simulation: Option<u32>,
     autostart: Result<bool, String>,
+    /// The app rules (#19), beside the profile folder.
+    rules: RulesFile,
+    switcher: Switcher,
+    /// How many connections the GUI has opened: a switch remembers the one it was applied over.
+    connections: u64,
 }
 
 impl<C: Connector + std::fmt::Debug> std::fmt::Debug for GuiCore<C> {
@@ -62,6 +71,8 @@ impl<C: Connector + std::fmt::Debug> std::fmt::Debug for GuiCore<C> {
             .field("notice", &self.notice)
             .field("install_simulation", &self.install_simulation)
             .field("autostart", &self.autostart)
+            .field("switcher", &self.switcher)
+            .field("connections", &self.connections)
             // The per-OS module holds nothing worth showing.
             .finish_non_exhaustive()
     }
@@ -78,7 +89,11 @@ impl<C: Connector> GuiCore<C> {
     /// `profiles` (the per-OS module's [`profile_folder`](Platform::profile_folder)) and asks
     /// `platform` for what differs by OS. The folder is made on the first save.
     pub fn new(connector: C, profiles: PathBuf, platform: Arc<dyn Platform>) -> Self {
+        let rules = profiles.parent().map_or_else(|| profiles.join(RULES_FILE), |p| p.join(RULES_FILE));
         GuiCore {
+            rules: RulesFile::new(rules),
+            switcher: Switcher::default(),
+            connections: 0,
             connector,
             connection: None,
             snapshot: None,
@@ -140,6 +155,20 @@ impl<C: Connector> GuiCore<C> {
             s.name_file(f.file);
         }
         self.keep_selection();
+        // What switching is doing: on the status line, unless the crash guard has it, and second in
+        // the tooltip, where Windows' length limit can't cut it off.
+        view.switching = self.switcher.line();
+        if let Some(line) = &view.switching
+            && view.controls_enabled
+        {
+            if view.guard.is_none() {
+                view.status_line = line.clone();
+            } else {
+                // The guard's own words stay first: they say what to do.
+                view.status_line += " Automatic switching is paused until it is cleared.";
+            }
+            view.tooltip = crate::view::with_second_line(&view.tooltip, line);
+        }
         view
     }
 
@@ -165,7 +194,8 @@ impl<C: Connector> GuiCore<C> {
     pub fn tuning(&self) -> TuningView {
         let files = self.profiles.list();
         let startup = self.snapshot.as_ref().map(|s| (&s.startup_profile, s.next_startup_profile.as_ref()));
-        let manager = ManagerView::build(files.clone(), startup, &self.autostart);
+        let mut manager = ManagerView::build(files.clone(), startup, &self.autostart);
+        manager.apps = self.apps_view(&files);
         TuningView::build(&self.tuning, self.devices(), &self.policy(), files, manager, self.notice.clone())
     }
 
@@ -478,7 +508,7 @@ impl<C: Connector> GuiCore<C> {
 
     fn rename_now(&mut self, file: &str, name: &str) -> Result<(), String> {
         let mut profile = self.profiles.load(file)?.profile;
-        profile.name = name.into();
+        let old = std::mem::replace(&mut profile.name, name.into());
         let to = ProfileStore::file_for(name);
         if to != file {
             self.profiles.rename(file, &to)?;
@@ -489,7 +519,34 @@ impl<C: Connector> GuiCore<C> {
             d.profile.name = name.into();
             d.saved = Some(profile.clone());
         }
-        Ok(())
+        self.rules_follow_rename(&old, name)
+    }
+
+    /// The app rules naming `old` name `new` from now on, and so does a switch that returns to it.
+    fn rules_follow_rename(&mut self, old: &str, new: &str) -> Result<(), String> {
+        if let Some(s) = &mut self.switcher.switch
+            && s.before == Before::Profile(old.into())
+        {
+            s.before = Before::Profile(new.into());
+        }
+        if !self.rules.load().is_ok_and(|r| r.rules.iter().any(|x| x.profile == old)) {
+            return Ok(());
+        }
+        self.edit_rules(|r| {
+            for x in r.rules.iter_mut().filter(|x| x.profile == old) {
+                x.profile = new.into();
+            }
+            Ok(())
+        })
+        .map_err(|why| format!("The profile was renamed, but its app rules weren't: {why}"))
+    }
+
+    /// The applications whose app rules name the profile in `file`.
+    fn rules_for_file(&self, file: &str) -> Vec<String> {
+        let (Ok(loaded), Ok(rules)) = (self.profiles.load(file), self.rules.load()) else {
+            return Vec::new();
+        };
+        rules.rules.into_iter().filter(|r| r.profile == loaded.profile.name).map(|r| r.app).collect()
     }
 
     /// Write `file`'s profile, named `name`, to that name's file, and leave `file` as it is: the
@@ -521,17 +578,28 @@ impl<C: Connector> GuiCore<C> {
         if !self.profiles.exists(file) {
             return Err(format!("{file} isn't in the profile folder any more."));
         }
-        self.tuning.question = Some(Question::Delete { file: file.into() });
+        let rules = self.rules_for_file(file);
+        self.tuning.question = Some(Question::Delete { file: file.into(), rules });
         Ok(())
     }
 
     fn delete_now(&mut self, file: &str) -> Result<(), String> {
+        let rules = self.rules_for_file(file);
+        let name = self.profiles.load(file).map(|l| l.profile.name);
         self.profiles.remove(file)?;
         for d in self.tuning.drafts_of(file) {
             d.file = None;
             d.saved = None;
         }
-        Ok(())
+        match name {
+            Ok(name) if !rules.is_empty() => self
+                .edit_rules(|r| {
+                    r.rules.retain(|x| x.profile != name);
+                    Ok(())
+                })
+                .map_err(|why| format!("The profile was deleted, but its app rules weren't removed: {why}")),
+            _ => Ok(()),
+        }
     }
 
     /// *Use at startup* (PRO-3): make the profile in `file` the one the service applies at every
@@ -629,6 +697,331 @@ impl<C: Connector> GuiCore<C> {
         set
     }
 
+    // App rules (#19, ADR 0007).
+
+    /// Compare the applications running now with the app rules, and switch: to the profile of the
+    /// most recent matched launch, or back to what was in effect before once none is left. The
+    /// shell calls it every [`APPS_INTERVAL`](crate::APPS_INTERVAL). Each switch is the same
+    /// `ApplyProfile` a click sends, never with `allow_unverified`, so the service's policy caps,
+    /// compatibility matrix and crash guard check it like any other.
+    pub async fn check_apps(&mut self) {
+        if self.switcher.ended {
+            return;
+        }
+        // A rules file that doesn't read is as good as switching off, until it is fixed.
+        let (rules, off_because) = match self.rules.load() {
+            Ok(r) => (r, None),
+            Err(why) => (
+                AppRules { switching: false, ..AppRules::default() },
+                Some(format!("Automatic switching is off: {why}")),
+            ),
+        };
+        let exes = match self.platform.running_executables() {
+            Ok(e) => e,
+            Err(why) => {
+                self.switcher.paused =
+                    Some(format!("Automatic switching can't see which applications are running: {why}"));
+                return;
+            }
+        };
+        self.switcher.observe(&rules, &exes);
+        // Off with nothing to switch back from: nothing to send.
+        if !rules.switching && self.switcher.switch.is_none() {
+            self.switcher.paused = off_because;
+            return;
+        }
+        let devices = match self.request(&Request::Status).await {
+            Ok(Response::Status { devices, guard: None, .. }) => devices,
+            Ok(Response::Status { guard: Some(g), .. }) => {
+                self.switcher.paused = Some(format!(
+                    "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
+                    g.profile
+                ));
+                return;
+            }
+            Ok(other) => {
+                self.switcher.paused =
+                    Some(format!("Automatic switching is waiting: {}", unexpected(&other)));
+                return;
+            }
+            Err(why) => {
+                self.switcher.paused = Some(format!("Automatic switching is waiting: {}", why.title()));
+                return;
+            }
+        };
+        self.switcher.paused = None;
+        // Turned off (or the file broke) during a switch: back, as an exit would.
+        if !rules.switching {
+            self.switcher.paused = off_because;
+            self.switch_back().await;
+            return;
+        }
+        self.switcher.connected(self.connections);
+
+        // Is the switch still what the service has? A change on the same connection was made by
+        // someone else, and stands. Across a new one (a reconnect, a service restart), the switch
+        // is applied again.
+        let mut again = false;
+        if let Some(s) = &mut self.switcher.switch {
+            let holds = s.devices.iter().all(|id| {
+                devices
+                    .iter()
+                    .any(|d| d.info.id == *id && d.active_profile.as_deref() == Some(s.profile.as_str()))
+            });
+            if s.connection == self.connections && !holds {
+                self.switcher.step_aside("the profile was changed by hand", self.connections);
+            } else if holds {
+                s.connection = self.connections;
+            } else {
+                again = true;
+            }
+        }
+
+        let wanted = self.switcher.wanted(&rules).cloned();
+        match (self.switcher.switch.clone(), wanted) {
+            (None, None) => {}
+            (None, Some(rule)) => self.switch_to(rule, None, &devices).await,
+            // Across a service restart, what it put back (its startup profile) is what the switch
+            // returns to.
+            (Some(_), Some(rule)) if again => self.switch_to(rule, None, &devices).await,
+            (Some(s), Some(rule)) if s.profile != rule.profile => {
+                self.switch_to(rule, Some(s.before), &devices).await;
+            }
+            (Some(_), Some(rule)) => {
+                if let Some(s) = &mut self.switcher.switch {
+                    s.app = rule.app;
+                }
+            }
+            (Some(_), None) => self.switch_back().await,
+        }
+    }
+
+    /// Apply `rule`'s profile. `before` is what a switch already in effect returns to; a first
+    /// switch notes it from what the service reports now.
+    async fn switch_to(&mut self, rule: AppRule, before: Option<Before>, devices: &[DeviceStatus]) {
+        let skipped = |why: String| format!("{} wasn't switched to \"{}\": {why}", rule.app, rule.profile);
+        let profile = match self.profile_named(&rule.profile) {
+            Ok(p) => p,
+            Err(why) => {
+                self.switcher.message = Some(skipped(why));
+                return;
+            }
+        };
+        let reached = matching(&profile, devices);
+        if reached.is_empty() {
+            self.switcher.message =
+                Some(skipped("it applies to none of the GPUs the service manages".into()));
+            return;
+        }
+        let before = before.unwrap_or_else(|| {
+            Before::of(&reached.iter().map(|d| d.active_profile.clone()).collect::<Vec<_>>())
+        });
+        let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
+        match self.request(&request).await {
+            Ok(Response::Applied { reports }) => {
+                let partial = !reports.iter().all(|r| r.items.iter().all(|i| i.outcome.is_success()));
+                self.switcher.message = None;
+                self.switcher.switch = Some(Switch {
+                    app: rule.app,
+                    profile: profile.name,
+                    before,
+                    devices: reports.into_iter().map(|r| r.device).collect(),
+                    connection: self.connections,
+                    partial,
+                });
+            }
+            Ok(Response::Error { message }) => self.switcher.message = Some(skipped(message)),
+            Ok(other) => self.switcher.message = Some(skipped(unexpected(&other))),
+            Err(why) => self.switcher.message = Some(skipped(why.title())),
+        }
+    }
+
+    /// End the switch in effect: apply the profile that was in effect before it, or return its
+    /// GPUs to stock when there was none, or when it can't be found.
+    async fn switch_back(&mut self) {
+        let Some(s) = self.switcher.switch.take() else { return };
+        let stock_because = match &s.before {
+            Before::Stock => None,
+            Before::Mixed => Some(
+                "the GPUs had different profiles before it, so there's no one profile to go back to".into(),
+            ),
+            Before::Profile(name) => match self.earlier_profile(name) {
+                Ok(profile) => {
+                    let request = Request::ApplyProfile { profile, allow_unverified: false };
+                    self.switcher.message = match self.request(&request).await {
+                        Ok(Response::Applied { .. }) => None,
+                        Ok(Response::Error { message }) => {
+                            Some(format!("\"{name}\" wasn't applied again after {}: {message}", s.app))
+                        }
+                        Ok(other) => Some(format!("\"{name}\" wasn't applied again: {}", unexpected(&other))),
+                        Err(why) => Some(format!("\"{name}\" wasn't applied again: {}", why.title())),
+                    };
+                    return;
+                }
+                Err(why) => Some(why),
+            },
+        };
+        let mut failed = None;
+        for id in &s.devices {
+            match self.request(&Request::Reset { device: Some(id.clone()) }).await {
+                Ok(Response::Applied { .. }) => {}
+                Ok(Response::Error { message }) => failed = Some(message),
+                Ok(other) => failed = Some(unexpected(&other)),
+                Err(why) => failed = Some(why.title()),
+            }
+        }
+        self.switcher.message = match (failed, stock_because) {
+            (Some(why), _) => Some(format!("The GPUs didn't return to stock after {}: {why}", s.app)),
+            (None, Some(why)) => Some(format!("Back to stock after {}: {why}.", s.app)),
+            (None, None) => None,
+        };
+    }
+
+    /// The profile named `name` to go back to: the installed startup profile's own copy when that
+    /// is the one, otherwise the one in the profile folder.
+    fn earlier_profile(&self, name: &str) -> Result<Profile, String> {
+        let startup = self.snapshot.as_ref().and_then(|s| match &s.startup_profile {
+            StartupProfileStatus::Pending { name }
+            | StartupProfileStatus::Applied { name, .. }
+            | StartupProfileStatus::Skipped { name, .. } => Some(name.as_str()),
+            StartupProfileStatus::None | StartupProfileStatus::Rejected { .. } => None,
+        });
+        if startup == Some(name)
+            && let Ok(Some(text)) = self.platform.installed_startup_profile()
+            && let Ok(p) = Profile::from_toml(&text)
+            && p.name == name
+        {
+            return Ok(p);
+        }
+        self.profile_named(name).map_err(|_| {
+            format!("\"{name}\", the profile in effect before, isn't in your profile folder any more")
+        })
+    }
+
+    /// The profile named `name` in the profile folder.
+    fn profile_named(&self, name: &str) -> Result<Profile, String> {
+        let file = self
+            .profiles
+            .list()
+            .into_iter()
+            .find(|f| f.name.as_deref() == Some(name))
+            .ok_or_else(|| format!("there's no profile named \"{name}\" in your profile folder"))?;
+        Ok(self.profiles.load(&file.file)?.profile)
+    }
+
+    /// A change by hand ends the switch, once the service has made it: one it refused changed
+    /// nothing, so the switch stands.
+    fn stepped_aside_for(&mut self, response: &Response, how: &str) {
+        if matches!(response, Response::Applied { .. }) {
+            self.switcher.step_aside(how, self.connections);
+        }
+    }
+
+    /// Switch back before the GUI quits, so quitting leaves no application's profile applied.
+    pub async fn end_switch(&mut self) {
+        self.switcher.ended = true;
+        self.switch_back().await;
+    }
+
+    /// *Automatic switching*: off ends the switch in effect; on switches at once for an
+    /// application already running. It is remembered in the rules file.
+    pub async fn set_switching(&mut self, on: bool) -> Result<(), String> {
+        self.edit_rules(|r| {
+            r.switching = on;
+            Ok(())
+        })?;
+        self.check_apps().await;
+        Ok(())
+    }
+
+    /// Add an app rule: while `app` runs, the profile named `profile` applies. `app` may be a path,
+    /// from a file browser: the rule keeps only its file name. One already running switches at once.
+    pub async fn add_app_rule(&mut self, app: &str, profile: &str) -> Result<(), String> {
+        let app = executable(app)?;
+        self.profile_named(profile).map_err(|why| format!("{why}."))?;
+        self.edit_rules(|r| {
+            if let Some(x) = r.rule_for(&app) {
+                return Err(format!("{} already has a rule: change its profile instead.", x.app));
+            }
+            r.rules.push(AppRule { app, profile: profile.into() });
+            Ok(())
+        })?;
+        self.check_apps().await;
+        Ok(())
+    }
+
+    /// Make `app`'s rule apply the profile named `profile`.
+    pub async fn set_app_rule_profile(&mut self, app: &str, profile: &str) -> Result<(), String> {
+        self.profile_named(profile).map_err(|why| format!("{why}."))?;
+        self.edit_rules(|r| {
+            let x =
+                r.rules.iter_mut().find(|x| same_app(&x.app, app)).ok_or(format!("{app} has no rule."))?;
+            x.profile = profile.into();
+            Ok(())
+        })?;
+        self.check_apps().await;
+        Ok(())
+    }
+
+    /// Remove `app`'s rule. A switch it holds ends.
+    pub async fn remove_app_rule(&mut self, app: &str) -> Result<(), String> {
+        self.edit_rules(|r| {
+            let before = r.rules.len();
+            r.rules.retain(|x| !same_app(&x.app, app));
+            if r.rules.len() == before {
+                return Err(format!("{app} has no rule."));
+            }
+            Ok(())
+        })?;
+        self.check_apps().await;
+        Ok(())
+    }
+
+    /// The executables running now, for *Add*: each once, sorted, without the ones that have a rule.
+    pub fn running_apps(&self) -> Result<Vec<String>, String> {
+        let rules = self.rules.load().unwrap_or_default();
+        let mut apps: Vec<String> = self
+            .platform
+            .running_executables()?
+            .into_iter()
+            .filter(|a| a.to_lowercase().ends_with(".exe") && rules.rule_for(a).is_none())
+            .collect();
+        apps.sort_by_key(|a| a.to_lowercase());
+        apps.dedup_by(|a, b| same_app(a, b));
+        Ok(apps)
+    }
+
+    /// Change the rules and save them. A file that can't be read is never saved over.
+    fn edit_rules(&self, edit: impl FnOnce(&mut AppRules) -> Result<(), String>) -> Result<(), String> {
+        let mut rules = self.rules.load().map_err(|why| {
+            format!("{why}. Fix or delete it first: the GUI doesn't save over a file it can't read.")
+        })?;
+        edit(&mut rules)?;
+        self.rules.save(&rules)
+    }
+
+    fn apps_view(&self, files: &[crate::store::ProfileFile]) -> AppsView {
+        let line = self.switcher.line();
+        match self.rules.load() {
+            Ok(r) => AppsView {
+                switching: r.switching,
+                rules: r
+                    .rules
+                    .into_iter()
+                    .map(|x| AppRuleView {
+                        missing: !files.iter().any(|f| f.name.as_deref() == Some(x.profile.as_str())),
+                        active: self.switcher.holds(&x.app),
+                        app: x.app,
+                        profile: x.profile,
+                    })
+                    .collect(),
+                problem: None,
+                line,
+            },
+            Err(why) => AppsView { switching: false, rules: Vec::new(), problem: Some(why), line },
+        }
+    }
+
     fn no_elevation_open(&self) -> Result<(), String> {
         if self.queued.is_some() || self.elevating {
             return Err("Answer the administrator prompt that's already open first.".into());
@@ -688,6 +1081,7 @@ impl<C: Connector> GuiCore<C> {
 
     async fn reset(&mut self, device: Option<DeviceId>) -> Result<(), String> {
         let response = self.request(&Request::Reset { device }).await.map_err(|why| why.title())?;
+        self.stepped_aside_for(&response, "you returned to stock by hand");
         let result = self.result(What::Reset, response);
         self.tuning.show(result);
         Ok(())
@@ -727,7 +1121,7 @@ impl<C: Connector> GuiCore<C> {
             (Question::RenameHandEdited { file, name }, Answer::SaveAsCopy) => {
                 self.copy_as(&file, &name)?;
             }
-            (Question::Delete { file }, Answer::Confirm) => self.delete_now(&file)?,
+            (Question::Delete { file, .. }, Answer::Confirm) => self.delete_now(&file)?,
             (Question::StartupOverCaps { file, name, .. }, Answer::Confirm) => {
                 self.no_elevation_open()?;
                 self.queue_startup(&file, name)?;
@@ -756,6 +1150,7 @@ impl<C: Connector> GuiCore<C> {
     async fn send_apply(&mut self, profile: Profile) -> Result<(), String> {
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
         let response = self.request(&request).await.map_err(|why| why.title())?;
+        self.stepped_aside_for(&response, "you applied a profile by hand");
         let result = self.result(What::Apply(profile), response);
         self.tuning.show(result);
         Ok(())
@@ -771,6 +1166,7 @@ impl<C: Connector> GuiCore<C> {
         narrowed.target.id = Some(device.clone());
         let request = Request::ApplyProfile { profile: narrowed.clone(), allow_unverified: true };
         let response = self.request(&request).await.map_err(|why| why.title())?;
+        self.stepped_aside_for(&response, "you applied a profile by hand");
         let again = self.result(What::Apply(narrowed), response);
         let mut result = self.tuning.result.take().ok_or("Nothing has been applied.")?;
         match again.error {
@@ -874,6 +1270,7 @@ impl<C: Connector> GuiCore<C> {
             }
         }
         let mut c = self.connect().await?;
+        self.connections += 1;
         let response =
             c.client.call(request).await.map_err(|e| Unreachable::Other { detail: e.to_string() })?;
         self.connection = Some(c);
@@ -898,6 +1295,15 @@ impl<C: Connector> GuiCore<C> {
             Err(e) => Err(Unreachable::Other { detail: e.to_string() }),
         }
     }
+}
+
+/// The executable an app rule names, from its file name or a path to it.
+fn executable(app: &str) -> Result<String, String> {
+    let app = app.trim();
+    let name = std::path::Path::new(app).file_name().and_then(|n| n.to_str()).unwrap_or(app);
+    // A Windows path on another OS isn't split by `Path`.
+    let name = name.rsplit(['\\', '/']).next().unwrap_or(name);
+    Ok(app_name(name)?.to_string())
 }
 
 fn unexpected(response: &Response) -> String {

@@ -31,6 +31,15 @@ pub trait Platform: Send + Sync {
 
     /// The service binary shipped beside the GUI, which *Install the service* runs.
     fn bundled_service(&self) -> Result<PathBuf, String>;
+
+    /// The executable file name of every running process, such as `game.exe`, for the app rules
+    /// (#19). It needs no rights: a standard account sees every process's name.
+    fn running_executables(&self) -> Result<Vec<String>, String>;
+
+    /// The text of the installed service's startup profile: its administrator-owned copy, which
+    /// users may read. `None` when none is stored. The GUI applies it again when a switch ends
+    /// and the startup profile was in effect before it.
+    fn installed_startup_profile(&self) -> Result<Option<String>, String>;
 }
 
 /// Why an elevated command didn't run.

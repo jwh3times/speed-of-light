@@ -9,16 +9,16 @@ and in the scheduled review. These facts apply to this repository only.
   `nvml-wrapper` binds NVIDIA's NVML (`sol-nvidia`); `windows-sys` covers the named pipe, its DACL
   and the clients' check of who owns it (`sol-ipc`), the process scan, the state folder's ACL
   and the elevation check (`sol-service`), and the message box `sol-gui` shows when it can't
-  start; `windows-service` registers and runs the Windows service; `tauri` (with `tray-icon`) and
+  start and its process snapshot for the app rules; `windows-service` registers and runs the Windows service; `tauri` (with `tray-icon`) and
   `tauri-plugin-single-instance` make the tray client's window, tray icon and single-instance
   handover, and the build dependency `tauri-build` embeds its frontend and icon (`sol-gui`, declared
   in `crates/sol-gui/Cargo.toml` rather than `[workspace.dependencies]`, Windows-only); `tokio`
   runs the service, its pipe and the GUI's poll; `clap` parses the command lines; `serde`,
-  `serde_json` and `toml` carry the IPC wire format, the profiles and the compiled-in compat
-  matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and `tracing-appender` the
-  installed service's log files; `proptest` and `tempfile` are test-only. `nvml-wrapper-sys` and
-  `libloading` are declared in `[workspace.dependencies]` for the backends to come, but no crate
-  uses them yet, so their bumps only move `Cargo.toml`.
+  `serde_json` and `toml` carry the IPC wire format, the profiles, the GUI's app rules and the
+  compiled-in compat matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and
+  `tracing-appender` the installed service's log files; `proptest` and `tempfile` are test-only.
+  `nvml-wrapper-sys` and `libloading` are declared in `[workspace.dependencies]` for the backends
+  to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the
   MSRV). Dependabot does not bump it.
 - **Node 26** (`.nvmrc`) runs the repository scripts, which have no dependencies and no

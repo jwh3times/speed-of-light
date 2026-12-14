@@ -55,8 +55,8 @@ pub(crate) enum Question {
     OverwriteHandEdited { file: String },
     /// Renaming `file` to `name` rewrites it, and it holds text the GUI wouldn't have written.
     RenameHandEdited { file: String, name: String },
-    /// Delete `file` from the profile folder.
-    Delete { file: String },
+    /// Delete `file` from the profile folder, and the app rules for `rules`, which name it.
+    Delete { file: String, rules: Vec<String> },
     /// Make the profile in `file`, named `name`, the startup profile, though the service will
     /// refuse `problems` at each start for the policy caps.
     StartupOverCaps { file: String, name: String, problems: Vec<String> },
@@ -618,10 +618,15 @@ impl QuestionView {
                     choice(Answer::Cancel, "Cancel"),
                 ],
             },
-            Question::Delete { file } => QuestionView {
+            Question::Delete { file, rules } => QuestionView {
                 title: format!("Delete {file}?"),
                 text: format!(
-                    "{file} is deleted from your profile folder. A GPU it was applied to keeps its settings, and a startup profile set from it stays set: the service keeps its own copy. If it's open in the tuning panel, it stays open there, unsaved."
+                    "{file} is deleted from your profile folder. A GPU it was applied to keeps its settings, and a startup profile set from it stays set: the service keeps its own copy. If it's open in the tuning panel, it stays open there, unsaved.{}",
+                    if rules.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" The app rules for {} apply it, so they're removed with it.", list(rules))
+                    }
                 ),
                 choices: vec![choice(Answer::Confirm, "Delete it"), choice(Answer::Cancel, "Cancel")],
             },

@@ -24,6 +24,7 @@ sol-ipc.workspace = true
 # GUI never runs a `Service` of its own.
 sol-service = { path = "../sol-service" }
 serde.workspace = true
+toml.workspace = true
 tokio.workspace = true
 
 # The window and the tray are Windows-only for now (#60): the GUI core and its tests build anywhere.
@@ -40,6 +41,7 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
 ] }
 
 [target.'cfg(windows)'.build-dependencies]

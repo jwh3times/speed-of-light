@@ -70,12 +70,12 @@ mod app {
     use sol_gui::pipe::PipeConnector;
     use sol_gui::windows::WindowsPlatform;
     use sol_gui::{
-        AfterAnswer, Answer, AutostartView, FanModeChoice, FanTuningField, GuiCore, HistoryView, ManagerView,
-        Platform, PowerUnit, TrayProfile, TuningView, View,
+        AfterAnswer, Answer, AppsView, AutostartView, FanModeChoice, FanTuningField, GuiCore, HistoryView,
+        ManagerView, Platform, PowerUnit, TrayProfile, TuningView, View,
     };
     use std::sync::{Arc, Mutex};
 
-    use tauri::menu::{Menu, MenuItem, Submenu};
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, Wry};
 
@@ -110,9 +110,16 @@ mod app {
         tuning: Mutex<Option<TuningView>>,
         /// The history graphs as the window last asked for them, for when a poll holds `core`.
         history: Mutex<Option<HistoryView>>,
-        /// The profiles the tray's *Apply profile* menu lists now, so it is rebuilt only when
-        /// they change.
-        tray_profiles: Mutex<Option<Vec<TrayProfile>>>,
+        /// What the tray's menu shows now, so it is rebuilt only when that changes.
+        tray_menu: Mutex<Option<TrayMenu>>,
+    }
+
+    /// What the tray's menu shows that can change: the profiles *Apply profile* lists, and whether
+    /// *Automatic switching* is ticked.
+    #[derive(PartialEq)]
+    struct TrayMenu {
+        profiles: Vec<TrayProfile>,
+        switching: bool,
     }
 
     impl Gui {
@@ -281,7 +288,7 @@ mod app {
     async fn answer(app: AppHandle, gui: State<'_, Shared>, answer: Answer) -> Tuned {
         let result = gui.core.lock().await.answer(answer).await;
         if result == Ok(AfterAnswer::Quit) {
-            app.exit(0);
+            quit(&app, &gui).await;
         }
         // *Use at startup anyway* queues the administrator prompt.
         elevate(&app, &gui);
@@ -328,6 +335,49 @@ mod app {
             Ok(())
         })
         .await
+    }
+
+    // App rules (#19).
+
+    /// Add an app rule. One for an application already running switches at once, and the
+    /// dashboard is polled so it shows it.
+    #[tauri::command]
+    async fn add_app_rule(app: AppHandle, gui: State<'_, Shared>, exe: String, profile: String) -> Tuned {
+        let result = gui.core.lock().await.add_app_rule(&exe, &profile).await;
+        refresh(&app, &gui).await;
+        result.map(|()| tuning_now(&gui))
+    }
+
+    #[tauri::command]
+    async fn set_app_rule_profile(
+        app: AppHandle,
+        gui: State<'_, Shared>,
+        exe: String,
+        profile: String,
+    ) -> Tuned {
+        let result = gui.core.lock().await.set_app_rule_profile(&exe, &profile).await;
+        refresh(&app, &gui).await;
+        result.map(|()| tuning_now(&gui))
+    }
+
+    #[tauri::command]
+    async fn remove_app_rule(app: AppHandle, gui: State<'_, Shared>, exe: String) -> Tuned {
+        let result = gui.core.lock().await.remove_app_rule(&exe).await;
+        refresh(&app, &gui).await;
+        result.map(|()| tuning_now(&gui))
+    }
+
+    #[tauri::command]
+    async fn set_switching(app: AppHandle, gui: State<'_, Shared>, on: bool) -> Tuned {
+        let result = gui.core.lock().await.set_switching(on).await;
+        refresh(&app, &gui).await;
+        result.map(|()| tuning_now(&gui))
+    }
+
+    /// The executables running now, for *Add*.
+    #[tauri::command]
+    async fn running_apps(gui: State<'_, Shared>) -> Result<Vec<String>, String> {
+        gui.core.lock().await.running_apps()
     }
 
     /// Apply a profile as it is saved. The dashboard is polled at once.
@@ -397,36 +447,41 @@ mod app {
                 profiles: Vec::new(),
                 clear_offered: false,
                 autostart: AutostartView { on: false, note: None },
+                apps: AppsView::default(),
             },
             notice: None,
         }
     }
 
     async fn refresh(app: &AppHandle, gui: &Gui) {
-        let (view, tuning, profiles) = {
+        let (view, tuning, shown) = {
             let mut core = gui.core.lock().await;
             let view = core.poll().await;
             let tuning = core.tuning();
             // From the same listing of the folder as the window's.
-            let profiles = tuning.manager.tray_profiles();
-            (view, tuning, profiles)
+            let shown = TrayMenu {
+                profiles: tuning.manager.tray_profiles(),
+                switching: tuning.manager.apps.switching,
+            };
+            (view, tuning, shown)
         };
         if let Some(tray) = app.tray_by_id(TRAY) {
             let _ = tray.set_tooltip(Some(&view.tooltip));
-            let mut listed = gui.tray_profiles.lock().unwrap_or_else(|e| e.into_inner());
-            if listed.as_ref() != Some(&profiles)
-                && let Ok(menu) = tray_menu(app, &profiles)
+            let mut listed = gui.tray_menu.lock().unwrap_or_else(|e| e.into_inner());
+            if listed.as_ref() != Some(&shown)
+                && let Ok(menu) = tray_menu(app, &shown.profiles, shown.switching)
             {
                 let _ = tray.set_menu(Some(menu));
-                *listed = Some(profiles);
+                *listed = Some(shown);
             }
         }
         *gui.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(view);
         gui.keep(tuning);
     }
 
-    /// The tray's menu: Open, *Apply profile ▸* with the saved profiles, Return to stock, Quit.
-    fn tray_menu(app: &AppHandle, profiles: &[TrayProfile]) -> tauri::Result<Menu<Wry>> {
+    /// The tray's menu: Open, *Apply profile ▸* with the saved profiles, Return to stock,
+    /// *Automatic switching* (ticked when on), Quit.
+    fn tray_menu(app: &AppHandle, profiles: &[TrayProfile], switching: bool) -> tauri::Result<Menu<Wry>> {
         let open = MenuItem::with_id(app, "open", "Open Speed of Light", true, None::<&str>)?;
         let apply = Submenu::with_id(app, "apply", "Apply profile", true)?;
         if profiles.is_empty() {
@@ -443,8 +498,46 @@ mod app {
             apply.append(&MenuItem::with_id(app, id, &p.name, true, None::<&str>)?)?;
         }
         let stock = MenuItem::with_id(app, "stock", "Return to stock", true, None::<&str>)?;
+        let switch =
+            CheckMenuItem::with_id(app, "switching", "Automatic switching", true, switching, None::<&str>)?;
         let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-        Menu::with_items(app, &[&open, &apply, &stock, &quit])
+        Menu::with_items(app, &[&open, &apply, &stock, &switch, &quit])
+    }
+
+    /// The tray's *Automatic switching*: turn it the other way. A rules file that can't be read
+    /// opens the window, which says why.
+    async fn tray_switching(app: AppHandle, gui: Shared) {
+        let failed = {
+            let mut core = gui.core.lock().await;
+            let on = core.tuning().manager.apps.switching;
+            core.set_switching(!on).await.is_err()
+        };
+        refresh(&app, &gui).await;
+        if failed {
+            open_window(&app);
+        }
+    }
+
+    /// Look at which applications run every [`sol_gui::APPS_INTERVAL`], for the app rules, from
+    /// start to quit.
+    async fn check_apps(gui: Shared) {
+        let mut tick = tokio::time::interval(sol_gui::APPS_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            gui.core.lock().await.check_apps().await;
+        }
+    }
+
+    /// How long quitting waits to switch back before it exits anyway.
+    const SWITCH_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// Quit: switch back first, so no application's profile stays applied, waiting at most
+    /// [`SWITCH_BACK_WAIT`]. Fans and settings otherwise carry on under the service.
+    async fn quit(app: &AppHandle, gui: &Gui) {
+        let _ =
+            tokio::time::timeout(SWITCH_BACK_WAIT, async { gui.core.lock().await.end_switch().await }).await;
+        app.exit(0);
     }
 
     /// The tray's *Apply profile*: no question unless the profile applies to several GPUs. One
@@ -486,10 +579,9 @@ mod app {
 
     /// The tray's Quit: at once, unless there are unsaved drafts, when the window asks first.
     async fn tray_quit(app: AppHandle, gui: Shared) {
-        let quit = gui.core.lock().await.request_quit();
-        if quit {
-            // Fans and settings carry on under the service.
-            app.exit(0);
+        let can_quit = gui.core.lock().await.request_quit();
+        if can_quit {
+            quit(&app, &gui).await;
             return;
         }
         let tuning = gui.core.lock().await.tuning();
@@ -527,7 +619,7 @@ mod app {
             latest: Mutex::new(None),
             tuning: Mutex::new(None),
             history: Mutex::new(None),
-            tray_profiles: Mutex::new(None),
+            tray_menu: Mutex::new(None),
         });
 
         let app = tauri::Builder::default()
@@ -571,10 +663,15 @@ mod app {
                 install_service,
                 set_autostart,
                 dismiss_notice,
+                add_app_rule,
+                set_app_rule_profile,
+                remove_app_rule,
+                set_switching,
+                running_apps,
             ])
             .setup(move |app| {
-                // The first poll fills in the saved profiles.
-                let menu = tray_menu(app.handle(), &[])?;
+                // The first poll fills in the saved profiles and the switching setting.
+                let menu = tray_menu(app.handle(), &[], true)?;
                 let shared = Arc::clone(&gui);
                 let mut tray = TrayIconBuilder::with_id(TRAY)
                     .tooltip("Speed of Light: connecting to the service")
@@ -587,6 +684,9 @@ mod app {
                         }
                         "quit" => {
                             tauri::async_runtime::spawn(tray_quit(app.clone(), Arc::clone(&shared)));
+                        }
+                        "switching" => {
+                            tauri::async_runtime::spawn(tray_switching(app.clone(), Arc::clone(&shared)));
                         }
                         id => {
                             if let Some(file) = id.strip_prefix(APPLY_PREFIX) {
@@ -615,6 +715,7 @@ mod app {
                 tray.build(app)?;
 
                 tauri::async_runtime::spawn(poll(app.handle().clone(), Arc::clone(&gui)));
+                tauri::async_runtime::spawn(check_apps(Arc::clone(&gui)));
                 if !cli.background {
                     open_window(app.handle());
                 }
