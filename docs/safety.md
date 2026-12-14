@@ -74,6 +74,20 @@ before they send anything ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned
 | An elevated server owns its pipe as Administrators, whatever the local default-owner policy | `pipe::server_sddl`, `win::owns_as_administrators` | `pipe::tests::an_elevated_server_owns_its_pipe_as_administrators_and_keeps_the_same_dacl`, `pipe::tests::a_server_owns_its_pipe_as_administrators_exactly_when_it_runs_elevated` (the first pins the explicit `O:BA`; the second checks a real pipe's owner end to end, but can't tell an explicit owner from a default one where the policy already makes it Administrators, and runs only one side of the rule per machine; the real LocalSystem service: [acceptance run](testing.md#service-acceptance-run-manual-elevated-simulated-gpus)) |
 | An impostor's own words are never shown; the user is told which process holds the pipe | `sol-cli` `open_error`, `sol-gui` `pipe::unreachable` and `Unreachable::Impostor` | `sol-cli` `tests::an_impostor_is_refused_in_its_own_words_alone`, `sol-gui` `pipe::tests::a_refused_server_is_shown_as_an_impostor_without_asking_windows_about_the_service`, `core::an_impostor_on_the_pipe_is_named_with_no_install_offered_and_the_gui_connects_once_it_is_gone` |
 
+## App rules
+
+The tray GUI switches to an application's profile while it runs
+([ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)). Each switch is an ordinary
+`ApplyProfile`, so the service checks it like any other write; these keep the switching itself
+from working against the user.
+
+| Invariant | Where | Guarded by |
+| --- | --- | --- |
+| A change by hand wins: applying a profile or returning to stock, from any client, ends the switch, and the application's exit then changes nothing | `GuiCore::check_apps`, `Switcher::step_aside` | `apps::applying_a_profile_or_returning_to_stock_by_hand_ends_the_switch_and_the_exit_changes_nothing`, `apps::a_change_another_client_makes_ends_the_switch_too`, `apps::a_change_by_hand_survives_a_reconnect_before_the_next_check` |
+| A tripped crash guard pauses switching until it is cleared, so a profile that just failed isn't applied again by a rule | `GuiCore::check_apps` | `apps::switching_pauses_while_the_crash_guard_is_tripped_and_resumes_once_it_is_cleared` |
+| An automatic switch never allows an unverified write, and never offers to apply one anyway | `GuiCore::switch_to` | `apps::an_automatic_switch_never_lets_an_unverified_write_through_and_says_it_was_partial` |
+| Quitting the tray switches back first, and a switch whose earlier profile can't be found goes to stock, never leaving an application's profile behind by accident | `GuiCore::end_switch`, `GuiCore::switch_back` | `apps::quitting_during_a_switch_switches_back_first`, `apps::the_gpus_go_back_to_stock_and_say_why_when_the_earlier_profile_is_gone`, `apps::gpus_with_different_profiles_before_the_switch_go_back_to_stock` |
+
 ## Known gaps
 
 These are tracked in ROADMAP.md, or in the issue named:
@@ -83,6 +97,9 @@ These are tracked in ROADMAP.md, or in the issue named:
   then 10 s for each later failure) and its startup takeover hands them back. A console
   `sol-service run` isn't restarted at all. The GPU's own firmware thermal protection
   (slowdown/shutdown) still applies throughout.
+- **A killed GUI during a switch.** If the tray GUI is killed or crashes while an app rule's
+  profile is applied, that profile stays until something else changes it, as a profile applied by
+  hand does. Quitting from the tray switches back first.
 - **GPU lost while running.** A driver update or reset under a running service isn't recovered
   yet (#32).
 - **Sleep and resume.** Nobody has checked yet whether power and clock settings survive sleep

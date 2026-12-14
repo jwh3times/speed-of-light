@@ -2,7 +2,7 @@
 //! autostart, `%APPDATA%` for the profile folder, and Windows command lines.
 
 use crate::platform::{NotRun, Platform};
-use sol_service::registration::{EXE_NAME, install_dir};
+use sol_service::registration::{EXE_NAME, STARTUP_PROFILE_FILE, install_dir, state_dir};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -219,6 +219,44 @@ impl Platform for WindowsPlatform {
             ));
         }
         Ok(beside)
+    }
+
+    fn running_executables(&self) -> Result<Vec<String>, String> {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        };
+        // SAFETY: no pointers in; the snapshot handle is closed below.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(format!("Windows wouldn't list the processes: {}", std::io::Error::last_os_error()));
+        }
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut names = Vec::new();
+        // SAFETY: `snapshot` is a valid process snapshot, and `entry` a PROCESSENTRY32W whose dwSize
+        // is set, as both calls require; each fills `entry` in place.
+        let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+        while more {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            names.push(String::from_utf16_lossy(&entry.szExeFile[..len]));
+            // SAFETY: as above.
+            more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+        }
+        // SAFETY: `snapshot` came from CreateToolhelp32Snapshot and is closed once.
+        unsafe { CloseHandle(snapshot) };
+        Ok(names)
+    }
+
+    fn installed_startup_profile(&self) -> Result<Option<String>, String> {
+        let program_data = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        let path = state_dir(&program_data).join(STARTUP_PROFILE_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("Can't read {}: {e}", path.display())),
+        }
     }
 }
 

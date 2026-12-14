@@ -143,15 +143,33 @@ pub struct Ran {
 
 /// A per-OS module that runs nothing: it records each elevated command and answers with the
 /// outcomes a test queued (exit code 0 when none is queued), and keeps the autostart entry in
-/// memory, off to begin with.
+/// memory, off to begin with. Its process list and installed startup profile are what a test
+/// puts there.
 #[derive(Debug, Default)]
 pub struct FakePlatform {
     ran: Mutex<Vec<Ran>>,
     outcomes: Mutex<VecDeque<Result<i32, NotRun>>>,
     autostart: Mutex<bool>,
+    processes: Mutex<Vec<String>>,
+    startup_copy: Mutex<Option<String>>,
 }
 
 impl FakePlatform {
+    /// `exe` starts running.
+    pub fn launch(&self, exe: &str) {
+        self.processes.lock().unwrap().push(exe.into());
+    }
+
+    /// Every process running `exe` exits.
+    pub fn exit(&self, exe: &str) {
+        self.processes.lock().unwrap().retain(|p| p != exe);
+    }
+
+    /// The installed service's stored startup profile reads as `text`.
+    pub fn set_startup_copy(&self, text: Option<&str>) {
+        *self.startup_copy.lock().unwrap() = text.map(Into::into);
+    }
+
     pub fn ran(&self) -> Vec<Ran> {
         self.ran.lock().unwrap().clone()
     }
@@ -195,6 +213,17 @@ impl Platform for FakePlatform {
 
     fn bundled_service(&self) -> Result<PathBuf, String> {
         Ok(PathBuf::from(BUNDLED_SERVICE))
+    }
+
+    fn running_executables(&self) -> Result<Vec<String>, String> {
+        // Windows' system processes are always there.
+        let mut all = vec!["System".to_string(), "explorer.exe".to_string()];
+        all.extend(self.processes.lock().unwrap().iter().cloned());
+        Ok(all)
+    }
+
+    fn installed_startup_profile(&self) -> Result<Option<String>, String> {
+        Ok(self.startup_copy.lock().unwrap().clone())
     }
 }
 

@@ -11,6 +11,7 @@
 //! The GUI is a client like any other (ADR 0004): it reaches the service only through the
 //! documented protocol, never runs a service of its own and never touches hardware.
 
+mod apps;
 mod connection;
 mod core;
 mod fans;
@@ -26,6 +27,7 @@ mod view;
 #[cfg(windows)]
 pub mod windows;
 
+pub use apps::{AppRuleView, AppsView};
 pub use connection::{Connector, Unreachable};
 pub use core::GuiCore;
 pub use fans::{
@@ -51,6 +53,11 @@ pub use view::{
 /// How often the GUI asks for `Status`: from start to quit, window open or not. It feeds the
 /// dashboard and the tray tooltip; nothing is streamed.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How often the GUI looks at which applications run, for the app rules (#19): a launch or an
+/// exit is switched for within this long. A process snapshot needs no rights, unlike process-start
+/// events (ADR 0007).
+pub const APPS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Where a Blocked result points: the hardware-report guide, which is how a driver and card
 /// combination gets verified in the compatibility matrix.

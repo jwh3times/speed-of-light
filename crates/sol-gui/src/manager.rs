@@ -3,6 +3,7 @@
 //! runs elevated: each of those actions is one command of `sol-service`, run through the per-OS
 //! module's administrator prompt ([`Platform::run_elevated`]).
 
+use crate::apps::AppsView;
 use crate::platform::{NotRun, Platform};
 use crate::store::ProfileFile;
 use serde::Serialize;
@@ -22,6 +23,8 @@ pub struct ManagerView {
     pub clear_offered: bool,
     /// Whether the GUI starts at login. Off unless the user turned it on.
     pub autostart: AutostartView,
+    /// The *App rules* section (#19).
+    pub apps: AppsView,
 }
 
 /// One file in the profile folder.
@@ -118,6 +121,8 @@ impl ManagerView {
                 Ok(on) => AutostartView { on: *on, note: None },
                 Err(why) => AutostartView { on: false, note: Some(why.clone()) },
             },
+            // The core fills it in from the rules file.
+            apps: AppsView { switching: true, rules: Vec::new(), problem: None, line: None },
         }
     }
 

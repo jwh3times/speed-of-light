@@ -73,9 +73,17 @@
     fall back to this start's startup profile in a console session, which reports no next
     start. A tray apply never replaces a question the window is asking, and tells the shell to
     open the window unless it applied in full. The dashboard's startup profile names the user's
-    file of the same name, matched by name only: the service applies the copy it took, and the
-    GUI never reads the service's files. It adds what the next start applies when that differs
-    from this start. Its tests drive it against the real `Service` on simulated GPUs over
+    file of the same name, matched by name only: the service applies the copy it took. It adds
+    what the next start applies when that differs from this start. The app rules (`apps`, #19,
+    [ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)) are in the core too: the
+    user's `app-rules.toml` beside the profile folder, strict and schema-versioned, pairs an
+    executable's file name with a profile name. Every 2 s the core compares the running
+    executables with the rules and switches with the same `ApplyProfile` a click sends, never
+    with `allow_unverified`: to the most recent matched launch's profile, and back to what the
+    service reported before the first switch once none is left (the installed startup profile's
+    own copy when that was it, which Users may read; stock when it can't be found). A change by
+    hand from any client, seen on the same connection, ends a switch; a tripped crash guard
+    pauses switching. Its tests drive it against the real `Service` on simulated GPUs over
     in-memory streams served by `serve_connection`, with a temporary profile folder and a fake
     per-OS module.
   - **The per-OS module** (`platform`'s `Platform` trait; `windows` on Windows), everything
@@ -83,8 +91,9 @@
     (UAC, `ShellExecuteEx` with `runas`, waited on for up to 5 minutes), the per-user autostart
     entry (the `SpeedOfLight` value under `HKCU\...\CurrentVersion\Run`, holding
     `"<sol-gui.exe>" --background`, read as on only when it starts this copy of the GUI), the
-    profile folder, and where the installed and the bundled `sol-service.exe` are. The GUI
-    never runs elevated. The three actions that need an administrator are each one
+    profile folder, where the installed and the bundled `sol-service.exe` are, the running
+    executables (a `CreateToolhelp32Snapshot` process snapshot, which needs no rights) and the
+    installed startup profile's text. The GUI never runs elevated. The three actions that need an administrator are each one
     `sol-service` command, which the core queues and the shell runs off the core's lock so the
     poll goes on while the prompt is open, one at a time:
     - *Use at startup* runs the installed, administrator-only copy
@@ -106,13 +115,15 @@
     the handshake with another protocol version gets nothing else. In every unreachable state
     the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
   - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
-    mode, its menu Open, *Apply profile* with each saved profile, rebuilt when the list changes,
-    Return to stock for every GPU, and Quit, which asks first while a draft is unsaved), one
+    mode, and second the app rules' switch when there is one; its menu Open, *Apply profile*
+    with each saved profile, rebuilt when the list changes, Return to stock for every GPU,
+    *Automatic switching*, and Quit, which asks first while a draft is unsaved and switches back
+    before it exits, waiting at most 2 s), one
     window, which `--background` (autostart's flag) doesn't open at start, single-instance
     handover, and the commands the window calls: `view`, `tuning` and `history` to read, and
     one per core method (`apply`, `reset`, `save`, `answer` and so on) that returns the panel's
-    new view. It polls `Status` once a second from start to quit, window open or not; nothing
-    is streamed. Each poll goes into the core's history (`history`): the last hour of every
+    new view. It polls `Status` once a second from start to quit, window open or not, and has
+    the core check the app rules every 2 s; nothing is streamed. Each poll goes into the core's history (`history`): the last hour of every
     GPU's readings, one slot per poll on a clock that only moves forward, in memory only, with a
     missing reading, a failed read or an unreachable poll kept as a gap. The window reads the
     latest views from the shell, so its polling never waits on the pipe. Closing the window
@@ -125,7 +136,8 @@
     announces only changes to the service's state, the crash guard and apply results, never
     the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
     last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in
-    words for a screen reader), Tuning and Profiles (`ui/profiles.js`), under a header that
+    words for a screen reader), Tuning and Profiles (`ui/profiles.js`, with the *App rules*
+    section), under a header that
     holds the GPU picker and Return to stock on all of them, with the core's notice line (an
     administrator prompt waited on, what came of it, or why a tray action didn't happen) above
     each; the core's questions are a modal dialog. The Tuning screen's fan-curve editor is a

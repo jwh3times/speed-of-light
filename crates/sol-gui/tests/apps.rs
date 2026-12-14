@@ -1,0 +1,616 @@
+//! App rules in the GUI core (#19, ADR 0007): switching to an application's profile when it starts
+//! and back when it exits, through the same requests a click sends. Against the real `Service` on
+//! simulated GPUs over in-memory streams, with a temporary profile folder and a fake per-OS module
+//! whose process list the tests edit. No hardware.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use sol_core::backend::GpuDevice;
+use sol_core::compat::CompatMatrix;
+use sol_core::profile::Profile;
+use sol_core::sim::SimulatedGpu;
+use sol_core::tuner::SafetyPolicy;
+use sol_core::units::Milliwatts;
+use sol_gui::{Answer, AppsView, GuiCore, Unreachable};
+use sol_ipc::{Request, Response};
+use sol_service::{Service, ServiceOptions, StartupProfile};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tempfile::TempDir;
+
+mod common;
+use common::*;
+
+/// A simulated GPU's power limit at stock, and under the profiles every setup saves.
+const STOCK: Milliwatts = Milliwatts(320_000);
+const GAMING: Milliwatts = Milliwatts(336_000);
+const BENCH: Milliwatts = Milliwatts(288_000);
+const QUIET: Milliwatts = Milliwatts(256_000);
+
+const GAME: &str = "Cyberpunk2077.exe";
+const BENCHMARK: &str = "bench.exe";
+
+/// A profile setting the power limit to `percent` of stock on every GPU.
+fn power_profile(name: &str, percent: u32) -> String {
+    format!("schema = 1\nname = \"{name}\"\n\n[power]\npercent = {percent}\n")
+}
+
+fn parsed(text: &str) -> Profile {
+    Profile::from_toml(text).unwrap()
+}
+
+struct Setup {
+    running: Running,
+    gui: GuiCore<Duplex>,
+    link: Duplex,
+    platform: Arc<FakePlatform>,
+    root: TempDir,
+    state: TempDir,
+}
+
+impl Setup {
+    /// `gpus` simulated GPUs, the profiles `gaming` (105 %), `bench` (90 %) and `quiet` (80 %)
+    /// saved, and a GUI that has polled once. No rules yet.
+    async fn new(gpus: usize) -> Setup {
+        Setup::with(|dir| Running::new(dir, gpus)).await
+    }
+
+    async fn with(running: impl FnOnce(&Path) -> Running) -> Setup {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let running = running(state.path());
+        running.run(1);
+        let platform = Arc::new(FakePlatform::default());
+        let (gui, link) = gui_with_platform(&running, &root.path().join("profiles"), Arc::clone(&platform));
+        let mut s = Setup { running, gui, link, platform, root, state };
+        s.save("gaming", &power_profile("gaming", 105));
+        s.save("bench", &power_profile("bench", 90));
+        s.save("quiet", &power_profile("quiet", 80));
+        s.gui.poll().await;
+        s
+    }
+
+    fn gpu(&self, i: usize) -> &SimulatedGpu {
+        &self.running.gpus[i]
+    }
+
+    fn power(&self, i: usize) -> Milliwatts {
+        self.gpu(i).tuning_state().unwrap().power_limit.unwrap()
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.root.path().join("profiles")
+    }
+
+    fn rules_path(&self) -> PathBuf {
+        self.root.path().join("app-rules.toml")
+    }
+
+    fn save(&self, name: &str, text: &str) {
+        std::fs::create_dir_all(self.folder()).unwrap();
+        std::fs::write(self.folder().join(format!("{name}.toml")), text).unwrap();
+    }
+
+    fn remove(&self, name: &str) {
+        std::fs::remove_file(self.folder().join(format!("{name}.toml"))).unwrap();
+    }
+
+    fn apps(&self) -> AppsView {
+        self.gui.tuning().manager.apps
+    }
+
+    fn line(&self) -> Option<String> {
+        self.apps().line
+    }
+
+    async fn rule(&mut self, app: &str, profile: &str) {
+        self.gui.add_app_rule(app, profile).await.unwrap();
+    }
+
+    async fn launch(&mut self, exe: &str) {
+        self.platform.launch(exe);
+        self.gui.check_apps().await;
+    }
+
+    async fn exit(&mut self, exe: &str) {
+        self.platform.exit(exe);
+        self.gui.check_apps().await;
+    }
+
+    /// The profile the service says is active on each GPU.
+    fn active(&self) -> Vec<Option<String>> {
+        match self.running.service.lock().unwrap().handle(Request::Status) {
+            Response::Status { devices, .. } => devices.into_iter().map(|d| d.active_profile).collect(),
+            other => panic!("unexpected reply {other:?}"),
+        }
+    }
+
+    /// Another client applies the saved profile `name` (as `sol apply` would), straight to the
+    /// service.
+    fn applied_elsewhere(&self, name: &str) {
+        let text = std::fs::read_to_string(self.folder().join(format!("{name}.toml"))).unwrap();
+        let reply = self
+            .running
+            .service
+            .lock()
+            .unwrap()
+            .handle(Request::ApplyProfile { profile: parsed(&text), allow_unverified: false });
+        assert!(matches!(reply, Response::Applied { .. }), "{reply:?}");
+    }
+
+    /// The service stops gracefully and starts again, applying `startup` if given, while the GUI's
+    /// connection is down.
+    fn restart(&self, startup: Option<&str>) {
+        self.link.take_down(Unreachable::Stopped);
+        let mut svc = self.running.service.lock().unwrap();
+        svc.shutdown();
+        let devices = self.running.gpus.iter().map(|g| Box::new(g.clone()) as Box<dyn GpuDevice>).collect();
+        let startup_profile = startup.map(|n| {
+            let text = std::fs::read_to_string(self.folder().join(format!("{n}.toml"))).unwrap();
+            StartupProfile::Trusted(parsed(&text))
+        });
+        let opts = ServiceOptions { startup_profile, ..options(self.state.path()) };
+        *svc = Service::with_devices(devices, opts, CompatMatrix::default());
+        svc.startup().unwrap();
+        drop(svc);
+        self.link.bring_up();
+    }
+}
+
+#[tokio::test]
+async fn an_applications_profile_is_applied_while_it_runs_and_the_earlier_one_comes_back_when_it_exits() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    assert_eq!(s.power(0), QUIET, "nothing switches before the game starts");
+
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+    assert_eq!(s.active(), [Some("gaming".to_string())]);
+    assert_eq!(s.line().as_deref(), Some("quiet → Cyberpunk2077.exe: gaming"));
+    assert!(s.apps().rules[0].active);
+    let view = s.gui.poll().await;
+    assert_eq!(view.switching.as_deref(), Some("quiet → Cyberpunk2077.exe: gaming"));
+    assert_eq!(view.status_line, "quiet → Cyberpunk2077.exe: gaming");
+    assert!(
+        view.tooltip.starts_with("Speed of Light\nquiet → Cyberpunk2077.exe: gaming\n"),
+        "{}",
+        view.tooltip
+    );
+
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), QUIET);
+    assert_eq!(s.active(), [Some("quiet".to_string())]);
+    assert_eq!(s.line(), None);
+    assert_eq!(s.gui.poll().await.status_line, "Connected to the service.");
+}
+
+#[tokio::test]
+async fn a_rule_matches_the_executable_whatever_the_case_of_its_name() {
+    let mut s = Setup::new(1).await;
+    s.rule("cyberpunk2077.EXE", "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
+async fn the_most_recent_launch_wins_and_an_exit_falls_back_to_the_application_still_running() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.rule(BENCHMARK, "bench").await;
+
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+    s.launch(BENCHMARK).await;
+    assert_eq!(s.power(0), BENCH);
+    assert_eq!(s.line().as_deref(), Some("quiet → bench.exe: bench"));
+
+    s.exit(BENCHMARK).await;
+    assert_eq!(s.power(0), GAMING);
+    assert_eq!(s.line().as_deref(), Some("quiet → Cyberpunk2077.exe: gaming"));
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), QUIET);
+}
+
+#[tokio::test]
+async fn applying_a_profile_or_returning_to_stock_by_hand_ends_the_switch_and_the_exit_changes_nothing() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+
+    s.gui.apply_profile("bench.toml").await.unwrap();
+    assert_eq!(s.power(0), BENCH);
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Automatic switching stepped aside: you applied a profile by hand, so it stays when Cyberpunk2077.exe exits."
+        )
+    );
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), BENCH, "the game still runs, and the choice by hand stands");
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), BENCH);
+
+    // The next launch switches again, and returning to stock by hand ends that switch too.
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+    assert_eq!(s.line().as_deref(), Some("bench → Cyberpunk2077.exe: gaming"));
+    s.gui.reset_all().await.unwrap();
+    assert_eq!(s.power(0), STOCK);
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Automatic switching stepped aside: you returned to stock by hand, so it stays when Cyberpunk2077.exe exits."
+        )
+    );
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    assert_eq!(s.active(), [None]);
+}
+
+#[tokio::test]
+async fn a_change_by_hand_survives_a_reconnect_before_the_next_check() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+
+    s.gui.reset_all().await.unwrap();
+    // The service blinks before the GUI looks again: a new connection must not read the user's
+    // stock as a service restart that lost the switch.
+    s.link.take_down(Unreachable::Stopped);
+    s.link.bring_up();
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), STOCK);
+}
+
+#[tokio::test]
+async fn another_matched_application_starting_after_a_change_by_hand_switches_again() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.rule(BENCHMARK, "bench").await;
+    s.launch(GAME).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), QUIET, "the choice by hand stands while the game runs");
+
+    s.launch(BENCHMARK).await;
+    assert_eq!(s.power(0), BENCH);
+    assert_eq!(s.line().as_deref(), Some("quiet → bench.exe: bench"));
+}
+
+#[tokio::test]
+async fn a_change_another_client_makes_ends_the_switch_too() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+
+    s.applied_elsewhere("bench");
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), BENCH);
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Automatic switching stepped aside: the profile was changed by hand, so it stays when Cyberpunk2077.exe exits."
+        )
+    );
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), BENCH);
+}
+
+/// A service that applied `gaming` and then "crashed" inside the stability window: its crash guard
+/// tripped at this start.
+fn after_gaming_crashed(dir: &Path) -> Running {
+    let first = Running::new(dir, 1);
+    let reply = first.service.lock().unwrap().handle(Request::ApplyProfile {
+        profile: parsed(&power_profile("gaming", 105)),
+        allow_unverified: false,
+    });
+    assert!(matches!(reply, Response::Applied { .. }), "{reply:?}");
+    drop(first);
+    Running::new(dir, 1)
+}
+
+#[tokio::test]
+async fn switching_pauses_while_the_crash_guard_is_tripped_and_resumes_once_it_is_cleared() {
+    let mut s = Setup::with(after_gaming_crashed).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Automatic switching is paused: the crash guard tripped on \"gaming\". Clear it to switch again."
+        )
+    );
+    let view = s.gui.poll().await;
+    assert!(view.status_line.starts_with("The crash guard tripped"), "the guard keeps the status line");
+
+    s.gui.clear_guard().await.unwrap();
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
+async fn an_automatic_switch_never_lets_an_unverified_write_through_and_says_it_was_partial() {
+    let mut s =
+        Setup::with(|dir| Running::with_policy(dir, 1, SafetyPolicy::default(), CompatMatrix::default()))
+            .await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), STOCK, "the driver isn't in the compatibility matrix");
+    assert_eq!(s.line().as_deref(), Some("stock → Cyberpunk2077.exe: gaming (partly applied)"));
+    let tuning = s.gui.tuning();
+    assert_eq!(tuning.question, None, "no apply-anyway question");
+    assert_eq!(tuning.result, None, "nothing offers to apply it anyway");
+}
+
+#[tokio::test]
+async fn a_rule_whose_profile_is_gone_switches_nothing_and_says_why() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.remove("gaming");
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Cyberpunk2077.exe wasn't switched to \"gaming\": there's no profile named \"gaming\" in your profile folder"
+        )
+    );
+    assert!(s.apps().rules[0].missing);
+}
+
+#[tokio::test]
+async fn a_rules_file_that_doesnt_read_turns_switching_off_and_is_never_saved_over() {
+    let mut s = Setup::new(1).await;
+    let broken =
+        "schema = 1\n[[rule]]\napp = \"Cyberpunk2077.exe\"\nprofile = \"gaming\"\ncolour = \"red\"\n";
+    std::fs::write(s.rules_path(), broken).unwrap();
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    let apps = s.apps();
+    assert!(!apps.switching);
+    assert!(apps.problem.as_deref().unwrap().starts_with("app-rules.toml can't be read: "), "{apps:?}");
+    assert!(
+        apps.line
+            .as_deref()
+            .unwrap()
+            .starts_with("Automatic switching is off: app-rules.toml can't be read: ")
+    );
+
+    let why = s.gui.add_app_rule(BENCHMARK, "bench").await.unwrap_err();
+    assert!(
+        why.ends_with("Fix or delete it first: the GUI doesn't save over a file it can't read."),
+        "{why}"
+    );
+    assert!(s.gui.set_switching(false).await.is_err());
+    assert_eq!(std::fs::read_to_string(s.rules_path()).unwrap(), broken);
+}
+
+#[tokio::test]
+async fn with_no_profile_before_the_switch_the_gpus_return_to_stock() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.line().as_deref(), Some("stock → Cyberpunk2077.exe: gaming"));
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    assert_eq!(s.active(), [None]);
+    assert_eq!(s.line(), None);
+}
+
+#[tokio::test]
+async fn the_gpus_go_back_to_stock_and_say_why_when_the_earlier_profile_is_gone() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    s.remove("quiet");
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Back to stock after Cyberpunk2077.exe: \"quiet\", the profile in effect before, isn't in your profile folder any more."
+        )
+    );
+}
+
+#[tokio::test]
+async fn gpus_with_different_profiles_before_the_switch_go_back_to_stock() {
+    let mut s = Setup::new(2).await;
+    s.save("quiet0", "schema = 1\nname = \"quiet0\"\n\n[target]\nid = \"sim:0\"\n\n[power]\npercent = 80\n");
+    s.save("bench1", "schema = 1\nname = \"bench1\"\n\n[target]\nid = \"sim:1\"\n\n[power]\npercent = 90\n");
+    s.applied_elsewhere("quiet0");
+    s.applied_elsewhere("bench1");
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!((s.power(0), s.power(1)), (GAMING, GAMING));
+    assert_eq!(s.line().as_deref(), Some("mixed profiles → Cyberpunk2077.exe: gaming"));
+
+    s.exit(GAME).await;
+    assert_eq!((s.power(0), s.power(1)), (STOCK, STOCK));
+    assert_eq!(
+        s.line().as_deref(),
+        Some(
+            "Back to stock after Cyberpunk2077.exe: the GPUs had different profiles before it, so there's no one profile to go back to."
+        )
+    );
+}
+
+#[tokio::test]
+async fn the_startup_profile_comes_back_from_the_services_own_copy() {
+    let mut s = Setup::new(1).await;
+    s.restart(Some("quiet"));
+    s.platform.set_startup_copy(Some(&power_profile("quiet", 80)));
+    // Only the service's copy has it now.
+    s.remove("quiet");
+    s.gui.poll().await;
+    assert_eq!(s.power(0), QUIET);
+
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), QUIET);
+    assert_eq!(s.active(), [Some("quiet".to_string())]);
+    assert_eq!(s.line(), None);
+}
+
+#[tokio::test]
+async fn after_the_service_restarts_the_running_applications_profile_is_applied_again() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+
+    // The restarted service applies its startup profile.
+    s.restart(Some("bench"));
+    assert_eq!(s.power(0), BENCH);
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), GAMING, "a restart isn't a change by hand");
+    assert_eq!(s.line().as_deref(), Some("bench → Cyberpunk2077.exe: gaming"));
+
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), BENCH);
+}
+
+#[tokio::test]
+async fn nothing_switches_while_the_service_cant_be_reached_and_it_catches_up_on_reconnect() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.link.take_down(Unreachable::Stopped);
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    assert!(s.line().unwrap().starts_with("Automatic switching is waiting: "), "{:?}", s.line());
+
+    s.link.bring_up();
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), GAMING);
+    // A reconnect that finds the switch still in place changes nothing.
+    s.link.take_down(Unreachable::Stopped);
+    s.link.bring_up();
+    s.gui.check_apps().await;
+    assert_eq!(s.line().as_deref(), Some("stock → Cyberpunk2077.exe: gaming"));
+    s.exit(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+}
+
+#[tokio::test]
+async fn an_application_already_running_is_switched_for_as_soon_as_its_rule_is_added_or_the_gui_looks() {
+    let mut s = Setup::new(1).await;
+    s.platform.launch(GAME);
+    s.rule(GAME, "gaming").await;
+    assert_eq!(s.power(0), GAMING, "switched as the rule was added");
+
+    // A GUI started after the game, with the rule already saved.
+    s.platform.launch(BENCHMARK);
+    std::fs::write(s.rules_path(), "schema = 1\n\n[[rule]]\napp = \"bench.exe\"\nprofile = \"bench\"\n")
+        .unwrap();
+    let (mut fresh, _link) = gui_with_platform(&s.running, &s.folder(), Arc::clone(&s.platform));
+    fresh.check_apps().await;
+    assert_eq!(s.power(0), BENCH);
+}
+
+#[tokio::test]
+async fn turning_switching_off_returns_to_the_earlier_profile_and_on_switches_again_and_it_is_remembered() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+
+    s.gui.set_switching(false).await.unwrap();
+    assert_eq!(s.power(0), QUIET);
+    assert!(!s.apps().switching);
+    assert!(std::fs::read_to_string(s.rules_path()).unwrap().contains("switching = false"));
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), QUIET, "off stays off");
+
+    s.gui.set_switching(true).await.unwrap();
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
+async fn quitting_during_a_switch_switches_back_first() {
+    let mut s = Setup::new(1).await;
+    s.gui.apply_profile("quiet.toml").await.unwrap();
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    s.gui.end_switch().await;
+    assert_eq!(s.power(0), QUIET);
+    assert_eq!(s.line(), None);
+}
+
+#[tokio::test]
+async fn removing_a_rule_ends_its_switch_and_changing_its_profile_switches_at_once() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    s.gui.set_app_rule_profile(GAME, "bench").await.unwrap();
+    assert_eq!(s.power(0), BENCH);
+    assert_eq!(s.apps().rules[0].profile, "bench");
+    s.gui.remove_app_rule("cyberpunk2077.exe").await.unwrap();
+    assert_eq!(s.power(0), STOCK);
+    assert!(s.apps().rules.is_empty());
+}
+
+#[tokio::test]
+async fn adding_a_rule_needs_a_saved_profile_and_keeps_only_the_executables_name() {
+    let mut s = Setup::new(1).await;
+    let why = s.gui.add_app_rule(GAME, "nope").await.unwrap_err();
+    assert_eq!(why, "there's no profile named \"nope\" in your profile folder.");
+    s.gui.add_app_rule(r"D:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe", "gaming").await.unwrap();
+    assert_eq!(s.apps().rules[0].app, GAME);
+    let why = s.gui.add_app_rule("CYBERPUNK2077.exe", "bench").await.unwrap_err();
+    assert_eq!(why, "Cyberpunk2077.exe already has a rule: change its profile instead.");
+}
+
+#[tokio::test]
+async fn add_offers_the_running_executables_without_the_ones_that_have_a_rule() {
+    let mut s = Setup::new(1).await;
+    s.platform.launch(GAME);
+    s.platform.launch(BENCHMARK);
+    s.platform.launch("Bench.exe");
+    s.rule(GAME, "gaming").await;
+    assert_eq!(s.gui.running_apps().unwrap(), ["bench.exe", "explorer.exe"]);
+}
+
+#[tokio::test]
+async fn renaming_a_profile_carries_its_rules_and_deleting_it_names_them_and_removes_them() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.rule(BENCHMARK, "gaming").await;
+    s.rule("other.exe", "quiet").await;
+
+    s.gui.rename_profile("gaming.toml", "fast").unwrap();
+    // The file was written by hand, not by the GUI, so renaming it asks first.
+    assert_eq!(s.gui.tuning().question.unwrap().title, "Rename gaming.toml?");
+    s.gui.answer(Answer::Confirm).await.unwrap();
+    let profiles: Vec<_> = s.apps().rules.into_iter().map(|r| (r.app, r.profile, r.missing)).collect();
+    assert_eq!(
+        profiles,
+        [
+            (GAME.to_string(), "fast".to_string(), false),
+            (BENCHMARK.to_string(), "fast".to_string(), false),
+            ("other.exe".to_string(), "quiet".to_string(), false),
+        ]
+    );
+
+    s.gui.delete_profile("fast.toml").unwrap();
+    let question = s.gui.tuning().question.unwrap();
+    assert!(
+        question.text.ends_with(
+            " The app rules for Cyberpunk2077.exe and bench.exe apply it, so they're removed with it."
+        ),
+        "{}",
+        question.text
+    );
+    s.gui.answer(Answer::Confirm).await.unwrap();
+    let left: Vec<_> = s.apps().rules.into_iter().map(|r| r.app).collect();
+    assert_eq!(left, ["other.exe"]);
+}

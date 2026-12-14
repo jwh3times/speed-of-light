@@ -1,5 +1,12 @@
 # Roadmap
 
+## Done (0.13.0, pre-alpha)
+
+- App rules: the tray GUI applies an application's profile when it starts and returns the GPUs to
+  what they had when it exits, with a manual change always winning
+  ([ADR 0007](docs/adr/0007-the-gui-switches-profiles-for-applications.md)) (#19). It was in
+  *Next* here, but it is part of M3 in the PRD, and the PRD is right: M1 is about verified writes.
+
 ## Done (0.12.0, pre-alpha)
 
 - Clients verify the pipe server's identity: before sending anything, `sol` and the GUI check
@@ -98,12 +105,11 @@
 
 - [ ] Recruit testers for Turing, Ada, Blackwell and laptops.
 - [ ] Record/replay device for turning user bug reports into CI regression tests.
-- [ ] Profile store and per-application profiles (switch on game launch). The profile store
-      landed with the GUI (0.6.0, managed in its Profiles tab from 0.9.0); per-application
-      switching hasn't.
 
 ## Then: the things people actually install Afterburner for
 
+- [ ] Hotkeys: apply a profile, return to stock or turn automatic switching on and off from the
+      keyboard, the other half of PRO-4 (#130).
 - [ ] Frame metrics through PresentMon (FPS, frame time, 1 %/0.1 % lows) with no injection.
 - [ ] Overlay: RTSS shared-memory integration first, then a native non-injecting overlay for
       borderless games.

@@ -92,11 +92,22 @@ first seen later, and a pause in the polls are gaps, never zeros; a GPU that lef
 last reading is an hour old; setting the clock back keeps the times in order; percentages span
 0 to 100; and each line's summary in words. Two of its tests go through the GUI core against
 the real `Service`: every poll fills it with no window open, and a poll while the service is
-down is a gap. All five files share `tests/common`. The Windows per-OS module's command-line
-quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows connector's choice of
+down is a gap. `crates/sol-gui/tests/apps.rs` covers the app rules (#19) the same way, with the
+fake per-OS module's process list edited to launch and exit applications: switching to a
+rule's profile on launch and back on exit, matching ignoring case, the most recent launch
+winning and exits falling back, a change by hand from the GUI or another client ending the
+switch, a tripped crash guard pausing switching, no unverified write and no *apply anyway*,
+a rule whose profile is gone, a rules file that doesn't read and is never saved over, going
+back to stock when the earlier profile is gone or the GPUs had different ones, the startup
+profile coming back from the service's own copy, switching again after a service restart or a
+reconnect, an application already running, the *Automatic switching* toggle, quitting during
+a switch, and a rename or delete carrying the rules along. The rules file's own parsing has
+unit tests in `crates/sol-gui/src/apps.rs`. All six files share `tests/common`. The Windows
+per-OS module's command-line quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows connector's choice of
 what to show for a pipe it couldn't open or refused has them in `crates/sol-gui/src/pipe.rs`. The
 Tauri shell, the rest of the Windows connector, the rest of the Windows per-OS module (the UAC
-prompt, the `Run` key) and the frontend aren't automated: each GUI change carries a manual
+prompt, the `Run` key, the process snapshot, reading the installed startup profile) and the
+frontend aren't automated: each GUI change carries a manual
 smoke checklist run against `sol-service run --simulate 2 --pipe …` with `sol-gui --pipe …`,
 and *Install the service* is tried with `sol-gui --install-simulate 1`, which registers a real
 Windows service on a simulated GPU, so it is asked for like `sol-service install --simulate`.

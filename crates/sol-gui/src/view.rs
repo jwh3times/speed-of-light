@@ -45,6 +45,9 @@ pub struct View {
     pub backends: Vec<BackendView>,
     /// The tray icon's tooltip: each GPU's temperature and fan mode, or why there are none.
     pub tooltip: String,
+    /// What the app rules' automatic switching is doing (#19): the switch in effect, why it's
+    /// paused, or the last thing worth telling. `None` when there's nothing to say.
+    pub switching: Option<String>,
 }
 
 /// Whether the GUI can use the service.
@@ -116,6 +119,7 @@ impl View {
         let title = why.title();
         View {
             tooltip: truncate(format!("Speed of Light\n{title}"), TOOLTIP_MAX),
+            switching: None,
             status_line: title.clone(),
             service: ServiceView::Unreachable {
                 title,
@@ -161,6 +165,7 @@ impl View {
             )),
             backends: status.backends.iter().map(BackendView::from_status).collect(),
             tooltip: truncate(tooltip, TOOLTIP_MAX),
+            switching: None,
         }
     }
 }
@@ -234,6 +239,14 @@ impl BackendView {
             devices: b.devices,
         }
     }
+}
+
+/// `tooltip` with `line` second, below "Speed of Light", where the length limit can't cut it off.
+pub(crate) fn with_second_line(tooltip: &str, line: &str) -> String {
+    let (first, rest) = tooltip.split_once('\n').unwrap_or((tooltip, ""));
+    let joined =
+        if rest.is_empty() { format!("{first}\n{line}") } else { format!("{first}\n{line}\n{rest}") };
+    truncate(joined, TOOLTIP_MAX)
 }
 
 /// At most `max` characters, ending in an ellipsis when cut.
