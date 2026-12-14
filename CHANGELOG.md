@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.13.1] - 2026-12-14
+
+### Changed
+
+- build(deps): bump `serde` from `1.0.229` to `1.0.230` in the cargo-minor-and-patch group across 1 directory (#129)
+
 ## [0.13.0] - 2026-12-14
 
 ### Added
