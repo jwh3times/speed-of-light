@@ -15,7 +15,8 @@ _Avoid_: frontend, app
 
 **GUI**:
 The optional, unelevated tray client for people who don't use the command line. It is a client
-like any other: closing it changes nothing the service is doing.
+like any other: closing its window changes nothing the service is doing. Quitting it first puts
+back what an **App rule** replaced, as that application's exit would.
 _Avoid_: app, frontend, tray app, dashboard (the dashboard is one of its screens)
 
 **Impostor**:

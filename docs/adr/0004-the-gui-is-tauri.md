@@ -46,7 +46,8 @@ These bind the GUI's spec (#23):
 - The GUI reaches the service only through `sol-ipc`'s transport-neutral `Client` and the
   documented protocol: no side channel and no Windows-specific calls of its own. Anything
   unavoidably per-OS, such as an autostart entry, sits behind one small module. A Linux GUI then
-  needs only `sol-ipc`'s new transport.
+  needs only `sol-ipc`'s new transport. ADR 0007 makes one exception: the GUI reads the installed
+  startup profile's copy in the service's state folder.
 - Closing the window destroys the webview; it doesn't hide it. The 6 MiB result depends on this.
 - Every GUI dependency, Rust and web alike, is pinned in a lockfile and license-checked as
   AGPL-compatible. The frontend framework, if any, is #23's choice.
