@@ -72,8 +72,8 @@
   `dependabot` skill. Update when `.github/dependabot.yml`, a workflow's toolchain or install steps,
   `rust-toolchain.toml` or the workspace's main dependencies change, when an existing dependency
   gains a feature or a new use (the `features` lists in `Cargo.toml` and `crates/*/Cargo.toml`, such
-  as `sol-gui`'s `windows-sys`), or when a vendored library is
-  added, re-vendored or removed (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the
+  as `sol-gui`'s `windows-sys`), or when a vendored library is added, re-vendored or removed
+  (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the
   `-text` rule in `.gitattributes`); `docs/adr/0005-the-gui-frontend-has-no-build-step.md` too
   when the vendoring policy itself changes.
 - `docs/agents/guard.md`: the commands `scripts/guard.mjs` denies or asks about here, and the
