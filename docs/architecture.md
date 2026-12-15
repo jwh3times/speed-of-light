@@ -143,11 +143,12 @@
     section), under a header that holds the GPU picker and Return to stock on all of them, with
     the core's notice line (an administrator prompt waited on, what came of it, or why a tray
     action didn't happen) above each; the core's questions are a modal dialog. The Tuning
-    screen's fan-curve editor is a hand-written SVG (`ui/fan.js`). A redraw that removes the
-    focused control moves the focus to the nearest one still on the page: each command and
+    screen's fan-curve editor is a hand-written SVG (`ui/fan.js`). A redraw that removes or
+    hides the focused control moves the focus to the nearest one still shown: each command and
     refresh in `ui/app.js` notes where the focus was before it (`focusTrail`) and puts it back
-    after (`restoreFocus` in `ui/components.js`). A screen's own code handles only where that
-    nearest control would be wrong, such as a row rebuilt in place or a renamed profile.
+    after (`restoreFocus` in `ui/components.js`), and the dialog does the same for what opened
+    it. A screen's own code handles only where that nearest control would be wrong, such as a
+    row rebuilt in place or a renamed profile.
 - Closing the GUI doesn't stop fan curves. Closed to the tray, it uses no GPU and little memory
   while you play ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
 
