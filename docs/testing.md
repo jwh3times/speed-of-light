@@ -173,7 +173,9 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
    App rules: Tab goes from *Automatic switching* (Space turns it on and off) to each rule's
    Profile picker and *Remove*, then the Application box, *Browse for the application*, Profile
    and *Add*. Enter in the Application box adds the rule and empties the box. After a rule's
-   profile is changed, the focus stays on that row's Profile picker.
+   profile is changed, the focus stays on that row's Profile picker. After *Remove*, it is on the
+   next rule's Profile picker, or the one before when the last rule went, or the Application box
+   when none is left.
 7. The dialogs (*Apply anyway*, applying to several GPUs, overwriting or renaming a hand-edited
    file, *Delete*, *Close* with unsaved changes, *Quit* with unsaved drafts): each opens with the
    focus on Cancel, Tab stays inside it, Escape cancels, and closing it puts the focus back on
