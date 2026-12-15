@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.13.3] - 2026-12-14
+
+### Changed
+
+- The GUI accessibility pass in `docs/testing.md` now says where the focus goes after an app rule's
+  *Remove*: to the next rule's Profile picker, the one before when the last rule went, or the
+  Application box when none is left. The focus-loss bug filed for it (#135) did not reproduce.
+
 ## [0.13.2] - 2026-12-14
 
 ### Changed
