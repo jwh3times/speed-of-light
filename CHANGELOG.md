@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.13.5] - 2026-12-15
+
+### Changed
+
+- build(deps): bump `tokio` from `1.54.1` to `1.54.2` in the cargo-minor-and-patch group (#140)
+
 ## [0.13.4] - 2026-12-15
 
 ### Changed
