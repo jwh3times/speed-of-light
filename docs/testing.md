@@ -139,7 +139,11 @@ debugger (the Chrome DevTools Protocol), as #64's, #67's and #69's checks were (
   node's name, role and value and which are hidden; `Emulation.setEmulatedMedia` with
   `prefers-color-scheme` or `forced-colors: active` switches the theme; and
   `Page.captureScreenshot` shows the result. An announcement is the live region's text read
-  after the action: the window clears it and sets it 100 ms later.
+  after the action: the window clears it and sets it 100 ms later. Wait until the panel you
+  drive has settled, about 3 s after its content shows, before pressing keys: in the first
+  second or so a panel can be redrawn once more as its data arrives (the App rules list is
+  rebuilt when the profile names come in), which replaces the focused control and loses the key
+  (#135).
 - It doesn't reach the tray menu, the UAC prompts, the `Run` key at login or Narrator, which stay
   on the manual checklist.
 

@@ -32,7 +32,8 @@
   service's process model, state folder or IPC transport does (`crates/sol-service/src/main.rs`,
   `host.rs`, `winsvc.rs`, `registration.rs`, `trust.rs`, `config.rs`, `startup_profile.rs`,
   `crates/sol-ipc/`), or how the GUI reaches the service or the OS, or what it does on its own
-  (`crates/sol-gui/src/platform.rs`, `windows.rs`, `manager.rs`, `pipe.rs`, `core.rs`, `apps.rs`).
+  (`crates/sol-gui/src/platform.rs`, `windows.rs`, `manager.rs`, `pipe.rs`, `core.rs`, `apps.rs`),
+  or how its frontend is built, draws or keeps the focus (`crates/sol-gui/ui/`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
   that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
   `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, and the unit tests in

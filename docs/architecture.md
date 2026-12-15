@@ -137,7 +137,10 @@
     no build step, embedded at compile time ([ADR 0005](adr/0005-the-gui-frontend-has-no-build-step.md)).
     It only presents: it follows the system's light or dark theme and forced colours, and
     announces only changes to the service's state, the crash guard and apply results, never
-    the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
+    the readings. A redraw that removes the focused control moves the focus to the nearest one
+    still on the page: each command and refresh in `ui/app.js` notes where the focus was before
+    it (`focusTrail`) and puts it back after (`restoreFocus` in `ui/components.js`), so a
+    screen's own code only keeps the focus on a row that survives. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
     last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in
     words for a screen reader), Tuning and Profiles (`ui/profiles.js`, with the *App rules*
     section), under a header that holds the GPU picker and Return to stock on all of them, with
