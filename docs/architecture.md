@@ -41,7 +41,7 @@
     refused), so a client can offer its opt-in for the one and never for the other without
     reading the reason's words (protocol 4).
 - **Clients** (`sol`, `sol-gui`, Stream Deck plugins, scripts) talk to the service over a
-  named pipe. They never touch hardware, except `sol probe` / `doctor` (read-only) and
+  named pipe. They never touch hardware, except `sol probe` / `doctor` / `record` (read-only) and
   `selftest` (evidence gathering). Before sending anything, `sol-ipc` checks who owns the pipe
   and refuses an impostor ([ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)).
 - **`sol-gui`** is the tray client, an unelevated Tauri app ([ADR 0004](adr/0004-the-gui-is-tauri.md)),
@@ -172,6 +172,15 @@ In `sol-core`, `recording::Snapshot::capture` observes one backend discovery and
 information, capabilities and telemetry once from the single GPU it finds. The snapshot has its
 own JSON schema, separate from IPC and `sol doctor` reports. It implements `Backend` for
 [replay in tests](testing.md#single-gpu-snapshot-replay). Its device rejects writes.
+
+## Timed recordings
+
+`sol record` opens the same runtimes as the service. `TimedCapture` in `sol-core` measures
+initialisation separately from discovery and gives each GPU a recording-local identity.
+The CLI schedules polls and writes complete samples to a temporary file in the destination
+directory. It publishes the file without replacing anything once capture stops. The timed
+document has `backends` and `samples` arrays and a `stop` reason. The single-GPU
+`Snapshot` reader only accepts the single observation format above.
 
 ## Why Rust
 

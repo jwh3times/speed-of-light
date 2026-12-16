@@ -22,8 +22,8 @@ pass. The suites and their CI jobs are in `docs/agents/open-pr.md`; the test lay
   `sol-gui`). One file:
   `cargo test --locked -p "$(echo "<file>" | cut -d/ -f2)" --test "$(basename "<file>" .rs)"`;
   one test: the same with `-- --exact "<name>"`, the name being the function's. `sol-cli`'s run
-  the built `sol` binary (`CARGO_BIN_EXE_sol`) against a pipe name nothing serves, never the
-  installed service's. `sol-gui`'s reach the real `Service` over in-memory streams, never a pipe.
+  the built `sol` binary (`CARGO_BIN_EXE_sol`) against an unserved pipe or simulated GPUs.
+  `sol-gui`'s reach the real `Service` over in-memory streams, never a pipe.
   Worktree: as above.
 - repo root: `scripts/*.test.mjs`, node's runner. One file: `node --test <file>`; one test:
   `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts have no

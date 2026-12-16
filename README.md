@@ -81,6 +81,7 @@ $env:Path = "$PWD\target\release;$env:Path"
 # Read-only, no service needed
 sol probe                    # GPUs, capabilities, live readings, conflicting tools
 sol doctor -o report.json    # redacted hardware report
+sol record --out samples.json  # one minute of read-only observations
 
 # Try everything safely against a simulated GPU
 sol-service run --simulate 1 --pipe \\.\pipe\sol-dev    # in one terminal
@@ -93,6 +94,24 @@ sol --pipe \\.\pipe\sol-dev reset
 A service you run unelevated needs its own pipe name: on the default pipe, `sol` and the GUI
 trust only a service running as an administrator or SYSTEM, and refuse anything else as an
 impostor.
+
+### Record an intermittent problem
+
+Choose a new output file. `sol record` reads the GPUs directly, without the service or any
+change to GPU settings. For example, to capture two minutes at half-second intervals, run
+`sol record --out readings.json --duration 120 --interval-ms 500`. To try it without hardware,
+add `--simulate 2`.
+
+The default is 60 seconds at 1,000 ms intervals. Use a positive whole number of seconds and
+an interval from 250 to 5,000 ms. A slow poll skips missed deadlines. The recording includes
+backend startup and discovery, GPU capabilities, then telemetry, tuning settings and fan
+targets. It keeps relative timings and error categories. Each recording gives GPUs fresh
+identifiers. Review the JSON before sharing it. Nothing is uploaded.
+
+Let the command finish. It publishes the file only at the end and refuses to overwrite an
+existing file. At 32 MiB it saves the complete samples that fit, marks the recording
+`size_limit` and reports an error. Use a longer interval or shorter duration to fit more
+of the run in one file.
 
 ### The GUI
 

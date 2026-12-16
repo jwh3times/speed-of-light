@@ -9,8 +9,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 `cargo test --workspace`. No GPU, no network, no admin rights.
 
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
-  the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics
-  and [single-GPU snapshot replay](#single-gpu-snapshot-replay).
+  the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics,
+  [single-GPU snapshot replay](#single-gpu-snapshot-replay) and [timed capture](#timed-capture).
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
@@ -47,6 +47,14 @@ but does not validate the size, timings or redaction of an imported file. Repeat
 the same snapshot. [ADR 0008](adr/0008-replay-recorded-gpu-operations.md) and
 [ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describe the broader design for
 ordered replay and multi-segment capture.
+
+### Timed capture
+
+`cargo test --locked -p sol-cli --test record` runs the CLI with simulated GPUs and temporary
+files. It reads the JSON back and checks that an existing destination wins even if it appears
+during capture. The CLI unit tests use a controlled clock for missed deadlines and a small
+byte budget to force a size stop. `cargo test --locked -p sol-core --test timed_capture`
+checks redaction and distinguishes initialisation, discovery and sensor failures.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
@@ -293,8 +301,8 @@ the tooling is to make reporting take two minutes.
 
 ## Planned
 
-- **Record/replay devices**: capture real NVML telemetry and errors to fixtures, then replay
-  them in CI, so a bug seen on a user's laptop becomes a permanent regression test.
+- **Replay timed recordings**: use telemetry and errors captured by `sol record` as CI
+  fixtures so a bug seen on a user's laptop becomes a permanent regression test.
 - **Driver-update canary**: a self-hosted runner with real GPUs that runs layers 3 and 4 on
   every new driver release, and opens a PR that updates the matrix.
 - **Stability testing as a feature**: an automated undervolt/offset search that runs a stress

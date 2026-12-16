@@ -1,7 +1,7 @@
 //! Schema 1. Keep domain aggregates and free-form driver messages off the wire.
 use crate::{
     Capabilities, Celsius, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading, Mhz, MhzOffset,
-    Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry, Vendor,
+    Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry, TuningState, Vendor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -120,6 +120,11 @@ snapshot_fields!(FanRange, FanCaps, {
 });
 snapshot_fields!(FanSample, FanReading, {
     index: u32, duty: Option<Percent>, rpm: Option<Rpm>,
+});
+snapshot_fields!(Settings, TuningState, {
+    power_limit: Option<Milliwatts>,
+    core_offset: Option<MhzOffset>,
+    memory_offset: Option<MhzOffset>,
 });
 
 snapshot_fields!(Limits, Capabilities, {

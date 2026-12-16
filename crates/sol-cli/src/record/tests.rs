@@ -1,0 +1,75 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use crate::{Cli, Command};
+use clap::Parser;
+use std::cell::Cell;
+
+#[test]
+fn record_defaults_and_long_durations() {
+    let parse = |extra: &[&str]| {
+        let cli =
+            Cli::try_parse_from(["sol", "record", "--out", "new"].into_iter().chain(extra.iter().copied()))
+                .unwrap();
+        let Command::Record(options) = cli.command else { panic!() };
+        (options.duration, options.interval_ms)
+    };
+    assert_eq!(parse(&[]), (60, 1000));
+    assert_eq!(parse(&["--duration", "86400", "--interval-ms", "5000"]), (86400, 5000));
+    for args in
+        [["--simulate", "0"], ["--duration", "0"], ["--interval-ms", "5001"], ["--interval-ms", "249"]]
+    {
+        assert!(Cli::try_parse_from(["sol", "record", "--out", "unused"].into_iter().chain(args)).is_err());
+    }
+}
+
+#[derive(Default)]
+struct TestClock(Cell<Duration>);
+impl Clock for TestClock {
+    fn elapsed(&self) -> Duration {
+        self.0.get()
+    }
+    fn sleep(&self, wait: Duration) {
+        self.0.set(self.0.get() + wait);
+    }
+}
+
+fn poll_times(first_poll_ms: u64) -> Vec<u128> {
+    let clock = TestClock::default();
+    let mut due = polls(Duration::from_millis(950), Duration::from_millis(250), &clock);
+    let mut times = Vec::new();
+    while due() {
+        times.push(clock.elapsed().as_millis());
+        assert!(times.len() <= 4, "unexpected extra poll");
+        clock.0.set(Duration::from_millis(first_poll_ms).max(clock.elapsed()));
+    }
+    assert_eq!(clock.elapsed(), Duration::from_millis(950));
+    times
+}
+
+#[test]
+fn late_poll_skips_missed_deadlines_and_stops_on_time() {
+    assert_eq!(poll_times(610), [0, 750]);
+}
+
+#[test]
+fn a_poll_finishing_exactly_on_a_deadline_does_not_skip_it() {
+    assert_eq!(poll_times(250), [0, 250, 500, 750]);
+    assert_eq!(poll_times(500), [0, 500, 750]);
+}
+
+#[test]
+fn size_stop_keeps_only_whole_samples() {
+    let mut bytes = Vec::new();
+    let clock = TestClock::default();
+    let mut capture = TimedCapture::default();
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
+    let complete = capture
+        .write_to(&mut bytes, 4096, polls(Duration::from_secs(5), Duration::from_millis(250), &clock))
+        .unwrap();
+    assert!(!complete);
+    assert!(bytes.len() <= 4096);
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["samples"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["stop"], "size_limit");
+}
