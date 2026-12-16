@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.14.0] - 2026-12-16
+
+### Added
+
+- Tests can now save a redacted snapshot of one GPU in JSON and replay its capabilities
+  and telemetry through `sol-core` without a vendor driver. Missing readings stay missing,
+  and driver errors keep their category without the original message.
+
 ## [0.13.8] - 2026-12-15
 
 ### Changed
