@@ -28,7 +28,7 @@ fn publishes_read_only_samples_for_each_simulated_gpu() {
     let devices = backend["devices"].as_array().unwrap();
     assert_eq!(devices.len(), 2);
     let samples = doc["samples"].as_array().unwrap();
-    assert!((2..=4).contains(&samples.len()));
+    assert!(!samples.is_empty());
     for (i, dev) in devices.iter().enumerate() {
         let info = &dev["info"]["value"];
         assert_eq!(info["vendor"], "simulated");

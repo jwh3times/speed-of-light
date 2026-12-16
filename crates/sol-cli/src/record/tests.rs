@@ -23,9 +23,9 @@ fn record_defaults_and_long_durations() {
     }
 }
 
-// Simulate a first poll that returns after two deadlines. No clock sleeps in this test.
-struct LatePoll(Cell<Duration>);
-impl Clock for LatePoll {
+#[derive(Default)]
+struct TestClock(Cell<Duration>);
+impl Clock for TestClock {
     fn elapsed(&self) -> Duration {
         self.0.get()
     }
@@ -34,47 +34,41 @@ impl Clock for LatePoll {
     }
 }
 
+fn poll_times(first_poll_ms: u64) -> Vec<u128> {
+    let clock = TestClock::default();
+    let mut due = polls(Duration::from_millis(950), Duration::from_millis(250), &clock);
+    let mut times = Vec::new();
+    while due() {
+        times.push(clock.elapsed().as_millis());
+        assert!(times.len() <= 4, "unexpected extra poll");
+        clock.0.set(Duration::from_millis(first_poll_ms).max(clock.elapsed()));
+    }
+    assert_eq!(clock.elapsed(), Duration::from_millis(950));
+    times
+}
+
 #[test]
 fn late_poll_skips_missed_deadlines_and_stops_on_time() {
-    let clock = LatePoll(Cell::default());
-    let mut polls = Vec::new();
-    let mut bytes = Vec::new();
-    let complete = write_recording(
-        &mut bytes,
-        Vec::<u8>::new(),
-        || {
-            polls.push(clock.elapsed());
-            assert!(polls.len() <= 2, "unexpected extra poll");
-            clock.0.set(Duration::from_millis(610).max(clock.elapsed()));
-            vec![42]
-        },
-        Duration::from_millis(950),
-        Duration::from_millis(250),
-        LIMIT,
-        &clock,
-    )
-    .unwrap();
-    assert!(complete);
-    assert_eq!(polls, [Duration::ZERO, Duration::from_millis(750)]);
-    assert_eq!(clock.elapsed(), Duration::from_millis(950));
+    assert_eq!(poll_times(610), [0, 750]);
+}
+
+#[test]
+fn a_poll_finishing_exactly_on_a_deadline_does_not_skip_it() {
+    assert_eq!(poll_times(250), [0, 250, 500, 750]);
+    assert_eq!(poll_times(500), [0, 500, 750]);
 }
 
 #[test]
 fn size_stop_keeps_only_whole_samples() {
     let mut bytes = Vec::new();
-    let clock = LatePoll(Cell::default());
-    let complete = write_recording(
-        &mut bytes,
-        Vec::<u8>::new(),
-        || "x".repeat(100),
-        Duration::from_secs(2),
-        Duration::from_millis(250),
-        250,
-        &clock,
-    )
-    .unwrap();
+    let clock = TestClock::default();
+    let mut capture = TimedCapture::default();
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
+    let complete = capture
+        .write_to(&mut bytes, 4096, polls(Duration::from_secs(5), Duration::from_millis(250), &clock))
+        .unwrap();
     assert!(!complete);
-    assert!(bytes.len() <= 250);
+    assert!(bytes.len() <= 4096);
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(doc["samples"].as_array().unwrap().len(), 1);
     assert_eq!(doc["stop"], "size_limit");

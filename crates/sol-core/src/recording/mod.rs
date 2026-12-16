@@ -6,7 +6,6 @@ mod timed;
 mod v1;
 
 pub use timed::TimedCapture;
-pub const RECORDING_SCHEMA: u32 = v1::SCHEMA;
 
 use crate::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceInfo, DeviceResult, GpuDevice,

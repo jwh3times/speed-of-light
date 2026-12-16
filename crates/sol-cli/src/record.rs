@@ -1,13 +1,8 @@
 //! Timed read-only capture. Publish only after the last complete sample is on disk.
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
-use sol_core::{
-    recording::{RECORDING_SCHEMA, TimedCapture},
-    sim::SimBackend,
-};
+use sol_core::{recording::TimedCapture, sim::SimBackend};
 use sol_service::backends;
 use std::{
-    io::Write,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -50,14 +45,14 @@ pub fn run(options: Options) -> Result<()> {
             capture.open(name, open);
         }
     }
-    let complete = write_recording(
+    let complete = capture.write_to(
         &mut file,
-        capture.backends(),
-        || capture.sample(),
-        Duration::from_secs(options.duration),
-        Duration::from_millis(options.interval_ms),
         LIMIT,
-        &Instant::now(),
+        polls(
+            Duration::from_secs(options.duration),
+            Duration::from_millis(options.interval_ms),
+            &Instant::now(),
+        ),
     )?;
     file.as_file().sync_all()?;
     file.persist_noclobber(path).with_context(|| format!("publishing {}", path.display()))?;
@@ -80,41 +75,25 @@ impl Clock for Instant {
     }
 }
 
-fn write_recording<S: Serialize>(
-    out: &mut impl Write,
-    backends: impl Serialize,
-    mut sample: impl FnMut() -> S,
-    duration: Duration,
-    interval: Duration,
-    limit: usize,
-    clock: &impl Clock,
-) -> Result<bool> {
-    const FINISHED: &str = "\n  ],\n  \"stop\": \"complete\"\n}\n";
-    const FULL: &str = "\n  ],\n  \"stop\": \"size_limit\"\n}\n";
-    let header = format!(
-        "{{\n  \"recording_schema\": {RECORDING_SCHEMA},\n  \"backends\": {},\n  \"samples\": [",
-        serde_json::to_string_pretty(&backends)?.replace('\n', "\n  ")
-    );
-    let mut remaining =
-        limit.checked_sub(header.len() + FULL.len()).context("discovery exceeds the recording size limit")?;
-    out.write_all(header.as_bytes())?;
-    let mut separator = "\n    ";
-    while clock.elapsed() < duration {
-        let frame = serde_json::to_string_pretty(&sample())?.replace('\n', "\n    ");
-        let needed = separator.len() + frame.len();
-        if needed > remaining {
-            out.write_all(FULL.as_bytes())?;
-            return Ok(false);
+// Sample immediately, then on the original grid. An exact deadline is still due.
+// Relative durations avoid adding an arbitrarily long user duration to an Instant.
+fn polls(duration: Duration, interval: Duration, clock: &impl Clock) -> impl FnMut() -> bool {
+    let mut origin = None;
+    let mut next = Duration::ZERO;
+    move || {
+        let now = clock.elapsed();
+        let start = *origin.get_or_insert(now);
+        let elapsed = now - start;
+        if elapsed > next {
+            let late = (elapsed.as_nanos() % interval.as_nanos()) as u64;
+            next = elapsed.saturating_add(if late == 0 {
+                Duration::ZERO
+            } else {
+                interval - Duration::from_nanos(late)
+            });
         }
-        out.write_all(separator.as_bytes())?;
-        out.write_all(frame.as_bytes())?;
-        remaining -= needed;
-        separator = ",\n    ";
-        let elapsed = clock.elapsed();
-        // Stay on the original grid even if a driver call took several intervals.
-        let wait = interval - Duration::from_nanos((elapsed.as_nanos() % interval.as_nanos()) as u64);
-        clock.sleep(wait.min(duration.saturating_sub(elapsed)));
+        clock.sleep(next.min(duration).saturating_sub(elapsed));
+        next = next.saturating_add(interval);
+        clock.elapsed() - start < duration
     }
-    out.write_all(FINISHED.as_bytes())?;
-    Ok(true)
 }
