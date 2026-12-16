@@ -1,0 +1,59 @@
+# Give recordings their own format and privacy rules
+
+A hardware report is a snapshot. A recording links many observations across time and can
+expose identifiers in driver errors. For #20, keep the existing report unchanged and give
+recordings an independent schema. Each segment is one pretty-printed JSON document so contributors
+can inspect it before sharing and reviewers can see changes to regression fixtures in Git.
+
+## Long recordings
+
+An intermittent fault may take days to appear. A read-only capture defaults to 60 seconds,
+accepts longer durations without a fixed ceiling and can run continuously until stopped.
+Limit each segment to 32 MiB and rotate to numbered files for both timed and continuous
+captures. A common recording identifier, sequence numbers and one elapsed timeline let
+[replay](0008-replay-recorded-gpu-operations.md) follow operations across segment boundaries.
+
+Each segment carries enough context to replay it independently. Mark inherited device metadata
+so replay never counts it as a fresh observation. Include a SHA-256 checksum of the contents
+and link to the preceding segment's checksum. Check continuity when replaying a sequence and
+reject unexplained gaps. A contributor can recompute the checksums, so they detect accidental
+damage and mixed files but cannot prove who produced the observations.
+
+Keep every segment by default. If storage runs short, stop capture and preserve completed
+segments. Only an explicit rolling storage limit permits discarding this recording's oldest
+completed segments. Never overwrite a pre-existing destination.
+
+Persist redacted observations incrementally and flush at least every five seconds while data
+arrives. Publish finished JSON atomically. Distinguish a graceful interruption from a capture
+failure. Explicit recovery copies only complete, validated observations into a new file marked
+incomplete and leaves the partial file intact. A recording error or a cancellation request
+must never preempt a selftest's attempt to restore the GPU.
+
+## Privacy
+
+Recordings stay local until the user shares them. Give each GPU a pseudonym stable only within
+the recording, including after rediscovery. Omit PCI bus addresses, usernames, hostnames,
+paths and absolute timestamps.
+Keep the GPU model, architecture, driver and VBIOS versions, readings and tuning values.
+Keep error categories and only explicitly allowed structured details. Arbitrary driver messages
+can contain identifiers, so omit raw text before writing anything, including recovery files.
+
+## Format ownership
+
+Archived fixtures need to survive changes to Rust domain types. Keep versioned recording types
+and explicit conversions in `sol-core` alongside validation, redaction and replay. This costs
+extra mapping code but lets core and service tests use the same evidence without depending on
+the CLI. The CLI owns sampling, file rotation, recovery, inspection and extraction.
+
+## Validation and maintenance
+
+Start with `recording_schema: 1`. Treat recordings as untrusted input. Check size, structure,
+device references and timing before replay. Reject unknown fields and unsupported versions
+with actionable errors. Unusual readings may be the reason for the report, so preserve them
+when the device types can represent them. Provide an
+explicit migration tool when a schema change requires conversion.
+
+Keep small, reviewed, redacted fixtures alongside their tests. Identify the source issue,
+schema, relevant hardware and behaviour each test protects. Keep large diagnostic captures
+out of Git. A recording can support a hardware report or selftest result. A passing replay
+cannot establish that a driver deserves a verified entry in the compatibility matrix.
