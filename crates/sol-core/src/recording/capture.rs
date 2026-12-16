@@ -24,25 +24,73 @@ impl Snapshot {
             return Err(SnapshotError::DeviceCount(devices.len()));
         };
         let info = gpu.info();
-        // Even a model or version can contain a backend's fallback identifier.
-        let public = |s: &str| {
-            let identifier = info.id.0.strip_prefix("nvidia:").unwrap_or(&info.id.0);
-            let safe =
-                s.chars().all(|c| c.is_alphanumeric() || " ._()-+".contains(c)) && !s.contains(identifier);
-            if safe { s.to_owned() } else { "redacted".to_owned() }
-        };
-        let info = clock.observation(v1::Info {
-            id: format!("gpu:{:016x}", RandomState::new().hash_one(())),
-            vendor: info.vendor,
-            name: public(&info.name),
-            architecture: info.architecture.as_deref().map(public),
-            driver_version: info.driver_version.as_deref().map(public),
-            vbios_version: info.vbios_version.as_deref().map(public),
-        });
+        let info = clock.observation(redact(info));
         let capabilities = clock.observation(gpu.capabilities().map(Into::into).map_err(Into::into));
         let telemetry = clock.observation(gpu.telemetry().map(Into::into).map_err(Into::into));
         Ok(Self(v1::Document { recording_schema: v1::SCHEMA, discovery, info, capabilities, telemetry }))
     }
+}
+
+// Prefer dropping unfamiliar metadata to publishing arbitrary driver text.
+fn redact(info: &DeviceInfo) -> v1::Info {
+    let identifier = info.id.0.split_once(':').map_or(info.id.0.as_str(), |(_, id)| id);
+    let public = |s: &str, allowed: bool| {
+        // A short numeric simulator index also occurs in ordinary version numbers.
+        let embeds_id = !identifier.chars().all(|c| c.is_ascii_digit())
+            && s.to_lowercase().contains(&identifier.to_lowercase());
+        if allowed && !embeds_id { s.to_owned() } else { "redacted".to_owned() }
+    };
+    let version =
+        |s: &str| public(s, s.contains('.') && s.chars().all(|c| c.is_ascii_hexdigit() || c == '.'));
+    v1::Info {
+        id: format!("gpu:{:016x}", RandomState::new().hash_one(())),
+        vendor: info.vendor,
+        name: public(&info.name, model_name(&info.name)),
+        architecture: info.architecture.as_deref().map(|s| {
+            public(
+                s,
+                matches!(
+                    s,
+                    "Simulated"
+                        | "Kepler"
+                        | "Maxwell"
+                        | "Pascal"
+                        | "Volta"
+                        | "Turing"
+                        | "Ampere"
+                        | "Ada"
+                        | "Ada Lovelace"
+                        | "Hopper"
+                        | "Blackwell"
+                ),
+            )
+        }),
+        driver_version: info.driver_version.as_deref().map(version),
+        vbios_version: info.vbios_version.as_deref().map(version),
+    }
+}
+
+fn model_name(name: &str) -> bool {
+    let mut words = name.split(' ');
+    matches!(
+        words.next(),
+        Some(
+            "Simulated"
+                | "Model"
+                | "NVIDIA"
+                | "GeForce"
+                | "Quadro"
+                | "Tesla"
+                | "AMD"
+                | "Radeon"
+                | "Intel"
+                | "RTX"
+        )
+    ) && words.all(|word| {
+        // Permit paired model variants such as A/B without accepting paths.
+        matches!(word.as_bytes(), [b'A'..=b'Z', b'/', b'A'..=b'Z'])
+            || word.chars().all(|c| c.is_alphanumeric() || "._()-+™®".contains(c))
+    })
 }
 
 // Snapshot capture is synchronous: read each timing before the next call.

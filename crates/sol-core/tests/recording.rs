@@ -138,11 +138,39 @@ fn snapshot_reads_once_and_redacts_before_serializing() {
 
 #[test]
 fn metadata_cannot_smuggle_a_path_or_raw_identifier() {
-    for name in [r"C:\Users\alice", "GPU gpu-secret"] {
+    for name in [
+        r"C:\Users\alice",
+        "Model gpu-secret",
+        "alice",
+        "DESKTOP-ALICE",
+        "20261216T084500Z",
+        "Model /Users/alice",
+    ] {
         let gpu =
-            SimulatedGpu::with_id(SimConfig { name: name.into(), ..Default::default() }, "nvidia:gpu-secret");
+            SimulatedGpu::with_id(SimConfig { name: name.into(), ..Default::default() }, "sim:gpu-secret");
         let json = Snapshot::capture(&mut SimBackend::new(vec![gpu])).unwrap().to_json().unwrap();
-        assert!(!json.contains("alice"));
-        assert!(!json.contains("gpu-secret"));
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(doc["info"]["value"]["name"], "redacted", "{name}");
+    }
+    for name in ["NVIDIA RTX 6000 Ada Generation™", "Model A/B"] {
+        let gpu = SimulatedGpu::new(SimConfig { name: name.into(), ..Default::default() });
+        let snapshot = Snapshot::capture(&mut SimBackend::new(vec![gpu])).unwrap();
+        assert!(snapshot.to_json().unwrap().contains(name));
+    }
+}
+
+#[test]
+fn schema_one_rejects_new_fields_inside_fan_readings_and_capabilities() {
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let json = Snapshot::capture(&mut SimBackend::new(vec![gpu])).unwrap().to_json().unwrap();
+    for pointer in [
+        "/telemetry/value/Ok/fans/0",
+        "/capabilities/value/Ok/fans",
+        "/capabilities/value/Ok/power_limit",
+        "/capabilities/value/Ok/core_offset",
+    ] {
+        let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        doc.pointer_mut(pointer).unwrap()["extra"] = true.into();
+        assert!(Snapshot::from_json(&doc.to_string()).is_err(), "{pointer}");
     }
 }

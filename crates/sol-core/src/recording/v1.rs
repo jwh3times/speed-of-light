@@ -1,7 +1,7 @@
 //! Schema 1. Keep domain aggregates and free-form driver messages off the wire.
 use crate::{
-    Capabilities, Celsius, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading, Mhz, Milliwatts,
-    OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Telemetry, Vendor,
+    Capabilities, Celsius, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading, Mhz, MhzOffset,
+    Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry, Vendor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -87,26 +87,46 @@ impl From<Failure> for DeviceError {
 // List the schema's fields explicitly. New domain fields must be considered
 // when reconstructing a device and cannot silently enter an existing fixture.
 macro_rules! snapshot_fields {
-    ($wire:ident, $domain:ident, { $($field:ident: $ty:ty),* $(,)? }) => {
+    (@field $v:expr, optional) => { $v.map(Into::into) };
+    (@field $v:expr, list) => { $v.into_iter().map(Into::into).collect() };
+    (@field $v:expr) => { $v };
+    ($wire:ident, $domain:ident, { $($field:ident: $ty:ty $(=> $kind:ident)?),* $(,)? }) => {
         #[derive(Clone, Debug, Serialize, Deserialize)]
         #[serde(deny_unknown_fields)]
         pub(super) struct $wire { $($field: $ty),* }
 
         impl From<$domain> for $wire {
-            fn from(value: $domain) -> Self { Self { $($field: value.$field),* } }
+            fn from(value: $domain) -> Self {
+                Self { $($field: snapshot_fields!(@field value.$field $(, $kind)?)),* }
+            }
         }
 
         impl From<$wire> for $domain {
-            fn from(value: $wire) -> Self { Self { $($field: value.$field),* } }
+            fn from(value: $wire) -> Self {
+                Self { $($field: snapshot_fields!(@field value.$field $(, $kind)?)),* }
+            }
         }
     };
 }
 
+snapshot_fields!(PowerRange, PowerLimitCaps, {
+    min: Milliwatts, max: Milliwatts, default: Milliwatts,
+});
+snapshot_fields!(OffsetRange, OffsetCaps, {
+    min: MhzOffset, max: MhzOffset,
+});
+snapshot_fields!(FanRange, FanCaps, {
+    count: u32, min_duty: Percent, max_duty: Percent,
+});
+snapshot_fields!(FanSample, FanReading, {
+    index: u32, duty: Option<Percent>, rpm: Option<Rpm>,
+});
+
 snapshot_fields!(Limits, Capabilities, {
-    power_limit: Option<PowerLimitCaps>,
-    core_offset: Option<OffsetCaps>,
-    memory_offset: Option<OffsetCaps>,
-    fans: Option<FanCaps>,
+    power_limit: Option<PowerRange> => optional,
+    core_offset: Option<OffsetRange> => optional,
+    memory_offset: Option<OffsetRange> => optional,
+    fans: Option<FanRange> => optional,
     slowdown_temp: Option<Celsius>,
     shutdown_temp: Option<Celsius>,
 });
@@ -121,7 +141,7 @@ snapshot_fields!(Sample, Telemetry, {
     memory_utilization: Option<Percent>,
     vram_used_bytes: Option<u64>,
     vram_total_bytes: Option<u64>,
-    fans: Vec<FanReading>,
+    fans: Vec<FanSample> => list,
     limiters: Vec<PerfLimiter>,
     pstate: Option<u8>,
 });
