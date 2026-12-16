@@ -9,7 +9,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 `cargo test --workspace`. No GPU, no network, no admin rights.
 
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
-  the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics.
+  the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics
+  and [single-GPU snapshot replay](#single-gpu-snapshot-replay).
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
@@ -32,6 +33,20 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   applies once that changed, and the policy caps; unit tests in `main.rs` pin what it says when
   it refuses an impostor or couldn't check who serves the pipe, neither of them "can't reach the
   service".
+
+### Single-GPU snapshot replay
+
+Run `cargo test --locked -p sol-core --test recording` to exercise the recording API without a
+vendor runtime. The tests capture one simulated GPU, round-trip the snapshot through JSON and
+read it through the `Backend` interface. After the simulated load changes, replay still reports
+the original 75% utilisation and the missing temperature stays missing. A test backend counts
+calls and supplies errors containing private text to check that only their categories survive.
+
+Use trusted fixtures here. The snapshot reader checks schema 1 and the single-device count,
+but does not validate the size, timings or redaction of an imported file. Repeated reads return
+the same snapshot. [ADR 0008](adr/0008-replay-recorded-gpu-operations.md) and
+[ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describe the broader design for
+ordered replay and multi-segment capture.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 

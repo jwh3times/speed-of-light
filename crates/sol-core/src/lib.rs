@@ -9,6 +9,7 @@
 //! - [`fan`] is the fan-curve engine (hysteresis, ramp limits, sensor-failure fallback).
 //! - [`crashguard`] stops a profile that crashed the machine from being re-applied at boot.
 //! - [`sim`] is a simulated GPU with a thermal model and fault injection for tests.
+//! - [`recording`] captures and replays a redacted GPU snapshot.
 
 pub mod backend;
 pub mod compat;
@@ -16,6 +17,7 @@ pub mod crashguard;
 pub mod device;
 pub mod fan;
 pub mod profile;
+pub mod recording;
 pub mod sim;
 pub mod tuner;
 pub mod units;

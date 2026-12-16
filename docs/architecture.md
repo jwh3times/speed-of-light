@@ -166,6 +166,13 @@
 5. A fan curve, if present and allowed, becomes a `FanController` run by `Service::tick`.
 6. The client gets one `ApplyReport` per device, with a line per item.
 
+## Single-GPU snapshots
+
+In `sol-core`, `recording::Snapshot::capture` observes one backend discovery and reads device
+information, capabilities and telemetry once from the single GPU it finds. The snapshot has its
+own JSON schema, separate from IPC and `sol doctor` reports. It implements `Backend` for
+[replay in tests](testing.md#single-gpu-snapshot-replay). Its device rejects writes.
+
 ## Why Rust
 
 - The service runs elevated and parses input from other processes. Memory safety matters there.

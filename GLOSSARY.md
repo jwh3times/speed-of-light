@@ -108,3 +108,20 @@ the user opts in); one with evidence that writes fail (always blocked).
 **Not enforced**:
 A write the driver accepted but that did not take effect when read back.
 _Avoid_: silently ignored, applied (for such a write)
+
+## Hardware diagnostics
+
+**Hardware report**:
+A redacted snapshot of the GPUs in a machine, their capabilities, readings and current settings.
+_Avoid_: recording
+
+**Recording**:
+A redacted account of GPU discovery and the sequence of operations and results observed on one
+or more GPUs. It includes any errors and the outcomes of any writes the user authorised.
+_Avoid_: hardware report
+
+**Recording segment**:
+A consecutive part of a **Recording** that shares its timeline and GPU identities.
+
+**Replay**:
+Reproduction of the observations in a **Recording** without accessing real hardware.

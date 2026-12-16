@@ -54,7 +54,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 
 - `crates/sol-core`: everything that decides *whether* and *how* to write. No hardware.
   `tuner` (plan / gate / write / verify), `fan` (curve engine), `profile` (TOML),
-  `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection).
+  `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection) and `recording`
+  (read-only capture and replay of a single GPU snapshot, tested in `tests/recording.rs`).
 - `crates/sol-nvidia`: NVML backend. `sol-amd` / `sol-intel`: detection stubs.
 - `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL, and
   `identity`, the clients' check of who owns the pipe (ADR 0006).
