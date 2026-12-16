@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.13.8] - 2026-12-15
+
+### Changed
+
+- The WebView2 testing guide now shows how to keep simulated service state and GUI profiles
+  in temporary folders, capture browser errors and check that the debugging port closes.
+
 ## [0.13.7] - 2026-12-15
 
 ### Changed
