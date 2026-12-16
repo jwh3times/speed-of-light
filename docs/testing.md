@@ -48,6 +48,14 @@ the same snapshot. [ADR 0008](adr/0008-replay-recorded-gpu-operations.md) and
 [ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describe the broader design for
 ordered replay and multi-segment capture.
 
+### Timed capture
+
+`cargo test --locked -p sol-cli --test record` runs the CLI with simulated GPUs and temporary
+files. It reads the JSON back and checks that an existing destination wins even if it appears
+during capture. The CLI unit tests use a controlled clock for missed deadlines and a small
+byte budget to force a size stop. `cargo test --locked -p sol-core --test timed_capture`
+checks redaction and distinguishes initialisation, discovery and sensor failures.
+
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
 `crates/sol-service/tests/service.rs` runs the real `Service` against `SimulatedGpu`. That

@@ -2,7 +2,11 @@
 //! set of reads. Replay presents those observations through the backend API.
 
 mod capture;
+mod timed;
 mod v1;
+
+pub use timed::TimedCapture;
+pub const RECORDING_SCHEMA: u32 = v1::SCHEMA;
 
 use crate::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceInfo, DeviceResult, GpuDevice,

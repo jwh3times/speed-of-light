@@ -67,15 +67,19 @@ pub fn open_with(simulate: Option<u32>, sim_load: f32, sim_ignore_writes: bool) 
         record(&mut out, "simulated", Ok(Box::new(SimBackend::new(gpus))));
         return out;
     }
-    record(
-        &mut out,
-        "nvidia-nvml",
-        sol_nvidia::NvidiaBackend::open().map(|b| Box::new(b) as Box<dyn Backend>),
-    );
-    record(&mut out, "amd-adlx", sol_amd::open());
-    record(&mut out, "intel-igcl", sol_intel::open());
+    for (name, open) in HARDWARE {
+        record(&mut out, name, open());
+    }
     out
 }
+
+/// Shared with the recorder so it can time opening a runtime separately from enumeration.
+pub type OpenBackend = fn() -> Result<Box<dyn Backend>, BackendError>;
+pub const HARDWARE: &[(&str, OpenBackend)] = &[
+    ("nvidia-nvml", || Ok(Box::new(sol_nvidia::NvidiaBackend::open()?))),
+    ("amd-adlx", sol_amd::open),
+    ("intel-igcl", sol_intel::open),
+];
 
 #[cfg(test)]
 mod tests {

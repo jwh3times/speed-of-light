@@ -3535,6 +3535,7 @@ dependencies = [
  "sol-core",
  "sol-ipc",
  "sol-service",
+ "tempfile",
  "tokio",
 ]
 

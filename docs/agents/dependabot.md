@@ -18,7 +18,8 @@ and in the scheduled review. These facts apply to this repository only.
   runs the service, its pipe and the GUI's poll; `clap` parses the command lines; `serde`,
   `serde_json` and `toml` carry the IPC wire format, the profiles, the GUI's app rules and the
   compiled-in compat matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and
-  `tracing-appender` the installed service's log files; `proptest` and `tempfile` are test-only.
+  `tracing-appender` the installed service's log files. `tempfile` publishes recordings without
+  overwriting existing files and provides temporary test folders. `proptest` is test-only.
   `nvml-wrapper-sys` and `libloading` are declared in `[workspace.dependencies]` for the backends
   to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the

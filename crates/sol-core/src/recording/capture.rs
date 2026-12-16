@@ -32,7 +32,7 @@ impl Snapshot {
 }
 
 // Prefer dropping unfamiliar metadata to publishing arbitrary driver text.
-fn redact(info: &DeviceInfo) -> v1::Info {
+pub(super) fn redact(info: &DeviceInfo) -> v1::Info {
     let identifier = info.id.0.split_once(':').map_or(info.id.0.as_str(), |(_, id)| id);
     let public = |s: &str, allowed: bool| {
         // A short numeric simulator index also occurs in ordinary version numbers.
