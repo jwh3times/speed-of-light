@@ -126,4 +126,4 @@
 
 - ~~**License.**~~ Decided: AGPL-3.0-only (2026-11-24).
 - ~~**GUI stack.**~~ Decided: Tauri (2026-12-07, ADR 0004).
-- **Name and branding check** before going public.
+- ~~**Name and branding check.**~~ Decided: keep "Speed of Light" (2026-12-18, ADR 0010).
