@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.15.1] - 2026-12-18
+
+### Changed
+
+- The project keeps the name Speed of Light, with `sol` as its command and crate prefix, so
+  existing installs (the `SpeedOfLight` service, its folders and its pipe) need no migration. The
+  reasons are in `docs/adr/0010-keep-the-name-speed-of-light.md`.
+
 ## [0.15.0] - 2026-12-16
 
 ### Added
