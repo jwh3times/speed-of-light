@@ -90,4 +90,4 @@ jobs:
         run: node scripts/check-vendored.mjs
 
       - name: Script tests
-        run: node --test "scripts/*.test.mjs"
+        run: node --test "scripts/*.test.mjs" "assets/brand/*.test.mjs"

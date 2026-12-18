@@ -45,7 +45,7 @@ node scripts/check-vendored.mjs          # the GUI's vendored libraries match th
 node scripts/next-version.mjs            # the version the next merge to main will mint
 node scripts/check-changelog.mjs         # the branch's changelog.d/ fragment is valid
 node scripts/stamp-changelog.mjs --dry-run   # the sections the release workflow would stamp
-node --test "scripts/*.test.mjs"         # tests for the scripts above
+node --test "scripts/*.test.mjs" "assets/brand/*.test.mjs"   # tests for the scripts above and the icon generator
 ```
 
 Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
@@ -80,9 +80,12 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   libraries are vendored in `ui/vendor/`, each listed with its SHA-256 and licence in
   `manifest.json`, which `scripts/check-vendored.mjs` checks.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
-- `assets/brand/`: the app icon. `sol-icon.svg` is the master; edit only it, then run
+- `assets/brand/`: the app icon and the brand kit (`assets/brand/README.md`). The icon has two
+  masters, `sol-icon-micro.svg` (16 to 24 px) and `sol-icon.svg` (above); edit only them, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.
-  Nothing in the build uses them yet.
+  `icons.mjs` holds its frame plan and ICO packing, tested in `icons.test.mjs`. The GUI's window
+  and tray icon is `sol-icon.ico` (`crates/sol-gui/tauri.conf.json`). `kit/` is the brand kit as
+  delivered at v0.15.0, a snapshot that is never edited.
 
 ## Rules for every change
 

@@ -63,6 +63,12 @@
   lists (`crates/sol-gui/src/platform.rs`), or when `.claude/settings.json` changes. The `shared:`
   blocks are written by `scripts/sync-agents.mjs`; never edit them here.
 - `CLAUDE.md`: imports `AGENTS.md` for Claude Code. `owner-only`.
+- `assets/brand/README.md`: the brand kit snapshot and the app icon, its two masters, its sizes and
+  how to regenerate it. Update when the masters, the sizes or the generator change
+  (`assets/brand/make-icons.mjs`, `icons.mjs`), or the GUI's icon path does
+  (`crates/sol-gui/tauri.conf.json`).
+- `assets/brand/kit/`: the brand kit as delivered at v0.15.0, its `README.md` and campaign
+  `copy.md` included. `frozen`: a snapshot that is never edited; a new delivery replaces it whole.
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process
   changes, or the `main` or tag rulesets do (`open-pr.md` lists the `main` rules, `merging.md`
   the tag rules).
