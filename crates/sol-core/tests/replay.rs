@@ -1,7 +1,7 @@
 //! Ordered replay of recorded GPU operations under virtual time (ADR 0008).
 #![allow(clippy::unwrap_used)]
 
-use sol_core::recording::{
+use sol_core::recording::replay::{
     Call, Expected, Gpu, Operation, Position, Replay, ReplayError, Script, ScriptError, Track,
 };
 use sol_core::tuner::{self, Action, Outcome};
@@ -38,7 +38,7 @@ fn reads_back(watts: u32) -> Operation {
 #[test]
 fn an_accepted_but_unenforced_power_limit_replays_as_not_enforced() {
     let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a"));
+    let gpu = script.add_device(info("gpu:a")).unwrap();
     script.discover(ms(0), ms(2), Ok(vec![gpu])).unwrap();
     script.observe(gpu, ms(10), ms(1), Operation::SetPowerLimit(limit(250), Ok(()))).unwrap();
     script.observe(gpu, ms(12), ms(1), reads_back(320)).unwrap();
@@ -60,7 +60,7 @@ fn divergence(f: impl FnOnce()) -> String {
 
 fn one_gpu(operations: Vec<Operation>) -> (Replay, Box<dyn GpuDevice>) {
     let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a"));
+    let gpu = script.add_device(info("gpu:a")).unwrap();
     script.discover(ms(0), ms(1), Ok(vec![gpu])).unwrap();
     for (i, operation) in (1..).zip(operations) {
         script.observe(gpu, ms(10 * i), ms(1), operation).unwrap();
@@ -106,7 +106,37 @@ fn a_call_the_recording_does_not_answer_is_never_invented() {
     assert_eq!(gpu.telemetry(), Err(DeviceError::Lost));
     let message = divergence(|| drop(gpu.telemetry()));
     assert_eq!(message, "replay diverged on gpu:a at operation 1: expected no further call, got telemetry()");
-    assert!(replay.finish().is_err() && replay_after.finish().is_err());
+    let expected = |index, actual| {
+        Err(ReplayError::Unexpected {
+            track: Track::Device(DeviceId("gpu:a".into())),
+            position: Position::Observed(index),
+            expected: if index == 0 { Expected::Call(Call::Telemetry) } else { Expected::Nothing },
+            actual,
+        })
+    };
+    assert_eq!(replay.finish(), expected(0, Call::FanTargets));
+    assert_eq!(replay_after.finish(), expected(1, Call::Telemetry));
+}
+
+#[test]
+fn dropping_a_replay_with_calls_left_fails_even_without_finish() {
+    let message = divergence(|| {
+        let (_replay, _gpu) = one_gpu(vec![Operation::SetFansAuto(Ok(()))]);
+    });
+    assert_eq!(message, "gpu:a left 1 call(s) unused from operation 0, starting with set_fans_auto()");
+    // Every call made, or the leftovers already read through `finish`: nothing more to say.
+    let (_replay, mut gpu) = one_gpu(vec![Operation::SetFansAuto(Ok(()))]);
+    gpu.set_fans_auto().unwrap();
+    let (replay, _gpu) = one_gpu(vec![Operation::SetFansAuto(Ok(()))]);
+    assert!(replay.finish().is_err());
+}
+
+#[test]
+fn a_script_rejects_a_gpu_identity_it_already_holds() {
+    let mut script = Script::default();
+    let gpu = script.add_device(info("gpu:a")).unwrap();
+    assert_eq!(script.add_device(info("gpu:a")), Err(ScriptError::DuplicateDevice(DeviceId("gpu:a".into()))));
+    assert_eq!(script.discover(ms(0), ms(1), Ok(vec![gpu, gpu])), Err(ScriptError::DiscoveredTwice(gpu)));
 }
 
 #[test]
@@ -140,8 +170,8 @@ fn a_skipped_restore_fails_the_replay() {
 #[test]
 fn independent_gpus_may_be_polled_in_another_order_but_each_keeps_its_own() {
     let mut script = Script::default();
-    let a = script.add_device(info("gpu:a"));
-    let b = script.add_device(info("gpu:b"));
+    let a = script.add_device(info("gpu:a")).unwrap();
+    let b = script.add_device(info("gpu:b")).unwrap();
     script.discover(ms(0), ms(1), Ok(vec![a, b])).unwrap();
     let hot =
         |temp| Operation::Telemetry(Ok(Telemetry { gpu_temp: Some(Celsius(temp)), ..Default::default() }));
@@ -166,7 +196,7 @@ fn independent_gpus_may_be_polled_in_another_order_but_each_keeps_its_own() {
 #[test]
 fn discovery_replays_its_typed_errors_and_a_returning_gpu_continues_its_sequence() {
     let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a"));
+    let gpu = script.add_device(info("gpu:a")).unwrap();
     script.discover(ms(0), ms(1), Err(BackendError::NotReady("redacted".into()))).unwrap();
     script.discover(ms(2_000), ms(1), Ok(vec![gpu])).unwrap();
     script.observe(gpu, ms(3_000), ms(1), Operation::Telemetry(Err(DeviceError::Lost))).unwrap();
@@ -193,7 +223,7 @@ fn discovery_replays_its_typed_errors_and_a_returning_gpu_continues_its_sequence
 #[test]
 fn virtual_time_tells_a_slow_call_from_a_polling_gap_without_sleeping() {
     let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a"));
+    let gpu = script.add_device(info("gpu:a")).unwrap();
     script.discover(ms(0), ms(2), Ok(vec![gpu])).unwrap();
     let ok = || Operation::Telemetry(Ok(Telemetry::default()));
     script.observe(gpu, ms(1_000), ms(5), ok()).unwrap();
@@ -228,8 +258,8 @@ fn virtual_time_tells_a_slow_call_from_a_polling_gap_without_sleeping() {
 #[test]
 fn a_gpu_polled_after_its_recorded_start_keeps_the_recorded_latency() {
     let mut script = Script::default();
-    let a = script.add_device(info("gpu:a"));
-    let b = script.add_device(info("gpu:b"));
+    let a = script.add_device(info("gpu:a")).unwrap();
+    let b = script.add_device(info("gpu:b")).unwrap();
     script.discover(ms(0), ms(1), Ok(vec![a, b])).unwrap();
     script.observe(a, ms(10), ms(100), Operation::Telemetry(Ok(Telemetry::default()))).unwrap();
     script.observe(b, ms(500), ms(20), Operation::Telemetry(Ok(Telemetry::default()))).unwrap();
@@ -251,8 +281,8 @@ fn a_gpu_polled_after_its_recorded_start_keeps_the_recorded_latency() {
 #[test]
 fn a_script_rejects_overlapping_calls_on_one_track_and_unknown_gpus() {
     let mut script = Script::default();
-    let a = script.add_device(info("gpu:a"));
-    let b = script.add_device(info("gpu:b"));
+    let a = script.add_device(info("gpu:a")).unwrap();
+    let b = script.add_device(info("gpu:b")).unwrap();
     let read = || Operation::Telemetry(Ok(Telemetry::default()));
     script.observe(a, ms(10), ms(5), read()).unwrap();
     // Another GPU may overlap; the same one can't start before its last call ended.
@@ -273,10 +303,10 @@ fn a_script_rejects_overlapping_calls_on_one_track_and_unknown_gpus() {
     );
 
     let mut other = Script::default();
-    other.add_device(info("gpu:x"));
-    let stranger = other.add_device(info("gpu:y"));
+    other.add_device(info("gpu:x")).unwrap();
+    let stranger = other.add_device(info("gpu:y")).unwrap();
     let mut one = Script::default();
-    one.add_device(info("gpu:a"));
+    one.add_device(info("gpu:a")).unwrap();
     assert_eq!(one.observe(stranger, ms(0), ms(1), read()), Err(ScriptError::UnknownGpu(stranger)));
     assert_eq!(one.discover(ms(0), ms(1), Ok(vec![stranger])), Err(ScriptError::UnknownGpu(stranger)));
 }
@@ -285,7 +315,7 @@ fn a_script_rejects_overlapping_calls_on_one_track_and_unknown_gpus() {
 fn fan_test(selection: Option<std::ops::Range<Duration>>) -> (Replay, Box<dyn GpuDevice>) {
     let duty = Percent::new(80.0).unwrap();
     let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a"));
+    let gpu = script.add_device(info("gpu:a")).unwrap();
     script.discover(ms(0), ms(1), Ok(vec![gpu])).unwrap();
     let read = || Operation::Telemetry(Ok(Telemetry::default()));
     script.observe(gpu, ms(100), ms(1), read()).unwrap();
@@ -366,7 +396,7 @@ fn a_selection_holds_the_calls_that_start_inside_it() {
 /// Recorded before the tuner read fan targets (#95): a fan write, then the fans still spinning up.
 fn before_fan_targets() -> (Script, Gpu) {
     let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a"));
+    let gpu = script.add_device(info("gpu:a")).unwrap();
     script.discover(ms(0), ms(1), Ok(vec![gpu])).unwrap();
     let duty = Percent::new(80.0).unwrap();
     script.observe(gpu, ms(10), ms(2), Operation::SetFanDuty(duty, Ok(()))).unwrap();
@@ -479,6 +509,79 @@ fn synthetic_responses_are_served_by_place_then_in_the_order_added() {
             Position::Observed(1),
             Position::Synthetic { before: 2, nth: 0 },
         ]
+    );
+}
+
+/// Two GPUs found after the driver was first not ready, a GPU that left early, and a late
+/// rediscovery followed by a restore.
+fn two_gpus_and_a_straggler() -> Script {
+    let mut script = Script::default();
+    let a = script.add_device(info("gpu:a")).unwrap();
+    let b = script.add_device(info("gpu:b")).unwrap();
+    let c = script.add_device(info("gpu:c")).unwrap();
+    let read = || Operation::Telemetry(Ok(Telemetry::default()));
+    script.discover(ms(0), ms(500), Err(BackendError::NotReady("redacted".into()))).unwrap();
+    script.discover(ms(1_000), ms(200), Ok(vec![a, b, c])).unwrap();
+    script.observe(c, ms(1_300), ms(1), read()).unwrap();
+    script.synthesize(c, 1, ms(1), Operation::FanTargets(Err(DeviceError::NotSupported))).unwrap();
+    script.observe(a, ms(2_000), ms(1), read()).unwrap();
+    script.observe(b, ms(2_000), ms(2), read()).unwrap();
+    script.observe(a, ms(3_000), ms(1), read()).unwrap();
+    script.observe(b, ms(3_000), ms(1), Operation::TuningState(Ok(TuningState::default()))).unwrap();
+    script.discover(ms(9_000), ms(1), Ok(vec![a, b])).unwrap();
+    script.observe(a, ms(9_500), ms(1), Operation::SetFansAuto(Ok(()))).unwrap();
+    script
+}
+
+#[test]
+fn discovery_before_a_selection_is_context_and_takes_no_time_in_it() {
+    let mut script = two_gpus_and_a_straggler();
+    script.select(ms(1_500)..ms(4_000)).unwrap();
+    let replay = Replay::new(script);
+    let mut backend = replay.backend();
+
+    assert!(matches!(backend.devices(), Err(BackendError::NotReady(_))));
+    let devices = backend.devices().unwrap();
+    assert_eq!(replay.now(), ms(1_500), "discovery before the selection moves no time");
+    let (a, b) = (&devices[0], &devices[1]);
+    // Interleaved the other way round from the recording.
+    b.telemetry().unwrap();
+    a.telemetry().unwrap();
+    b.tuning_state().unwrap();
+    a.telemetry().unwrap();
+    let timings: Vec<_> = replay.events()[2..].iter().map(|e| (e.waited, e.took)).collect();
+    assert_eq!(timings, [(ms(500), ms(2)), (ms(0), ms(1)), (ms(997), ms(1)), (ms(0), ms(1))]);
+    // gpu:c has nothing in the selection, so its synthetic response isn't wanted either, and
+    // the rediscovery and restore after the selection are not part of it.
+    replay.finish().unwrap();
+    let message = divergence(|| drop(backend.devices()));
+    assert_eq!(
+        message,
+        "replay diverged on discovery at operation 2: expected the end of the selection, got devices()"
+    );
+}
+
+#[test]
+fn context_discovery_is_optional_but_discovery_inside_a_selection_is_not() {
+    // Only the restore: the test stops discovering once it has the GPU, and the rediscovery
+    // at 9 s stays unused.
+    let mut script = two_gpus_and_a_straggler();
+    script.select(ms(9_400)..ms(10_000)).unwrap();
+    let replay = Replay::new(script);
+    let mut backend = replay.backend();
+    assert!(backend.devices().is_err());
+    let mut devices = backend.devices().unwrap();
+    devices[0].set_fans_auto().unwrap();
+    replay.finish().unwrap();
+    assert_eq!(replay.now(), ms(9_501));
+
+    let mut script = two_gpus_and_a_straggler();
+    script.select(ms(900)..ms(4_000)).unwrap();
+    let replay = Replay::new(script);
+    assert!(replay.backend().devices().is_err());
+    assert_eq!(
+        replay.finish().unwrap_err().to_string(),
+        "discovery left 1 call(s) unused from operation 1, starting with devices()"
     );
 }
 

@@ -1,16 +1,12 @@
 //! Recordings. A snapshot captures one discovery and one set of reads from a single GPU, and
 //! timed capture samples every GPU on a schedule. Replay presents observations through the
-//! backend API: a snapshot as it was read, and a [`Script`] in order under virtual time.
+//! backend API: a snapshot as it was read, and a [`replay::Script`] in order under virtual time.
 
 mod capture;
-mod replay;
+pub mod replay;
 mod timed;
 mod v1;
 
-pub use replay::{
-    Call, Event, Expected, Gpu, Observed, Operation, Position, Replay, ReplayBackend, ReplayError, Script,
-    ScriptError, Track,
-};
 pub use timed::TimedCapture;
 
 use crate::{

@@ -117,6 +117,10 @@ pub struct Script {
 pub enum ScriptError {
     #[error("{0:?} is not a GPU of this script")]
     UnknownGpu(Gpu),
+    #[error("the script already has a GPU {0}")]
+    DuplicateDevice(DeviceId),
+    #[error("one discovery lists {0:?} twice")]
+    DiscoveredTwice(Gpu),
     /// Calls on one track run one after another, so each starts after the last one ended.
     #[error("{track} operation {index} starts before the previous one ended or ends past the timeline")]
     Overlap { track: Track, index: usize },
@@ -140,9 +144,13 @@ fn append<T>(
 }
 
 impl Script {
-    pub fn add_device(&mut self, info: DeviceInfo) -> Gpu {
+    /// Add a GPU by its recorded identity, which a divergence names, so it must be unique.
+    pub fn add_device(&mut self, info: DeviceInfo) -> Result<Gpu, ScriptError> {
+        if self.devices.iter().any(|device| device.info.id == info.id) {
+            return Err(ScriptError::DuplicateDevice(info.id));
+        }
         self.devices.push(Device { info, observed: Vec::new(), synthetic: Vec::new() });
-        Gpu(self.devices.len() - 1)
+        Ok(Gpu(self.devices.len() - 1))
     }
 
     /// Record the next call to [`Backend::devices`] and its outcome.
@@ -152,10 +160,15 @@ impl Script {
         duration: Duration,
         outcome: Result<Vec<Gpu>, BackendError>,
     ) -> Result<(), ScriptError> {
-        if let Ok(gpus) = &outcome
-            && let Some(gpu) = gpus.iter().find(|gpu| gpu.0 >= self.devices.len())
-        {
-            return Err(ScriptError::UnknownGpu(*gpu));
+        if let Ok(gpus) = &outcome {
+            for (i, gpu) in gpus.iter().enumerate() {
+                if gpu.0 >= self.devices.len() {
+                    return Err(ScriptError::UnknownGpu(*gpu));
+                }
+                if gpus[..i].contains(gpu) {
+                    return Err(ScriptError::DiscoveredTwice(*gpu));
+                }
+            }
         }
         append(|| Track::Discovery, &mut self.discoveries, Observed { start, duration, value: outcome })
     }
@@ -198,9 +211,12 @@ impl Script {
         Ok(())
     }
 
-    /// Replay only the device operations that start within `range`, for a test focused on one
-    /// interval. All of them must be used, and none outside it is answered. Discovery is context
-    /// and is replayed in full. Virtual time starts at the selection's start.
+    /// Replay only the operations and discoveries that start within `range`, for a test focused
+    /// on one interval. All of them must be used, and none after it is answered. Discoveries
+    /// before it are context: they are answered first, in order, so the test can find its GPUs,
+    /// but they need not all be used and take no virtual time, which starts at the selection's
+    /// start. A GPU's synthetic responses count only where the selection holds some of its
+    /// recorded operations.
     pub fn select(&mut self, range: Range<Duration>) -> Result<(), ScriptError> {
         if range.is_empty() {
             return Err(ScriptError::EmptySelection);
@@ -278,42 +294,62 @@ struct Step<T> {
     start: Duration,
     duration: Duration,
     value: T,
+    /// Discovery before a selection: answered in order, but optional and off the clock.
+    context: bool,
+}
+
+impl<T> Step<T> {
+    fn observed(index: usize, observed: Observed<T>, context: bool) -> Self {
+        let Observed { start, duration, value } = observed;
+        Self { position: Position::Observed(index), start, duration, value, context }
+    }
+}
+
+/// Where a call lands once a queue runs out, and what it finds there.
+#[derive(Debug, Clone, Copy)]
+struct End {
+    position: Position,
+    expected: Expected,
 }
 
 #[derive(Debug)]
 struct Queue<T> {
     track: Track,
     steps: VecDeque<Step<T>>,
-    /// Where a call lands once the steps run out, and what it finds there.
-    end: (Position, Expected),
+    end: End,
+}
+
+/// The indices of the recorded calls a selection holds. Calls are in start order, so they
+/// are consecutive. Without a selection, all of them.
+fn held<T>(observed: &[Observed<T>], selection: Option<&Range<Duration>>) -> Range<usize> {
+    let before = |time: Duration| observed.iter().take_while(|o| o.start < time).count();
+    selection.map_or(0..observed.len(), |range| before(range.start)..before(range.end))
+}
+
+fn end(selection: Option<&Range<Duration>>, held: &Range<usize>) -> End {
+    let expected = if selection.is_some() { Expected::EndOfSelection } else { Expected::Nothing };
+    End { position: Position::Observed(held.end), expected }
 }
 
 impl Queue<Result<Vec<Gpu>, BackendError>> {
-    fn discovery(observed: Vec<Observed<Result<Vec<Gpu>, BackendError>>>) -> Self {
-        let end = (Position::Observed(observed.len()), Expected::Nothing);
+    fn discovery(
+        observed: Vec<Observed<Result<Vec<Gpu>, BackendError>>>,
+        selection: Option<&Range<Duration>>,
+    ) -> Self {
+        let held = held(&observed, selection);
         let steps = observed
             .into_iter()
             .enumerate()
-            .map(|(index, o)| Step {
-                position: Position::Observed(index),
-                start: o.start,
-                duration: o.duration,
-                value: o.value,
-            })
+            .take(held.end)
+            .map(|(index, o)| Step::observed(index, o, index < held.start))
             .collect();
-        Self { track: Track::Discovery, steps, end }
+        Self { track: Track::Discovery, steps, end: end(selection, &held) }
     }
 }
 
 impl Queue<Operation> {
     fn device(device: Device, selection: Option<&Range<Duration>>) -> Self {
-        // Operations are in start order, so those a selection holds are consecutive: `held`.
-        let count = |bound: fn(&Range<Duration>) -> Duration| {
-            selection.map_or(device.observed.len(), |range| {
-                device.observed.iter().take_while(|o| o.start < bound(range)).count()
-            })
-        };
-        let held = selection.map_or(0, |_| count(|r| r.start))..count(|r| r.end);
+        let held = held(&device.observed, selection);
         let mut synthetic = device.synthetic;
         synthetic.sort_by_key(|s| s.before);
         let mut synthetic = synthetic.into_iter().peekable();
@@ -323,12 +359,13 @@ impl Queue<Operation> {
             let mut nth = 0;
             while let Some(s) = synthetic.next_if(|s| s.before == index) {
                 // One placed after the selection's last operation still belongs to it.
-                if (held.start..=held.end).contains(&index) {
+                if !held.is_empty() && (held.start..=held.end).contains(&index) {
                     steps.push_back(Step {
                         position: Position::Synthetic { before: index, nth },
                         start: Duration::ZERO,
                         duration: s.duration,
                         value: s.operation,
+                        context: false,
                     });
                 }
                 nth += 1;
@@ -336,32 +373,27 @@ impl Queue<Operation> {
             if let Some(o) = observed.next()
                 && held.contains(&index)
             {
-                steps.push_back(Step {
-                    position: Position::Observed(index),
-                    start: o.start,
-                    duration: o.duration,
-                    value: o.value,
-                });
+                steps.push_back(Step::observed(index, o, false));
             }
         }
-        let end = if selection.is_some() { Expected::EndOfSelection } else { Expected::Nothing };
-        Self { track: Track::Device(device.info.id), steps, end: (Position::Observed(held.end), end) }
+        Self { track: Track::Device(device.info.id), steps, end: end(selection, &held) }
     }
 }
 
 impl<T> Queue<T> {
     fn unused(&self, call: impl Fn(&T) -> Call) -> Option<ReplayError> {
-        let step = self.steps.front()?;
+        let mut required = self.steps.iter().filter(|step| !step.context);
+        let step = required.next()?;
         Some(ReplayError::Unused {
             track: self.track.clone(),
             position: step.position,
             expected: call(&step.value),
-            remaining: self.steps.len(),
+            remaining: 1 + required.count(),
         })
     }
 }
 
-// A call the replay answered. `waited` is the virtual time that passed before the call began,
+/// A call the replay answered. `waited` is the virtual time that passed before the call began,
 /// the gap between polls; `took` is how long the driver took to answer it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
@@ -376,17 +408,45 @@ pub struct Event {
 struct State {
     discoveries: Queue<Result<Vec<Gpu>, BackendError>>,
     devices: Vec<(DeviceInfo, Queue<Operation>)>,
-    log: Log,
+    progress: Progress,
 }
 
+impl State {
+    /// The first divergence, or else the first call the script requires that nothing made.
+    fn verdict(&self) -> Result<(), ReplayError> {
+        if let Some(error) = &self.progress.divergence {
+            return Err(error.clone());
+        }
+        let discovery = self.discoveries.unused(|_| Call::Discovery);
+        let mut devices = self.devices.iter().filter_map(|(_, queue)| queue.unused(Operation::call));
+        discovery.or_else(|| devices.next()).map_or(Ok(()), Err)
+    }
+}
+
+// A test that never asks for the verdict still fails on a call nothing made, such as a skipped
+// restore. A divergence has already panicked, and a second panic while unwinding would abort.
+impl Drop for State {
+    fn drop(&mut self) {
+        if !self.progress.finished
+            && !std::thread::panicking()
+            && let Err(error @ ReplayError::Unused { .. }) = self.verdict()
+        {
+            panic!("{error}");
+        }
+    }
+}
+
+/// How far the replay has got: virtual time, the calls answered, and the first divergence.
 #[derive(Debug, Default)]
-struct Log {
+struct Progress {
     now: Duration,
     events: Vec<Event>,
     divergence: Option<ReplayError>,
+    /// Whether the test has read the verdict through [`Replay::finish`].
+    finished: bool,
 }
 
-impl Log {
+impl Progress {
     // Answer `actual` from the front of `queue`, or latch the first divergence. A call starts at
     // its recorded start, or now if that has passed, and then takes its recorded duration.
     fn take<T>(
@@ -395,13 +455,13 @@ impl Log {
         actual: Call,
         call: impl Fn(&T) -> Call,
     ) -> Result<T, ReplayError> {
-        let Self { now, events, divergence } = self;
+        let Self { now, events, divergence, .. } = self;
         if let Some(error) = divergence {
             return Err(error.clone());
         }
         match queue.steps.pop_front() {
             Some(step) if call(&step.value) == actual => {
-                let Step { position, start, duration, value } = step;
+                let Step { position, start, duration, value, context } = step;
                 let begin = start.max(*now);
                 events.push(Event {
                     track: queue.track.clone(),
@@ -410,14 +470,19 @@ impl Log {
                     waited: begin - *now,
                     took: duration,
                 });
-                // Calls on other GPUs can push `now` past a recorded start, never past the end.
-                *now = begin.saturating_add(duration);
+                // When a call on another GPU has run past this call's recorded start, it starts
+                // now and keeps its recorded duration: the polling gap shrinks, the latency doesn't.
+                // Context from before a selection happened before the clock started.
+                if !context {
+                    *now = begin.saturating_add(duration);
+                }
                 Ok(value)
             }
             front => {
-                let (position, expected) = front
-                    .as_ref()
-                    .map_or(queue.end, |step| (step.position, Expected::Call(call(&step.value))));
+                let End { position, expected } = front.as_ref().map_or(queue.end, |step| End {
+                    position: step.position,
+                    expected: Expected::Call(call(&step.value)),
+                });
                 let error =
                     ReplayError::Unexpected { track: queue.track.clone(), position, expected, actual };
                 if let Some(step) = front {
@@ -432,7 +497,9 @@ impl Log {
 
 /// Serves a [`Script`] through the backend API. A call the script does not expect next fails
 /// the test: it panics with the divergence, which [`Replay::finish`] also returns. A result is
-/// never invented, because a made-up answer could make faulty code look safe.
+/// never invented, because a made-up answer could make faulty code look safe. When the last
+/// handle is dropped, a call the script requires that nothing made also fails the test, unless
+/// [`Replay::finish`] already reported it.
 #[derive(Debug, Clone)]
 pub struct Replay(Arc<Mutex<State>>);
 
@@ -446,20 +513,20 @@ impl Replay {
             .collect();
         let now = selection.map_or(Duration::ZERO, |range| range.start);
         Self(Arc::new(Mutex::new(State {
-            discoveries: Queue::discovery(script.discoveries),
+            discoveries: Queue::discovery(script.discoveries, selection),
             devices,
-            log: Log { now, ..Log::default() },
+            progress: Progress { now, ..Progress::default() },
         })))
     }
 
     /// Virtual time since the recording's origin: where the last answered call ended.
     pub fn now(&self) -> Duration {
-        self.lock().log.now
+        self.lock().progress.now
     }
 
     /// Every call answered so far, in the order it was made.
     pub fn events(&self) -> Vec<Event> {
-        self.lock().log.events.clone()
+        self.lock().progress.events.clone()
     }
 
     /// A backend whose discovery answers from the script. Every device it returns shares the
@@ -468,15 +535,11 @@ impl Replay {
         ReplayBackend(self.clone())
     }
 
-    /// The first divergence, or else the first recorded call nothing made.
+    /// The first divergence, or else the first call the script requires that nothing made.
     pub fn finish(&self) -> Result<(), ReplayError> {
-        let state = self.lock();
-        if let Some(error) = &state.log.divergence {
-            return Err(error.clone());
-        }
-        let discovery = state.discoveries.unused(|_| Call::Discovery);
-        let mut devices = state.devices.iter().filter_map(|(_, queue)| queue.unused(Operation::call));
-        discovery.or_else(|| devices.next()).map_or(Ok(()), Err)
+        let mut state = self.lock();
+        state.progress.finished = true;
+        state.verdict()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -484,13 +547,13 @@ impl Replay {
     }
 
     // Only discovery hands out a `Gpu`, and the script checked every one it lists.
-    fn device<T>(&self, gpu: Gpu, actual: Call, answer: impl FnOnce(Operation) -> Option<T>) -> T {
+    fn answer<T>(&self, gpu: Gpu, actual: Call, extract: impl FnOnce(Operation) -> Option<T>) -> T {
         let result = {
             let mut state = self.lock();
-            let State { devices, log, .. } = &mut *state;
-            log.take(&mut devices[gpu.0].1, actual, Operation::call)
+            let State { devices, progress, .. } = &mut *state;
+            progress.take(&mut devices[gpu.0].1, actual, Operation::call)
         };
-        match result.map(answer) {
+        match result.map(extract) {
             Ok(Some(value)) => value,
             Ok(None) => unreachable!("an operation that matches {actual} answers it"),
             Err(error) => diverged(&error),
@@ -503,6 +566,8 @@ fn diverged(error: &ReplayError) -> ! {
     panic!("{error}")
 }
 
+/// The [`Backend`] a [`Replay`] hands to the code under test, while the test keeps the
+/// [`Replay`] to read time, events and the verdict.
 #[derive(Debug)]
 pub struct ReplayBackend(Replay);
 
@@ -514,8 +579,8 @@ impl Backend for ReplayBackend {
     fn devices(&mut self) -> Result<Vec<Box<dyn GpuDevice>>, BackendError> {
         let outcome = {
             let mut state = self.0.lock();
-            let State { discoveries, devices, log } = &mut *state;
-            log.take(discoveries, Call::Discovery, |_| Call::Discovery).map(|outcome| {
+            let State { discoveries, devices, progress } = &mut *state;
+            progress.take(discoveries, Call::Discovery, |_| Call::Discovery).map(|outcome| {
                 outcome.map(|gpus| {
                     gpus.into_iter().map(|gpu| (gpu, devices[gpu.0].0.clone())).collect::<Vec<_>>()
                 })
@@ -525,7 +590,7 @@ impl Backend for ReplayBackend {
             Ok(outcome) => Ok(outcome?
                 .into_iter()
                 .map(|(gpu, info)| {
-                    Box::new(ReplayDevice { replay: self.0.clone(), gpu, info }) as Box<dyn GpuDevice>
+                    Box::new(ScriptedDevice { replay: self.0.clone(), gpu, info }) as Box<dyn GpuDevice>
                 })
                 .collect()),
             Err(error) => diverged(&error),
@@ -534,7 +599,7 @@ impl Backend for ReplayBackend {
 }
 
 #[derive(Debug)]
-struct ReplayDevice {
+struct ScriptedDevice {
     replay: Replay,
     gpu: Gpu,
     info: DeviceInfo,
@@ -542,14 +607,14 @@ struct ReplayDevice {
 
 macro_rules! answer {
     ($self:ident, $call:expr, $pattern:pat => $value:expr) => {
-        $self.replay.device($self.gpu, $call, |operation| match operation {
+        $self.replay.answer($self.gpu, $call, |operation| match operation {
             $pattern => Some($value),
             _ => None,
         })
     };
 }
 
-impl GpuDevice for ReplayDevice {
+impl GpuDevice for ScriptedDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }

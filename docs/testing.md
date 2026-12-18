@@ -59,20 +59,22 @@ checks redaction and distinguishes initialisation, discovery and sensor failures
 
 ### Ordered replay
 
-`cargo test --locked -p sol-core --test replay` covers `recording::Replay`, which serves a
-`Script` of discovery outcomes and each GPU's operations, writes included, through the
+`cargo test --locked -p sol-core --test replay` covers `recording::replay::Replay`, which
+serves a `Script` of discovery outcomes and each GPU's operations, writes included, through the
 `Backend` interface ([ADR 0008](adr/0008-replay-recorded-gpu-operations.md)). Each GPU answers
 its calls in the recorded order with exact write arguments, while different GPUs may be polled
 in any order. There is no state model: a power limit the driver accepted but never enforced
 replays through `tuner::write_and_verify` as *not enforced*. A call the script doesn't expect
 next panics with the device, operation index, expected call and actual call, and
 `Replay::finish` reports it, or else the first call nothing made, such as a skipped restore.
-`Script::select` limits a test to the operations that start in an interval, all of which must
-be used. `Script::synthesize` adds a response for a call the recording never saw, reported as
-synthetic and kept apart from the recorded operations. Virtual time moves to each call's
-recorded start and on by its duration, so `Replay::events` tells a slow driver call from a gap
-between polls without sleeping. Scripts are built in code for now; reading them from recording
-files is later work under #20.
+Dropping the replay without calling `finish` panics on such a call too, so a test can't forget
+the check. `Script::select` limits a test to the operations and discoveries that start in an
+interval, all of which must be used. Discoveries before it are optional context that takes no
+virtual time, so a focused test can find its GPUs. `Script::synthesize` adds a response for a
+call the recording never saw, reported as synthetic and kept apart from the recorded operations.
+Virtual time moves to each call's recorded start and on by its duration, so `Replay::events`
+tells a slow driver call from a gap between polls without sleeping. Scripts are built in code
+for now. Reading them from recording files is later work under #20.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 

@@ -56,7 +56,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `tuner` (plan / gate / write / verify), `fan` (curve engine), `profile` (TOML),
   `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection) and `recording`
   (single-GPU snapshot replay and timed capture, tested in `tests/recording.rs` and
-  `tests/timed_capture.rs`).
+  `tests/timed_capture.rs`, and `recording::replay`, ordered replay under virtual time, tested
+  in `tests/replay.rs`).
 - `crates/sol-nvidia`: NVML backend. `sol-amd` / `sol-intel`: detection stubs.
 - `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL, and
   `identity`, the clients' check of who owns the pipe (ADR 0006).
