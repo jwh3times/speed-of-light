@@ -81,7 +81,7 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `manifest.json`, which `scripts/check-vendored.mjs` checks.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `assets/brand/`: the app icon and the brand kit (`assets/brand/README.md`). The icon has two
-  masters, `sol-icon-micro.svg` (16 to 24 px) and `sol-icon.svg` (above); edit only them, then run
+  masters, `sol-icon-micro.svg` (the smallest sizes) and `sol-icon.svg`; edit only them, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.
   `icons.mjs` holds its frame plan and ICO packing, tested in `icons.test.mjs`. The GUI's window
   and tray icon is `sol-icon.ico` (`crates/sol-gui/tauri.conf.json`). `kit/` is the brand kit as

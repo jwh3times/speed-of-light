@@ -71,3 +71,13 @@ export function readIco(ico) {
   }
   return frames;
 }
+
+// Throws unless the ICO holds exactly these { size, png } frames, in this order, byte for byte.
+export function checkIco(ico, wanted) {
+  const frames = readIco(ico);
+  if (frames.length !== wanted.length) throw new Error(`ico: ${frames.length} frames, wanted ${wanted.length}`);
+  frames.forEach(({ size, png }, i) => {
+    if (size !== wanted[i].size) throw new Error(`ico frame ${i}: ${size} px, wanted ${wanted[i].size} px`);
+    if (!png.equals(wanted[i].png)) throw new Error(`ico frame ${i}: not the ${size} px PNG`);
+  });
+}

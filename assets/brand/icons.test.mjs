@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { framePlan, icoSizes, packIco, pngSize, readIco } from './icons.mjs';
+import { checkIco, framePlan, icoSizes, packIco, pngSize, readIco } from './icons.mjs';
 
 // A stand-in PNG: the signature, an IHDR chunk naming its size, and some bytes unique to it.
 function fakePng(width, height = width) {
@@ -38,7 +38,7 @@ test('a PNG size comes from its IHDR, and anything else is refused', () => {
   assert.throws(() => pngSize(fakePng(16).subarray(0, 20)), /not a PNG/);
 });
 
-test('the ICO holds the kit ten frames, smallest first', () => {
+test("the ICO holds the kit's ten frames, smallest first", () => {
   assert.deepEqual(icoSizes(), [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]);
 });
 
@@ -82,6 +82,16 @@ test('reading refuses a file that is not an ICO', () => {
   reserved.writeUInt16LE(1, 0);
   assert.throws(() => readIco(reserved), /not an ICO/);
   assert.throws(() => readIco(ico.subarray(0, 4)), /not an ICO/);
+});
+
+test('checking an ICO passes the frames it was packed from and names any difference', () => {
+  const frames = [16, 32, 256].map((size) => ({ size, png: fakePng(size) }));
+  const ico = packIco(frames);
+  assert.doesNotThrow(() => checkIco(ico, frames));
+  assert.throws(() => checkIco(ico, frames.slice(0, 2)), /3 frames, wanted 2/);
+  assert.throws(() => checkIco(packIco([frames[1], frames[0], frames[2]]), frames), /frame 0: 32 px, wanted 16 px/);
+  const other = { size: 32, png: Buffer.concat([fakePng(32), Buffer.from([1])]) };
+  assert.throws(() => checkIco(ico, [frames[0], other, frames[2]]), /frame 1: not the 32 px PNG/);
 });
 
 test('reading refuses a frame that runs past the end of the file', () => {
