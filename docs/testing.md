@@ -45,9 +45,9 @@ calls and supplies errors containing private text to check that only their categ
 
 Use trusted fixtures here. The snapshot reader checks schema 1 and the single-device count,
 but does not validate the size, timings or redaction of an imported file. Repeated reads return
-the same snapshot. [ADR 0008](adr/0008-replay-recorded-gpu-operations.md) and
-[ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describe the broader design for
-ordered replay and multi-segment capture.
+the same snapshot. [Ordered replay](#ordered-replay) serves recorded operations, writes
+included, and [ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describes the broader
+design for multi-segment capture.
 
 ### Timed capture
 
@@ -73,8 +73,8 @@ interval, all of which must be used. Discoveries before it are optional context 
 virtual time, so a focused test can find its GPUs. `Script::synthesize` adds a response for a
 call the recording never saw, reported as synthetic and kept apart from the recorded operations.
 Virtual time moves to each call's recorded start and on by its duration, so `Replay::events`
-tells a slow driver call from a gap between polls without sleeping. Scripts are built in code
-for now. Reading them from recording files is later work under #20.
+tells a slow driver call from a gap between polls without sleeping. Scripts are built in code:
+nothing reads a recording file into one.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 

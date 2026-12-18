@@ -125,3 +125,9 @@ A consecutive part of a **Recording** that shares its timeline and GPU identitie
 
 **Replay**:
 Reproduction of the observations in a **Recording** without accessing real hardware.
+
+**Synthetic response**:
+A result a test supplies during a **Replay** for a call the **Recording** never observed. It is
+kept apart from the recording's observations and is never evidence for the **Compatibility
+matrix**.
+_Avoid_: invented result, fake response, stub
