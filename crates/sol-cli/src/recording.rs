@@ -1,6 +1,6 @@
 //! `sol recording`: check a recording before sharing it, or before trusting one.
 use anyhow::{Context, Result, anyhow, ensure};
-use sol_core::recording::{Origin, ReadSummary, Recording, SEGMENT_LIMIT, Stop, Summary};
+use sol_core::recording::{Origin, ReadSummary, Recording, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Stop, Summary};
 use std::{fmt::Write, fs::File, io::Read, path::Path, time::Duration};
 
 /// What a matching checksum shows, and what it can't.
@@ -41,7 +41,7 @@ fn read(path: &Path) -> Result<Recording> {
     let size = file.metadata().with_context(open)?.len();
     ensure!(
         size <= SEGMENT_LIMIT as u64,
-        "{} is {size} bytes, over the 32 MiB limit for one recording segment",
+        "{} is {size} bytes, over the {SEGMENT_LIMIT_MIB} MiB limit for one recording segment",
         path.display()
     );
     let mut bytes = Vec::new();
@@ -56,10 +56,12 @@ fn read(path: &Path) -> Result<Recording> {
     })
 }
 
-fn stop(stop: Stop) -> &'static str {
+fn stop(stop: Stop) -> String {
     match stop {
-        Stop::Complete => "complete",
-        Stop::SizeLimit => "stopped at the 32 MiB limit, so later samples are missing",
+        Stop::Complete => "complete".into(),
+        Stop::SizeLimit => {
+            format!("stopped at the {SEGMENT_LIMIT_MIB} MiB limit, so later samples are missing")
+        }
     }
 }
 

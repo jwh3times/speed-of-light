@@ -117,7 +117,8 @@ checks cover the schema, the 32 MiB limit, unknown fields, references, timings a
 redaction wouldn't have written. Each problem gives its location without repeating the file's
 text. The file ends with a SHA-256 checksum of its content, so re-indenting it or changing its
 line endings is fine, but changing a value is not. Anyone can recompute a checksum, so a match
-shows the file is intact, not who made it.
+shows the file is intact, not who made it. Recordings made with v0.15 or v0.16 have no checksum
+and are refused, so record them again.
 
 Let the command finish. It publishes the file only at the end and refuses to overwrite an
 existing file. At 32 MiB it saves the complete samples that fit, marks the recording

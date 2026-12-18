@@ -63,7 +63,9 @@ checks redaction and distinguishes initialisation, discovery and sensor failures
 `TimedCapture`, then edits the JSON to break each rule `Recording::from_json` enforces:
 - the checksum, which a changed value breaks and re-indenting doesn't
 - the 32 MiB limit, checked before parsing
-- an unsupported schema
+- a file that isn't a JSON object, an unsupported schema, and a recording with no checksum from
+  before recordings were sealed
+- no backends, or a first call far from zero that suggests an absolute time
 - unknown fields and wrong types, reported by line and column with the file's text withheld
 - samples that miss, repeat or invent a GPU
 - calls out of order or overflowing

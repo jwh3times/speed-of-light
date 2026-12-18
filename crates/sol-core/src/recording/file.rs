@@ -1,12 +1,20 @@
 //! Reading a timed recording file. A file is untrusted input: it may be damaged, edited or
 //! made by hand, so nothing reads it before it has been checked here.
 
-use super::v1::{self, Failure, Observation, RuntimeFailure};
+use super::{
+    SIMULATED,
+    v1::{self, Failure, Observation, RuntimeFailure},
+};
 use crate::Vendor;
 use std::{fmt, time::Duration};
 
-/// The most a single recording segment may hold.
-pub const SEGMENT_LIMIT: usize = 32 * 1024 * 1024;
+/// The most a single recording segment may hold, in MiB and in bytes.
+pub const SEGMENT_LIMIT_MIB: usize = 32;
+pub const SEGMENT_LIMIT: usize = SEGMENT_LIMIT_MIB * 1024 * 1024;
+
+/// Capture starts its clock as it opens the first backend, so the first call starts within
+/// moments of zero. Later than this, the file may hold an absolute time.
+const FIRST_CALL_WITHIN: Duration = Duration::from_secs(60);
 
 /// Past this many, a damaged file's problems are counted rather than listed.
 const MOST_PROBLEMS: usize = 20;
@@ -107,37 +115,50 @@ impl Recording {
         let refuse = |problem: String| Err(Invalid { problems: vec![problem] });
         if bytes.len() > SEGMENT_LIMIT {
             return refuse(format!(
-                "the file is {} bytes, over the 32 MiB ({SEGMENT_LIMIT} bytes) limit for one segment",
+                "the file is {} bytes, over the {SEGMENT_LIMIT_MIB} MiB ({SEGMENT_LIMIT} bytes) limit for one \
+                 segment",
                 bytes.len()
             ));
+        }
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return refuse("the file isn't a JSON object, so it isn't a recording `sol record` wrote".into());
         }
         // Read the schema first, so a newer file is named as such rather than as unknown fields.
         #[derive(serde::Deserialize)]
         struct Probe {
             recording_schema: Option<serde::de::IgnoredAny>,
+            sha256: Option<serde::de::IgnoredAny>,
         }
         #[derive(serde::Deserialize)]
         struct Schema {
             recording_schema: u64,
         }
-        match serde_json::from_slice::<Probe>(bytes) {
+        let sealed = match serde_json::from_slice::<Probe>(bytes) {
             Err(e) => return refuse(json_problem(&e)),
-            Ok(Probe { recording_schema: None }) => {
+            Ok(Probe { recording_schema: None, .. }) => {
                 return refuse(
                     "there's no `recording_schema` field, so this isn't a recording `sol record` wrote"
                         .into(),
                 );
             }
-            Ok(_) => match serde_json::from_slice::<Schema>(bytes) {
-                Err(e) => return refuse(json_problem(&e)),
-                Ok(Schema { recording_schema: s }) if s != u64::from(v1::SCHEMA) => {
-                    return refuse(format!(
-                        "unsupported recording schema {s}: this build of sol reads schema {}",
-                        v1::SCHEMA
-                    ));
-                }
-                Ok(_) => {}
-            },
+            Ok(Probe { sha256, .. }) => sha256.is_some(),
+        };
+        match serde_json::from_slice::<Schema>(bytes) {
+            Err(e) => return refuse(json_problem(&e)),
+            Ok(Schema { recording_schema: s }) if s != u64::from(v1::SCHEMA) => {
+                return refuse(format!(
+                    "unsupported recording schema {s}: this build of sol reads schema {}",
+                    v1::SCHEMA
+                ));
+            }
+            Ok(_) => {}
+        }
+        if !sealed {
+            return refuse(
+                "there's no `sha256` checksum, so sol v0.15 or v0.16 wrote it, before recordings were \
+                 sealed: record it again with this version"
+                    .into(),
+            );
         }
         let doc: v1::Timed =
             serde_json::from_slice(bytes).map_err(|e| Invalid { problems: vec![json_problem(&e)] })?;
@@ -207,6 +228,7 @@ impl Recording {
                 .map(|(operation, t)| t.summary(operation))
                 .collect();
         }
+        // Validation put every call after the one before it, so these differences can't underflow.
         let starts: Vec<u64> =
             doc.samples.iter().filter_map(|frame| frame.first().map(|r| r.telemetry.start_ns)).collect();
         let polls = (starts.len() >= 2).then(|| {
@@ -224,7 +246,8 @@ impl Recording {
             .map(|(call, ns)| SlowCall { call, duration: Duration::from_nanos(ns) });
         Summary {
             schema: doc.recording_schema,
-            origin: if doc.backends.iter().all(|b| b.name == "simulated") && !doc.backends.is_empty() {
+            // Validation refuses a file with no backends.
+            origin: if doc.backends.iter().all(|b| b.name == SIMULATED) {
                 Origin::Simulated
             } else {
                 Origin::Hardware
@@ -265,7 +288,7 @@ fn json_problem(e: &serde_json::Error) -> String {
 
 fn check_checksum(doc: &v1::Timed, problems: &mut Vec<String>) {
     let sha = &doc.sha256;
-    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if !super::capture::lower_hex(sha, 64) {
         problems.push("the `sha256` field isn't a SHA-256 checksum (64 lowercase hex digits)".into());
         return;
     }
@@ -294,6 +317,9 @@ fn backend_label(index: usize, backend: &v1::Runtime) -> String {
 /// Discovery agrees with the GPUs listed, and every sample reads each of them exactly once.
 /// GPUs are numbered from 1 in discovery order, which is how problems and summaries name them.
 fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
+    if doc.backends.is_empty() {
+        problems.push("the file lists no backends, but `sol record` lists every one it tries".into());
+    }
     let mut ids: Vec<&str> = Vec::new();
     for (i, backend) in doc.backends.iter().enumerate() {
         let label = backend_label(i, backend);
@@ -343,7 +369,7 @@ fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
 /// Simulated GPUs come only from the simulator, and a file never mixes it with hardware.
 fn check_privacy(doc: &v1::Timed, problems: &mut Vec<String>) {
     use super::capture::{REDACTED, architecture, model_name, pseudonym, version};
-    let simulated = |b: &v1::Runtime| b.name == "simulated";
+    let simulated = |b: &v1::Runtime| b.name == SIMULATED;
     if doc.backends.iter().any(simulated) && !doc.backends.iter().all(simulated) {
         problems.push("the file mixes the simulator with hardware backends".into());
     }
@@ -388,6 +414,16 @@ fn check_privacy(doc: &v1::Timed, problems: &mut Vec<String>) {
 /// Every call starts after the one written before it ended: the recorder makes one call at a
 /// time, so overlapping or reordered timings mean the file was edited or damaged.
 fn check_timings(doc: &v1::Timed, problems: &mut Vec<String>) {
+    if let Some(first) = doc.backends.first() {
+        let start = Duration::from_nanos(first.initialization.start_ns);
+        if start > FIRST_CALL_WITHIN {
+            problems.push(format!(
+                "the first call starts {} s after capture began, which starts at zero: the file may \
+                 hold an absolute time",
+                start.as_secs()
+            ));
+        }
+    }
     let mut last_end = 0u64;
     let mut step = |call: &dyn Fn() -> String, start: u64, duration: u64| {
         let Some(end) = start.checked_add(duration) else {
@@ -466,7 +502,7 @@ impl Tally {
     fn add<T>(&mut self, value: &Result<T, Failure>) {
         match value {
             Ok(_) => self.ok += 1,
-            Err(f) => match self.failures.iter_mut().find(|(seen, _)| seen.describe() == f.describe()) {
+            Err(f) => match self.failures.iter_mut().find(|(seen, _)| seen == f) {
                 Some((_, n)) => *n += 1,
                 None => self.failures.push((*f, 1)),
             },

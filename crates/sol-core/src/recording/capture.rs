@@ -56,9 +56,12 @@ pub(super) const REDACTED: &str = "redacted";
 
 /// A pseudonym as `redact` writes it.
 pub(super) fn pseudonym(id: &str) -> bool {
-    id.strip_prefix("gpu:").is_some_and(|hex| {
-        hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    id.strip_prefix("gpu:").is_some_and(|hex| lower_hex(hex, 16))
+}
+
+/// Exactly `digits` lowercase hexadecimal digits, as `{:x}` writes them.
+pub(super) fn lower_hex(s: &str, digits: usize) -> bool {
+    s.len() == digits && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(super) fn version(s: &str) -> bool {

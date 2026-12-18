@@ -177,6 +177,43 @@ fn an_unsupported_schema_or_another_document_is_named_as_such() {
 
     let found = problems("{\"recording_schema\": 1, \"backends\": [");
     assert!(mentions(&found, "line 1"), "{found:?}");
+
+    for not_an_object in ["", "  \n", "[{\"recording_schema\": 1}]", "\"recording_schema\""] {
+        let found = problems(not_an_object);
+        assert_eq!(found, ["the file isn't a JSON object, so it isn't a recording `sol record` wrote"]);
+    }
+}
+
+#[test]
+fn a_recording_from_before_checksums_says_to_record_again() {
+    let text = capture(sim(1), 1);
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    doc.as_object_mut().unwrap().remove("sha256");
+    let found = problems(&serde_json::to_string_pretty(&doc).unwrap());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(mentions(&found, "no `sha256` checksum, so sol v0.15 or v0.16 wrote it"), "{found:?}");
+    assert!(mentions(&found, "record it again"), "{found:?}");
+}
+
+#[test]
+fn a_file_with_no_backends_or_an_absolute_clock_is_refused() {
+    let text = capture(sim(1), 1);
+    let found = edited(&text, |doc| {
+        doc["backends"] = serde_json::json!([]);
+        doc["samples"] = serde_json::json!([]);
+    });
+    assert!(mentions(&found, "lists no backends"), "{found:?}");
+
+    // A wall-clock time in nanoseconds since 1970, where capture starts its own clock at zero.
+    let found = edited(&text, |doc| {
+        let shift = 1_766_000_000_000_000_000u64;
+        for path in [&["initialization"][..], &["discovery"]] {
+            let call = path.iter().fold(&mut doc["backends"][0], |v, k| &mut v[*k]);
+            call["start_ns"] = (call["start_ns"].as_u64().unwrap() + shift).into();
+        }
+    });
+    assert!(mentions(&found, "the first call starts"), "{found:?}");
+    assert!(mentions(&found, "an absolute time"), "{found:?}");
 }
 
 /// Edit a recording as JSON. The checksum no longer matches, so expect that problem too.

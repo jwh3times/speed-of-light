@@ -120,7 +120,7 @@ impl TimedCapture {
             serde_json::to_string_pretty(&self.backends)?.replace('\n', "\n  ")
         );
         let mut remaining = limit
-            .checked_sub(header.len() + trailer(Stop::SizeLimit, &"0".repeat(64)).len())
+            .checked_sub(header.len() + trailer(Stop::SizeLimit, &"0".repeat(64))?.len())
             .ok_or_else(|| io::Error::other("discovery exceeds the recording size limit"))?;
         let mut checksum = Checksum::new(&self.backends)?;
         out.write_all(header.as_bytes())?;
@@ -140,15 +140,12 @@ impl TimedCapture {
             remaining -= needed;
             separator = ",\n    ";
         }
-        out.write_all(trailer(stop, &checksum.finish(stop)?).as_bytes())?;
+        out.write_all(trailer(stop, &checksum.finish(stop)?)?.as_bytes())?;
         Ok(stop == Stop::Complete)
     }
 }
 
-fn trailer(stop: Stop, sha256: &str) -> String {
-    let stop = match stop {
-        Stop::Complete => "complete",
-        Stop::SizeLimit => "size_limit",
-    };
-    format!("\n  ],\n  \"stop\": \"{stop}\",\n  \"sha256\": \"{sha256}\"\n}}\n")
+fn trailer(stop: Stop, sha256: &str) -> serde_json::Result<String> {
+    let stop = serde_json::to_string(&stop)?;
+    Ok(format!("\n  ],\n  \"stop\": {stop},\n  \"sha256\": \"{sha256}\"\n}}\n"))
 }

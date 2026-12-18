@@ -9,14 +9,17 @@ mod timed;
 mod v1;
 
 pub use file::{
-    BackendSummary, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording, SEGMENT_LIMIT, SlowCall,
-    Stop, Summary,
+    BackendSummary, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording, SEGMENT_LIMIT,
+    SEGMENT_LIMIT_MIB, SlowCall, Stop, Summary,
 };
 pub use timed::TimedCapture;
 
 /// The backend labels `sol record` writes. A recording naming any other backend is rejected,
 /// since a free-form label could carry a hostname or a path.
-pub const BACKEND_LABELS: &[&str] = &["simulated", "nvidia-nvml", "amd-adlx", "intel-igcl"];
+pub const BACKEND_LABELS: &[&str] = &[SIMULATED, "nvidia-nvml", "amd-adlx", "intel-igcl"];
+
+/// The simulator's backend label. Its GPUs, and only its GPUs, are simulated.
+pub const SIMULATED: &str = "simulated";
 
 use crate::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceInfo, DeviceResult, GpuDevice,
