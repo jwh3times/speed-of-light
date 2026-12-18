@@ -1,5 +1,7 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+# The brand kit is a snapshot kept as delivered, line endings included: never normalize it.
+assets/brand/kit/** -text
 # Vendored libraries keep their bytes as published: their manifest records each one's SHA-256.
 crates/sol-gui/ui/vendor/*.js -text

@@ -1,3 +1,5 @@
+![](assets/brand/kit/campaign/readme.png)
+
 # Speed of Light
 
 [![CI](https://github.com/jwh3times/speed-of-light/actions/workflows/ci.yml/badge.svg)](https://github.com/jwh3times/speed-of-light/actions/workflows/ci.yml)

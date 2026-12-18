@@ -25,9 +25,9 @@ pass. The suites and their CI jobs are in `docs/agents/open-pr.md`; the test lay
   the built `sol` binary (`CARGO_BIN_EXE_sol`) against an unserved pipe or simulated GPUs.
   `sol-gui`'s reach the real `Service` over in-memory streams, never a pipe.
   Worktree: as above.
-- repo root: `scripts/*.test.mjs`, node's runner. One file: `node --test <file>`; one test:
-  `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts have no
-  dependencies).
+- repo root: `scripts/*.test.mjs` and the icon generator's `assets/brand/*.test.mjs`, node's
+  runner. One file: `node --test <file>`; one test: `node --test --test-name-pattern="<name>"
+  <file>`. Worktree: none (the scripts have no dependencies).
 - Not proven: the live probes, `#[ignore]` tests in `crates/sol-nvidia`, need an NVIDIA GPU, and
   `test-prover` never runs them (they are read-only, but a scratch worktree is no place to reach
   real hardware).
