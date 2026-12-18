@@ -132,6 +132,16 @@ fn dropping_a_replay_with_calls_left_fails_even_without_finish() {
 }
 
 #[test]
+fn a_test_failing_before_finish_reports_its_own_failure() {
+    // A second panic while unwinding would abort the test binary instead.
+    let message = divergence(|| {
+        let (_replay, _gpu) = one_gpu(vec![Operation::SetFansAuto(Ok(()))]);
+        panic!("{}", "the assertion that failed first");
+    });
+    assert_eq!(message, "the assertion that failed first");
+}
+
+#[test]
 fn a_script_rejects_a_gpu_identity_it_already_holds() {
     let mut script = Script::default();
     let gpu = script.add_device(info("gpu:a")).unwrap();
