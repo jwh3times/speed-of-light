@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.15.3] - 2026-12-18
+
+### Changed
+
+- build(deps): bump the `cargo-minor-and-patch` group with 2 updates (#161)
+
 ## [0.15.2] - 2026-12-18
 
 ### Added
