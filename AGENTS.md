@@ -56,8 +56,9 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `tuner` (plan / gate / write / verify), `fan` (curve engine), `profile` (TOML),
   `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection) and `recording`
   (single-GPU snapshot replay and timed capture, tested in `tests/recording.rs` and
-  `tests/timed_capture.rs`, and `recording::replay`, ordered replay under virtual time, tested
-  in `tests/replay.rs`).
+  `tests/timed_capture.rs`, `recording::Recording`, which checks a timed recording file before
+  anything reads it, tested in `tests/recording_validation.rs`, and `recording::replay`, ordered
+  replay under virtual time, tested in `tests/replay.rs`).
 - `crates/sol-nvidia`: NVML backend. `sol-amd` / `sol-intel`: detection stubs.
 - `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL, and
   `identity`, the clients' check of who owns the pipe (ADR 0006).
@@ -68,7 +69,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   installed copy), `startup_profile` (checking a startup profile and staging it in the state
   folder, for `install` and `set-startup-profile`), `registration` (the service's registration
   as data), `trust` (the state folder's ACL), `backends` (open all vendors) and `conflicts`.
-- `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `record` / `selftest`.
+- `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `record` /
+  `recording` (`inspect` and `validate`) / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
   `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, the fan-curve
   editor's `fans`, the profile manager's `manager`, the history graphs' `history`, and the app

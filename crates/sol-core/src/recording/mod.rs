@@ -3,11 +3,20 @@
 //! backend API: a snapshot as it was read, and a [`replay::Script`] in order under virtual time.
 
 mod capture;
+mod file;
 pub mod replay;
 mod timed;
 mod v1;
 
+pub use file::{
+    BackendSummary, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording, SEGMENT_LIMIT, SlowCall,
+    Stop, Summary,
+};
 pub use timed::TimedCapture;
+
+/// The backend labels `sol record` writes. A recording naming any other backend is rejected,
+/// since a free-form label could carry a hostname or a path.
+pub const BACKEND_LABELS: &[&str] = &["simulated", "nvidia-nvml", "amd-adlx", "intel-igcl"];
 
 use crate::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceInfo, DeviceResult, GpuDevice,

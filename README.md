@@ -108,7 +108,16 @@ The default is 60 seconds at 1,000 ms intervals. Use a positive whole number of 
 an interval from 250 to 5,000 ms. A slow poll skips missed deadlines. The recording includes
 backend startup and discovery, GPU capabilities, then telemetry, tuning settings and fan
 targets. It keeps relative timings and error categories. Each recording gives GPUs fresh
-identifiers. Review the JSON before sharing it. Nothing is uploaded.
+identifiers. Nothing is uploaded.
+
+Review a recording before sharing it. `sol recording inspect readings.json` summarises the
+hardware, whether it was simulated, the timing and which reads failed. `sol recording validate
+readings.json` checks the file as a maintainer would, and both refuse a file that fails. The
+checks cover the schema, the 32 MiB limit, unknown fields, references, timings and anything
+redaction wouldn't have written. Each problem gives its location without repeating the file's
+text. The file ends with a SHA-256 checksum of its content, so re-indenting it or changing its
+line endings is fine, but changing a value is not. Anyone can recompute a checksum, so a match
+shows the file is intact, not who made it.
 
 Let the command finish. It publishes the file only at the end and refuses to overwrite an
 existing file. At 32 MiB it saves the complete samples that fit, marks the recording

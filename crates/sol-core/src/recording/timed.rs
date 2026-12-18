@@ -2,58 +2,14 @@
 
 use super::{
     capture::redact,
-    v1::{self, Failure, Observation},
+    v1::{self, Card, Checksum, Observation, Reading, Runtime, RuntimeFailure, Stop},
 };
-use crate::{Backend, BackendError, GpuDevice, Percent};
+use crate::{Backend, BackendError, GpuDevice};
 use serde::Serialize;
 use std::{
     io::{self, Write},
     time::Instant,
 };
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum RuntimeFailure {
-    NotPresent,
-    NotReady,
-    Unavailable,
-    Init,
-}
-
-impl From<&BackendError> for RuntimeFailure {
-    fn from(error: &BackendError) -> Self {
-        match error {
-            BackendError::NotPresent(_) => Self::NotPresent,
-            BackendError::NotReady(_) => Self::NotReady,
-            BackendError::Unavailable(_) => Self::Unavailable,
-            BackendError::Init(_) => Self::Init,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct Runtime {
-    name: &'static str,
-    initialization: Observation<Result<(), RuntimeFailure>>,
-    discovery: Option<Observation<Result<usize, RuntimeFailure>>>,
-    devices: Vec<Card>,
-}
-
-#[derive(Debug, Serialize)]
-struct Card {
-    #[serde(skip)]
-    gpu: Box<dyn GpuDevice>,
-    info: Observation<v1::Info>,
-    capabilities: Observation<Result<v1::Limits, Failure>>,
-}
-
-#[derive(Serialize)]
-struct Reading<'a> {
-    id: &'a str,
-    telemetry: Observation<Result<v1::Sample, Failure>>,
-    tuning_state: Observation<Result<v1::Settings, Failure>>,
-    fan_targets: Observation<Result<Vec<Option<Percent>>, Failure>>,
-}
 
 fn observe<T, U>(origin: Instant, read: impl FnOnce() -> T, encode: impl FnOnce(T) -> U) -> Observation<U> {
     let start = Instant::now();
@@ -82,38 +38,41 @@ fn runtime_call<T, U>(
 pub struct TimedCapture {
     origin: Instant,
     backends: Vec<Runtime>,
+    /// Each discovered GPU with its pseudonym, in discovery order.
+    gpus: Vec<(String, Box<dyn GpuDevice>)>,
 }
 
 impl Default for TimedCapture {
     fn default() -> Self {
-        Self { origin: Instant::now(), backends: Vec::new() }
+        Self { origin: Instant::now(), backends: Vec::new(), gpus: Vec::new() }
     }
 }
 
 impl TimedCapture {
-    /// Use a fixed backend label. Raw runtime errors never enter the recording.
+    /// Use a fixed backend label from [`super::BACKEND_LABELS`]. Raw runtime errors never enter
+    /// the recording.
     pub fn open(
         &mut self,
         name: &'static str,
         open: impl FnOnce() -> Result<Box<dyn Backend>, BackendError>,
     ) {
         let (backend, initialization) = runtime_call(self.origin, open, |_| ());
-        let mut runtime = Runtime { name, initialization, discovery: None, devices: Vec::new() };
+        let mut runtime =
+            Runtime { name: name.to_owned(), initialization, discovery: None, devices: Vec::new() };
         if let Some(mut backend) = backend {
             let (devices, discovery) = runtime_call(self.origin, || backend.devices(), Vec::len);
             runtime.discovery = Some(discovery);
-            if let Some(devices) = devices {
-                for gpu in devices {
-                    runtime.devices.push(Card {
-                        info: observe(self.origin, || gpu.info(), redact),
-                        capabilities: observe(
-                            self.origin,
-                            || gpu.capabilities(),
-                            |r| r.map(Into::into).map_err(Into::into),
-                        ),
-                        gpu,
-                    });
-                }
+            for gpu in devices.into_iter().flatten() {
+                let card = Card {
+                    info: observe(self.origin, || gpu.info(), redact),
+                    capabilities: observe(
+                        self.origin,
+                        || gpu.capabilities(),
+                        |r| r.map(Into::into).map_err(Into::into),
+                    ),
+                };
+                self.gpus.push((card.info.value.id.clone(), gpu));
+                runtime.devices.push(card);
             }
         }
         self.backends.push(runtime);
@@ -123,60 +82,73 @@ impl TimedCapture {
         &self.backends
     }
 
-    pub fn sample(&self) -> impl Serialize + '_ {
-        self.backends
+    pub fn sample(&self) -> impl Serialize + use<> {
+        self.frame()
+    }
+
+    fn frame(&self) -> Vec<Reading> {
+        self.gpus
             .iter()
-            .flat_map(|backend| &backend.devices)
-            .map(|card| Reading {
-                id: &card.info.value.id,
+            .map(|(id, gpu)| Reading {
+                id: id.clone(),
                 telemetry: observe(
                     self.origin,
-                    || card.gpu.telemetry(),
+                    || gpu.telemetry(),
                     |r| r.map(Into::into).map_err(Into::into),
                 ),
                 tuning_state: observe(
                     self.origin,
-                    || card.gpu.tuning_state(),
+                    || gpu.tuning_state(),
                     |r| r.map(Into::into).map_err(Into::into),
                 ),
-                fan_targets: observe(self.origin, || card.gpu.fan_targets(), |r| r.map_err(Into::into)),
+                fan_targets: observe(self.origin, || gpu.fan_targets(), |r| r.map_err(Into::into)),
             })
-            .collect::<Vec<_>>()
+            .collect()
     }
 
-    /// Encode one schema-1 document. The caller schedules each poll and owns
-    /// publication. A false result means the next complete sample did not fit.
+    /// Encode one schema-1 document, sealed with its checksum. The caller schedules each poll
+    /// and owns publication. A false result means the next complete sample did not fit.
     pub fn write_to(
         &self,
         out: &mut impl Write,
         limit: usize,
         mut poll: impl FnMut() -> bool,
     ) -> io::Result<bool> {
-        const FINISHED: &str = "\n  ],\n  \"stop\": \"complete\"\n}\n";
-        const FULL: &str = "\n  ],\n  \"stop\": \"size_limit\"\n}\n";
         let header = format!(
             "{{\n  \"recording_schema\": {},\n  \"backends\": {},\n  \"samples\": [",
             v1::SCHEMA,
             serde_json::to_string_pretty(&self.backends)?.replace('\n', "\n  ")
         );
         let mut remaining = limit
-            .checked_sub(header.len() + FULL.len())
+            .checked_sub(header.len() + trailer(Stop::SizeLimit, &"0".repeat(64)).len())
             .ok_or_else(|| io::Error::other("discovery exceeds the recording size limit"))?;
+        let mut checksum = Checksum::new(&self.backends)?;
         out.write_all(header.as_bytes())?;
         let mut separator = "\n    ";
+        let mut stop = Stop::Complete;
         while poll() {
-            let frame = serde_json::to_string_pretty(&self.sample())?.replace('\n', "\n    ");
-            let needed = separator.len() + frame.len();
+            let frame = self.frame();
+            let text = serde_json::to_string_pretty(&frame)?.replace('\n', "\n    ");
+            let needed = separator.len() + text.len();
             if needed > remaining {
-                out.write_all(FULL.as_bytes())?;
-                return Ok(false);
+                stop = Stop::SizeLimit;
+                break;
             }
+            checksum.sample(&frame)?;
             out.write_all(separator.as_bytes())?;
-            out.write_all(frame.as_bytes())?;
+            out.write_all(text.as_bytes())?;
             remaining -= needed;
             separator = ",\n    ";
         }
-        out.write_all(FINISHED.as_bytes())?;
-        Ok(true)
+        out.write_all(trailer(stop, &checksum.finish(stop)?).as_bytes())?;
+        Ok(stop == Stop::Complete)
     }
+}
+
+fn trailer(stop: Stop, sha256: &str) -> String {
+    let stop = match stop {
+        Stop::Complete => "complete",
+        Stop::SizeLimit => "size_limit",
+    };
+    format!("\n  ],\n  \"stop\": \"{stop}\",\n  \"sha256\": \"{sha256}\"\n}}\n")
 }

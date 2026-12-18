@@ -1,6 +1,9 @@
 //! Timed read-only capture. Publish only after the last complete sample is on disk.
 use anyhow::{Context, Result, ensure};
-use sol_core::{recording::TimedCapture, sim::SimBackend};
+use sol_core::{
+    recording::{SEGMENT_LIMIT as LIMIT, TimedCapture},
+    sim::SimBackend,
+};
 use sol_service::backends;
 use std::{
     path::{Path, PathBuf},
@@ -8,8 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
-
-const LIMIT: usize = 32 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests;

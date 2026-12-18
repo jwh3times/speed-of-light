@@ -38,39 +38,51 @@ pub(super) fn redact(info: &DeviceInfo) -> v1::Info {
         // A short numeric simulator index also occurs in ordinary version numbers.
         let embeds_id = !identifier.chars().all(|c| c.is_ascii_digit())
             && s.to_lowercase().contains(&identifier.to_lowercase());
-        if allowed && !embeds_id { s.to_owned() } else { "redacted".to_owned() }
+        if allowed && !embeds_id { s.to_owned() } else { REDACTED.to_owned() }
     };
-    let version =
-        |s: &str| public(s, s.contains('.') && s.chars().all(|c| c.is_ascii_hexdigit() || c == '.'));
+    let public_version = |s: &str| public(s, version(s));
     v1::Info {
         id: format!("gpu:{:016x}", RandomState::new().hash_one(())),
         vendor: info.vendor,
         name: public(&info.name, model_name(&info.name)),
-        architecture: info.architecture.as_deref().map(|s| {
-            public(
-                s,
-                matches!(
-                    s,
-                    "Simulated"
-                        | "Kepler"
-                        | "Maxwell"
-                        | "Pascal"
-                        | "Volta"
-                        | "Turing"
-                        | "Ampere"
-                        | "Ada"
-                        | "Ada Lovelace"
-                        | "Hopper"
-                        | "Blackwell"
-                ),
-            )
-        }),
-        driver_version: info.driver_version.as_deref().map(version),
-        vbios_version: info.vbios_version.as_deref().map(version),
+        architecture: info.architecture.as_deref().map(|s| public(s, architecture(s))),
+        driver_version: info.driver_version.as_deref().map(public_version),
+        vbios_version: info.vbios_version.as_deref().map(public_version),
     }
 }
 
-fn model_name(name: &str) -> bool {
+/// What redaction writes in place of a value it won't publish.
+pub(super) const REDACTED: &str = "redacted";
+
+/// A pseudonym as `redact` writes it.
+pub(super) fn pseudonym(id: &str) -> bool {
+    id.strip_prefix("gpu:").is_some_and(|hex| {
+        hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+pub(super) fn version(s: &str) -> bool {
+    s.contains('.') && s.chars().all(|c| c.is_ascii_hexdigit() || c == '.')
+}
+
+pub(super) fn architecture(s: &str) -> bool {
+    matches!(
+        s,
+        "Simulated"
+            | "Kepler"
+            | "Maxwell"
+            | "Pascal"
+            | "Volta"
+            | "Turing"
+            | "Ampere"
+            | "Ada"
+            | "Ada Lovelace"
+            | "Hopper"
+            | "Blackwell"
+    )
+}
+
+pub(super) fn model_name(name: &str) -> bool {
     let mut words = name.split(' ');
     matches!(
         words.next(),

@@ -188,8 +188,14 @@ order, and replay keeps a virtual clock from the recorded starts and durations
 initialisation separately from discovery and gives each GPU a recording-local identity.
 The CLI schedules polls and writes complete samples to a temporary file in the destination
 directory. It publishes the file without replacing anything once capture stops. The timed
-document has `backends` and `samples` arrays and a `stop` reason. The single-GPU
-`Snapshot` reader only accepts the single observation format above.
+document has `backends` and `samples` arrays, a `stop` reason and a `sha256` checksum. The
+checksum covers the document's compact JSON without that field, so it survives reformatting. The
+writer and `recording::Recording`, the reader, share the wire types in `v1` and compute the
+checksum in the same way. `Recording::from_json` treats the file as untrusted. It checks the size
+and schema before parsing everything, then the checksum, references, timings, and the redaction
+allowlists `TimedCapture` applies. Problems name a line and column, a sample or a GPU, never the
+file's text. `sol recording inspect` and `validate` print its `Summary` or its problems. The
+single-GPU `Snapshot` reader only accepts the single observation format above.
 
 ## Why Rust
 
