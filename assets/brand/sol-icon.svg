@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 64 64" role="img" aria-label="Speed of Light">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0E1726"/>
-  <path d="M16.4 44 A18 18 0 1 1 47.6 44" fill="none" stroke="#2A3A55" stroke-width="6" stroke-linecap="round"/>
-  <path d="M16.4 44 A18 18 0 0 1 42.6 20.4" fill="none" stroke="#38BDF8" stroke-width="6" stroke-linecap="round"/>
-  <path d="M32 35 L39 25.3" stroke="#E8F1FF" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="32" cy="35" r="4" fill="#E8F1FF"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100" viewBox="0 0 100 100"><g transform="translate(0 0) scale(1.0)"><rect x="0" y="0" width="100" height="100" rx="21" fill="#FF602F"/><g transform="translate(11 20) scale(0.75)"><path transform="translate(2)" fill="#101114" d="M42 0H78L72 20H41Q35 20 35 25Q35 30 41 30H68C101 30 90 80 58 80H22L28 60H59Q65 60 65 55Q65 50 59 50H32C-1 50 10 0 42 0ZM84 0H102L96 20H78ZM16 80H-2L4 60H22Z"/></g></g></svg>
