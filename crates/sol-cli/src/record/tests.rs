@@ -3,6 +3,7 @@
 use super::*;
 use crate::{Cli, Command};
 use clap::Parser;
+use sol_core::recording::{BACKEND_LABELS, Recording, Stop};
 use std::cell::Cell;
 
 #[test]
@@ -72,4 +73,14 @@ fn size_stop_keeps_only_whole_samples() {
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(doc["samples"].as_array().unwrap().len(), 1);
     assert_eq!(doc["stop"], "size_limit");
+    // What fit is still a whole recording, sealed like any other.
+    let summary = Recording::from_json(&bytes).unwrap().summary();
+    assert_eq!((summary.stop, summary.samples), (Stop::SizeLimit, 1));
+}
+
+#[test]
+fn every_hardware_backend_label_is_one_a_recording_may_carry() {
+    for (name, _) in backends::HARDWARE {
+        assert!(BACKEND_LABELS.contains(name), "{name}");
+    }
 }

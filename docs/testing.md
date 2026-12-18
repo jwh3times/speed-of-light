@@ -57,6 +57,27 @@ during capture. The CLI unit tests use a controlled clock for missed deadlines a
 byte budget to force a size stop. `cargo test --locked -p sol-core --test timed_capture`
 checks redaction and distinguishes initialisation, discovery and sensor failures.
 
+### Recording validation
+
+`cargo test --locked -p sol-core --test recording_validation` captures simulated GPUs with
+`TimedCapture`, then edits the JSON to break each rule `Recording::from_json` enforces:
+- the checksum, which a changed value breaks and re-indenting doesn't
+- the 32 MiB limit, checked before parsing
+- a file that isn't a JSON object, an unsupported schema, and a recording with no checksum from
+  before recordings were sealed
+- no backends, or a first call far from zero that suggests an absolute time
+- unknown fields and wrong types, reported by line and column with the file's text withheld
+- samples that miss, repeat or invent a GPU
+- calls out of order or overflowing
+- identifying text redaction wouldn't write
+- simulated GPUs mixed with hardware
+
+Unusual readings, such as -40 °C, still pass, and a damaged file lists at most 20 problems. A
+stand-in NVIDIA backend over a simulated GPU shows a hardware recording validating as hardware.
+`cargo test --locked -p sol-cli --test recording` runs `sol recording validate` and `inspect` on
+a fresh simulated recording and a tampered one, checking exit codes and that output and errors
+go to separate streams. A matching checksum shows integrity only, since anyone can recompute it.
+
 ### Ordered replay
 
 `cargo test --locked -p sol-core --test replay` covers `recording::replay::Replay`, which

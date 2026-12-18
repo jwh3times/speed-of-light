@@ -19,7 +19,8 @@ and in the scheduled review. These facts apply to this repository only.
   `serde_json` and `toml` carry the IPC wire format, the profiles, the GUI's app rules and the
   compiled-in compat matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and
   `tracing-appender` the installed service's log files. `tempfile` publishes recordings without
-  overwriting existing files and provides temporary test folders. `proptest` is test-only.
+  overwriting existing files and provides temporary test folders. `sha2` computes the SHA-256
+  checksum that seals each recording (`sol-core`). `proptest` is test-only.
   `nvml-wrapper-sys` and `libloading` are declared in `[workspace.dependencies]` for the backends
   to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the
@@ -74,9 +75,10 @@ and in the scheduled review. These facts apply to this repository only.
   `crates/sol-service/src/conflicts.rs`, `trust.rs` and `winsvc.rs` (windows-sys),
   `crates/sol-service/src/winsvc.rs` (windows-service, tracing-appender),
   `crates/sol-ipc/src/protocol.rs` (serde, the pinned wire format),
-  `crates/sol-core/src/profile.rs` and `compat.rs` (toml), `crates/sol-cli/src/main.rs` and
-  `crates/sol-service/src/cli.rs` (clap), `crates/sol-cli/src/main.rs` and
-  `crates/sol-service/src/main.rs` and `host.rs` (tokio).
+  `crates/sol-core/src/profile.rs` and `compat.rs` (toml), `crates/sol-core/src/recording/v1.rs`
+  (sha2, and the `serde_json` output a recording's checksum covers),
+  `crates/sol-cli/src/main.rs` and `crates/sol-service/src/cli.rs` (clap),
+  `crates/sol-cli/src/main.rs` and `crates/sol-service/src/main.rs` and `host.rs` (tokio).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the
@@ -92,6 +94,10 @@ and in the scheduled review. These facts apply to this repository only.
 - **The IPC wire format is a contract** (`AGENTS.md` rule 7): `wire_format_is_stable` in `sol-ipc`
   pins the JSON. A `serde` or `serde_json` bump that changes serialized output fails that test, and
   the fix is never to update the pin in a dependency PR.
+- **A recording's checksum covers `serde_json`'s compact output.** `sol record` hashes the
+  document as `serde_json` writes it, and `Recording::from_json` recomputes the hash from the parsed
+  document. A `serde_json` bump that changes how a value serializes (a float's digits, say) makes
+  recordings written before it fail validation, and no test notices: each one records afresh.
 - **No test touches a GPU.** The hermetic suite uses `sol_core::sim::SimulatedGpu` and fakes; the
   live probes are `#[ignore]`d and run in no CI job. A green CI says nothing about NVML on real
   hardware (Review triggers).

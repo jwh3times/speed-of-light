@@ -1,9 +1,12 @@
 //! Schema 1. Keep domain aggregates and free-form driver messages off the wire.
 use crate::{
-    Capabilities, Celsius, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading, Mhz, MhzOffset,
-    Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry, TuningState, Vendor,
+    BackendError, Capabilities, Celsius, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading, Mhz,
+    MhzOffset, Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry, TuningState,
+    Vendor,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Write;
 
 pub(super) const SCHEMA: u32 = 1;
 
@@ -15,6 +18,113 @@ pub(super) struct Document {
     pub info: Observation<Info>,
     pub capabilities: Observation<Result<Limits, Failure>>,
     pub telemetry: Observation<Result<Sample, Failure>>,
+}
+
+/// A timed recording, as `sol record` writes it. The writer and the reader share these types,
+/// so the checksum both compute covers the same serialization.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Timed {
+    pub recording_schema: u32,
+    pub backends: Vec<Runtime>,
+    pub samples: Vec<Vec<Reading>>,
+    pub stop: Stop,
+    pub sha256: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Runtime {
+    pub name: String,
+    pub initialization: Observation<Result<(), RuntimeFailure>>,
+    pub discovery: Option<Observation<Result<usize, RuntimeFailure>>>,
+    pub devices: Vec<Card>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Card {
+    pub info: Observation<Info>,
+    pub capabilities: Observation<Result<Limits, Failure>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Reading {
+    pub id: String,
+    pub telemetry: Observation<Result<Sample, Failure>>,
+    pub tuning_state: Observation<Result<Settings, Failure>>,
+    pub fan_targets: Observation<Result<Vec<Option<Percent>>, Failure>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Stop {
+    Complete,
+    SizeLimit,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RuntimeFailure {
+    NotPresent,
+    NotReady,
+    Unavailable,
+    Init,
+}
+
+impl From<&BackendError> for RuntimeFailure {
+    fn from(error: &BackendError) -> Self {
+        match error {
+            BackendError::NotPresent(_) => Self::NotPresent,
+            BackendError::NotReady(_) => Self::NotReady,
+            BackendError::Unavailable(_) => Self::Unavailable,
+            BackendError::Init(_) => Self::Init,
+        }
+    }
+}
+
+impl RuntimeFailure {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::NotPresent => "not present",
+            Self::NotReady => "not ready",
+            Self::Unavailable => "unavailable",
+            Self::Init => "failed to initialise",
+        }
+    }
+}
+
+/// The SHA-256 of a timed document's compact JSON without its `sha256` field. The writer
+/// feeds it as it streams; the reader feeds it the parsed document.
+pub(super) struct Checksum {
+    hash: Sha256,
+    samples: usize,
+}
+
+impl Checksum {
+    pub fn new(backends: &[Runtime]) -> serde_json::Result<Self> {
+        let mut hash = Sha256::new();
+        write!(hash, "{{\"recording_schema\":{SCHEMA},\"backends\":").map_err(serde_json::Error::io)?;
+        serde_json::to_writer(&mut hash, backends)?;
+        hash.update(b",\"samples\":[");
+        Ok(Self { hash, samples: 0 })
+    }
+
+    pub fn sample(&mut self, frame: &[Reading]) -> serde_json::Result<()> {
+        if self.samples > 0 {
+            self.hash.update(b",");
+        }
+        self.samples += 1;
+        serde_json::to_writer(&mut self.hash, frame)
+    }
+
+    pub fn finish(mut self, stop: Stop) -> serde_json::Result<String> {
+        self.hash.update(b"],\"stop\":");
+        serde_json::to_writer(&mut self.hash, &stop)?;
+        self.hash.update(b"}");
+        Ok(format!("{:x}", self.hash.finalize()))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -50,7 +160,7 @@ impl From<Info> for DeviceInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Failure {
     NotSupported,
@@ -68,6 +178,18 @@ impl From<DeviceError> for Failure {
             DeviceError::InvalidValue(_) => Self::InvalidValue,
             DeviceError::Lost => Self::Lost,
             DeviceError::Other(_) => Self::Other,
+        }
+    }
+}
+
+impl Failure {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::NotSupported => "not supported",
+            Self::NoPermission => "no permission",
+            Self::InvalidValue => "invalid value",
+            Self::Lost => "lost",
+            Self::Other => "other error",
         }
     }
 }

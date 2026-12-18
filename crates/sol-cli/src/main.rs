@@ -1,11 +1,12 @@
 //! `sol`: command-line client.
 //!
-//! Most commands talk to `sol-service` over its named pipe. `probe`, `doctor`, `record` and
-//! `profile check` work without the service; `selftest` opens the hardware directly.
+//! Most commands talk to `sol-service` over its named pipe. `probe`, `doctor`, `record`,
+//! `recording` and `profile check` work without the service; `selftest` opens the hardware directly.
 
 mod direct;
 mod format;
 mod record;
+mod recording;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -45,6 +46,11 @@ enum Command {
     },
     /// Record read-only GPU observations to a new JSON file (no service).
     Record(record::Options),
+    /// Inspect or validate a recording file (read-only, no service).
+    Recording {
+        #[command(subcommand)]
+        command: recording::Command,
+    },
     /// Exercise each control on one GPU, verify it, and restore it. Needs --write and admin.
     Selftest {
         #[arg(long)]
@@ -240,6 +246,7 @@ async fn main() -> Result<()> {
         Command::Probe { simulate } => return direct::probe(simulate, json),
         Command::Doctor { simulate, out } => return direct::doctor(simulate, out),
         Command::Record(options) => return record::run(options),
+        Command::Recording { command } => return recording::run(command),
         Command::Selftest { device, write, ignore_conflicts, simulate } => {
             return direct::selftest(simulate, device, write, ignore_conflicts, json);
         }
