@@ -10,7 +10,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
   the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics,
-  [single-GPU snapshot replay](#single-gpu-snapshot-replay) and [timed capture](#timed-capture).
+  [single-GPU snapshot replay](#single-gpu-snapshot-replay), [timed capture](#timed-capture) and
+  [ordered replay](#ordered-replay).
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
@@ -44,9 +45,9 @@ calls and supplies errors containing private text to check that only their categ
 
 Use trusted fixtures here. The snapshot reader checks schema 1 and the single-device count,
 but does not validate the size, timings or redaction of an imported file. Repeated reads return
-the same snapshot. [ADR 0008](adr/0008-replay-recorded-gpu-operations.md) and
-[ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describe the broader design for
-ordered replay and multi-segment capture.
+the same snapshot. [Ordered replay](#ordered-replay) serves recorded operations, writes
+included, and [ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describes the broader
+design for multi-segment capture.
 
 ### Timed capture
 
@@ -55,6 +56,25 @@ files. It reads the JSON back and checks that an existing destination wins even 
 during capture. The CLI unit tests use a controlled clock for missed deadlines and a small
 byte budget to force a size stop. `cargo test --locked -p sol-core --test timed_capture`
 checks redaction and distinguishes initialisation, discovery and sensor failures.
+
+### Ordered replay
+
+`cargo test --locked -p sol-core --test replay` covers `recording::replay::Replay`, which
+serves a `Script` of discovery outcomes and each GPU's operations, writes included, through the
+`Backend` interface ([ADR 0008](adr/0008-replay-recorded-gpu-operations.md)). Each GPU answers
+its calls in the recorded order with exact write arguments, while different GPUs may be polled
+in any order. There is no state model: a power limit the driver accepted but never enforced
+replays through `tuner::write_and_verify` as *not enforced*. A call the script doesn't expect
+next panics with the device, operation index, expected call and actual call, and
+`Replay::finish` reports it, or else the first call nothing made, such as a skipped restore.
+Dropping the replay without calling `finish` panics on such a call too, so a test can't forget
+the check. `Script::select` limits a test to the operations and discoveries that start in an
+interval, all of which must be used. Discoveries before it are optional context that takes no
+virtual time, so a focused test can find its GPUs. `Script::synthesize` adds a response for a
+call the recording never saw, reported as synthetic and kept apart from the recorded operations.
+Virtual time moves to each call's recorded start and on by its duration, so `Replay::events`
+tells a slow driver call from a gap between polls without sleeping. Scripts are built in code:
+nothing reads a recording file into one.
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 

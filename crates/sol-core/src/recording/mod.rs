@@ -1,7 +1,9 @@
-//! A read-only, single-GPU recording. Capture observes one discovery and one
-//! set of reads. Replay presents those observations through the backend API.
+//! Recordings. A snapshot captures one discovery and one set of reads from a single GPU, and
+//! timed capture samples every GPU on a schedule. Replay presents observations through the
+//! backend API: a snapshot as it was read, and a [`replay::Script`] in order under virtual time.
 
 mod capture;
+pub mod replay;
 mod timed;
 mod v1;
 
