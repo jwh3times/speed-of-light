@@ -3519,14 +3519,14 @@ dependencies = [
 
 [[package]]
 name = "sol-amd"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "sol-core",
 ]
 
 [[package]]
 name = "sol-cli"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3541,7 +3541,7 @@ dependencies = [
 
 [[package]]
 name = "sol-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "proptest",
  "serde",
@@ -3555,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "sol-gui"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "clap",
  "serde",
@@ -3574,14 +3574,14 @@ dependencies = [
 
 [[package]]
 name = "sol-intel"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "sol-core",
 ]
 
 [[package]]
 name = "sol-ipc"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "sol-nvidia"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "nvml-wrapper",
  "sol-core",
@@ -3602,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "sol-service"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "clap",

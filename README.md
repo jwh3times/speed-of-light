@@ -84,6 +84,7 @@ $env:Path = "$PWD\target\release;$env:Path"
 sol probe                    # GPUs, capabilities, live readings, conflicting tools
 sol doctor -o report.json    # redacted hardware report
 sol record --out samples.json  # one minute of read-only observations
+sol recording inspect samples.json  # check a recording and summarise what it holds
 
 # Try everything safely against a simulated GPU
 sol-service run --simulate 1 --pipe \\.\pipe\sol-dev    # in one terminal
