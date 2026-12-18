@@ -10,11 +10,28 @@ fn sol(args: &[&str], file: &Path) -> (Option<i32>, String, String) {
 }
 
 fn recorded(dir: &Path) -> std::path::PathBuf {
-    let path = dir.join("recording.json");
+    recorded_with(dir, 2)
+}
+
+fn recorded_with(dir: &Path, gpus: u32) -> std::path::PathBuf {
+    let path = dir.join(format!("recording-{gpus}.json"));
+    let n = gpus.to_string();
     let (code, _, err) =
-        sol(&["record", "--simulate", "2", "--duration", "1", "--interval-ms", "250", "--out"], &path);
+        sol(&["record", "--simulate", &n, "--duration", "1", "--interval-ms", "250", "--out"], &path);
     assert_eq!(code, Some(0), "{err}");
     path
+}
+
+#[test]
+fn inspect_counts_discovered_gpus_in_words() {
+    let dir = tempfile::tempdir().unwrap();
+    for (gpus, line) in
+        [(1, "simulated: started, discovered 1 GPU\n"), (2, "simulated: started, discovered 2 GPUs\n")]
+    {
+        let (code, out, err) = sol(&["recording", "inspect"], &recorded_with(dir.path(), gpus));
+        assert_eq!(code, Some(0), "{err}");
+        assert!(out.contains(line), "{line}: {out}");
+    }
 }
 
 #[test]

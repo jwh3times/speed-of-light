@@ -146,9 +146,12 @@ fn a_changed_value_breaks_the_checksum_but_reformatting_does_not() {
     let found = problems(&malformed);
     assert!(mentions(&found, "isn't a SHA-256 checksum"), "{found:?}");
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let upper = doc["sha256"].as_str().unwrap().to_uppercase();
-    let found = problems(&text.replacen(doc["sha256"].as_str().unwrap(), &upper, 1));
-    assert!(mentions(&found, "isn't a SHA-256 checksum"), "{found:?}");
+    let sha = doc["sha256"].as_str().unwrap();
+    // One digit too many, then the right length with a letter past `f`, then uppercase.
+    for wrong in [format!("{sha}0"), format!("g{}", &sha[1..]), sha.to_uppercase()] {
+        let found = problems(&text.replacen(sha, &wrong, 1));
+        assert!(mentions(&found, "isn't a SHA-256 checksum"), "{wrong}: {found:?}");
+    }
 }
 
 #[test]
@@ -182,6 +185,8 @@ fn an_unsupported_schema_or_another_document_is_named_as_such() {
         let found = problems(not_an_object);
         assert_eq!(found, ["the file isn't a JSON object, so it isn't a recording `sol record` wrote"]);
     }
+    // Whitespace before the object is still an object.
+    Recording::from_json(format!("\r\n  {text}").as_bytes()).unwrap();
 }
 
 #[test]
@@ -214,6 +219,34 @@ fn a_file_with_no_backends_or_an_absolute_clock_is_refused() {
     });
     assert!(mentions(&found, "the first call starts"), "{found:?}");
     assert!(mentions(&found, "an absolute time"), "{found:?}");
+
+    // Moving the whole timeline, so calls stay in order: up to a minute in is still capture's own
+    // clock, and a second more is not.
+    let starting_at = |first_ns: u64| {
+        edited(&text, |doc| {
+            let delta = first_ns - doc["backends"][0]["initialization"]["start_ns"].as_u64().unwrap();
+            shift_starts(doc, delta);
+        })
+    };
+    let found = starting_at(60_000_000_000);
+    assert_eq!(found.len(), 1, "only the checksum: {found:?}");
+    let found = starting_at(61_000_000_000);
+    assert!(mentions(&found, "the first call starts 61 s after capture began"), "{found:?}");
+}
+
+fn shift_starts(value: &mut serde_json::Value, delta: u64) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, v) in map.iter_mut() {
+                match v.as_u64() {
+                    Some(start) if key == "start_ns" => *v = (start + delta).into(),
+                    _ => shift_starts(v, delta),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| shift_starts(v, delta)),
+        _ => {}
+    }
 }
 
 /// Edit a recording as JSON. The checksum no longer matches, so expect that problem too.
@@ -293,6 +326,8 @@ fn identifying_text_is_refused_without_being_repeated() {
     let host = "DESKTOP-JDOE";
     for (field, value, problem) in [
         ("id", "GPU-12345678-aaaa-bbbb-cccc-1234567890ab", "GPU 1's identifier isn't a recording pseudonym"),
+        ("id", "gpu:0123456789abcdef0", "GPU 1's identifier isn't a recording pseudonym"),
+        ("id", "gpu:0123456789abcdeg", "GPU 1's identifier isn't a recording pseudonym"),
         ("name", "Simulated GPU at C:/Users/DESKTOP-JDOE", "GPU 1's name isn't a model name"),
         ("architecture", "DESKTOP-JDOE", "GPU 1's architecture isn't one sol knows"),
         ("driver_version", "DESKTOP-JDOE", "GPU 1's driver version isn't a version number"),

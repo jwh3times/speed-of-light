@@ -107,6 +107,7 @@ fn inspect(s: &Summary) -> String {
     for b in &s.backends {
         let state = match (&b.initialization, &b.discovery) {
             (Err(why), _) => format!("didn't start ({why})"),
+            (Ok(()), Some(Ok(1))) => "started, discovered 1 GPU".into(),
             (Ok(()), Some(Ok(n))) => format!("started, discovered {n} GPUs"),
             (Ok(()), Some(Err(why))) => format!("started, discovery failed ({why})"),
             (Ok(()), None) => "started".into(),
