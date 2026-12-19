@@ -188,24 +188,26 @@ order, and replay keeps a virtual clock from the recorded starts and durations
 initialisation separately from discovery and gives each GPU a recording-local identity.
 The CLI schedules polls, and `TimedCapture::write_segment` writes complete samples into one
 segment at a time, at most 32 MiB each. A sample that doesn't fit is kept for the next segment,
-and the segment ends `rotated`. The CLI writes each segment to a temporary file in the
-destination directory and publishes it, without replacing anything, as `x.json`, `x.2.json` and
-on. A segment has a `recording_id` shared by the whole capture, its `segment` number, the
-`previous_sha256` of the segment before it, and `backends`, observed in segment 1 and copied into
-each later segment with `context` marked `inherited`. Then come the `samples` array, a `stop`
-reason and a `sha256` checksum. Timings in every segment run from the capture's one origin. The
-checksum covers the segment's compact JSON without that field, so it survives reformatting. The
-writer and `recording::Recording`, the reader, share the wire types in `v1` and compute the
-checksum in the same way. `Recording::from_json` treats the file as untrusted. It checks the size
+and the segment ends `rotated`; one that wouldn't fit the next segment either stops capture with
+`size_limit`. The CLI writes each segment to a temporary file in the destination directory and
+publishes it, without replacing anything, as `x.json`, `x.2.json` and so on. A segment has a
+`recording_id` shared by the whole capture, its `segment` number, the `previous_sha256` of the
+segment before it, and `backends`, observed in segment 1 and copied into each later segment with
+`context` marked `inherited`. Then come the `samples` array, a `stop` reason and a `sha256`
+checksum. Timings in every segment run from the capture's one origin. The checksum covers the
+segment's compact JSON without that field, so it survives reformatting. The writer and
+`recording::Recording`, the reader, share the wire types in `v1` and compute the checksum in the
+same way. `Recording::from_json` treats the file as untrusted. It checks the size
 and schema before parsing everything, then the checksum, what the segment says about its place,
 references, timings, and the redaction allowlists `TimedCapture` applies. Problems name a line and
 column, a sample or a GPU, never the file's text. `recording::Sequence` checks several segments
-as one recording: one identifier and one discovery, consecutive numbers, each linked to the
-checksum of the one before and starting after it ended. `Summary::whole` says whether it holds
-the whole run. `Recording::scripts` and `Sequence::scripts` turn either into a replay `Script` per
-backend; a later segment's inherited discovery and capabilities are replayed only as context. `sol recording
-inspect` and `validate` print a `Summary` or its problems, for one segment or several. The
-single-GPU `Snapshot` reader only accepts the single observation format above.
+as one recording: one identifier and one discovery, consecutive numbers, each following one
+that rotated, linked to its checksum and starting after it ended. `Summary::whole` says whether
+it holds the whole run. `Recording::scripts` and `Sequence::scripts` turn either into a replay
+`Script` per backend that discovered; a later segment's inherited discovery and capabilities are
+replayed only as context. `sol recording inspect` and `validate` print a `Summary` or its
+problems, for one segment or several. The single-GPU `Snapshot` reader only accepts the single
+observation format above.
 
 ## Why Rust
 
