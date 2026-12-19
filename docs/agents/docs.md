@@ -46,6 +46,11 @@
 - `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware
   reports) and how to add coverage. Update when a test layer, a fault in `sim::Faults` or a test
   command changes.
+- `crates/sol-core/tests/fixtures/recordings/README.md` and
+  `crates/sol-service/tests/fixtures/recordings/README.md`: each committed recording fixture's
+  source, schema, hardware, synthetic additions, protected behaviour and test. Update in the same
+  change that adds, rebuilds or removes a fixture, or renames the test that replays it (the
+  crate's `tests/regressions.rs`, whose index test fails on a missing row).
 - `docs/compat-matrix.md`: the matrix format, precedence and how an entry gets its evidence.
   Update when `compat/matrix.toml`'s format or `crates/sol-core/src/compat.rs`'s rules change.
 - `docs/vendor-apis.md`: NVML, NVAPI, ADLX, IGCL and PresentMon, what is used and what is

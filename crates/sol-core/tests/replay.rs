@@ -35,23 +35,6 @@ fn reads_back(watts: u32) -> Operation {
     Operation::TuningState(Ok(TuningState { power_limit: Some(limit(watts)), ..Default::default() }))
 }
 
-#[test]
-fn an_accepted_but_unenforced_power_limit_replays_as_not_enforced() {
-    let mut script = Script::default();
-    let gpu = script.add_device(info("gpu:a")).unwrap();
-    script.discover(ms(0), ms(2), Ok(vec![gpu])).unwrap();
-    script.observe(gpu, ms(10), ms(1), Operation::SetPowerLimit(limit(250), Ok(()))).unwrap();
-    script.observe(gpu, ms(12), ms(1), reads_back(320)).unwrap();
-    let replay = Replay::new(script);
-
-    let mut devices = replay.backend().devices().unwrap();
-    assert_eq!(devices[0].info().id, DeviceId("gpu:a".into()));
-    let outcome = tuner::write_and_verify(devices[0].as_mut(), &Action::SetPowerLimit { limit: limit(250) });
-
-    assert_eq!(outcome, Outcome::NotEnforced { expected: "250.0 W".into(), actual: "320.0 W".into() });
-    replay.finish().unwrap();
-}
-
 /// Run `f`, which must diverge, and return what the panic said.
 fn divergence(f: impl FnOnce()) -> String {
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
@@ -652,4 +635,54 @@ fn capabilities_read_before_a_selection_answer_as_optional_context() {
     gpu.telemetry().unwrap();
     let message = divergence(|| drop(gpu.capabilities()));
     assert!(message.contains("expected the end of the selection, got capabilities()"), "{message}");
+}
+
+/// Two samples as `sol record` takes them: telemetry, tuning state and fan targets each time.
+fn sampled_twice() -> (Script, Gpu) {
+    let mut script = Script::default();
+    let gpu = script.add_device(info("gpu:a")).unwrap();
+    script.discover(ms(0), ms(1), Ok(vec![gpu])).unwrap();
+    for start in [10, 1010] {
+        script.observe(gpu, ms(start), ms(1), Operation::Telemetry(Ok(Telemetry::default()))).unwrap();
+        script.observe(gpu, ms(start + 2), ms(1), reads_back(320)).unwrap();
+        script.observe(gpu, ms(start + 4), ms(1), Operation::FanTargets(Ok(vec![None]))).unwrap();
+    }
+    (script, gpu)
+}
+
+#[test]
+fn reads_the_code_under_test_never_makes_can_be_left_out_but_writes_cannot() {
+    let (mut script, gpu) = sampled_twice();
+    script.leave_out(Call::TuningState).unwrap();
+    script.leave_out(Call::FanTargets).unwrap();
+    assert_eq!(script.gpus(), vec![gpu]);
+    // The evidence keeps every read: leaving one out changes only what the replay requires.
+    assert_eq!(script.observed(gpu).unwrap().len(), 6);
+    let replay = Replay::new(script);
+    let device = replay.backend().devices().unwrap().remove(0);
+    device.telemetry().unwrap();
+    device.telemetry().unwrap();
+    replay.finish().unwrap();
+    assert_eq!(replay.now(), ms(1011));
+
+    // A left-out read is not answered: the call diverges, numbered as the recording numbers it.
+    let (mut script, _) = sampled_twice();
+    script.leave_out(Call::TuningState).unwrap();
+    let replay = Replay::new(script);
+    let device = replay.backend().devices().unwrap().remove(0);
+    device.telemetry().unwrap();
+    divergence(|| drop(device.tuning_state()));
+    let expected = ReplayError::Unexpected {
+        track: Track::Device(DeviceId("gpu:a".into())),
+        position: Position::Observed(2),
+        expected: Expected::Call(Call::FanTargets),
+        actual: Call::TuningState,
+    };
+    assert_eq!(replay.finish(), Err(expected));
+
+    // A write can't be left out, or a skipped restore would go unnoticed; nor can discovery.
+    let (mut script, _) = sampled_twice();
+    for call in [Call::SetFansAuto, Call::SetPowerLimit(limit(250)), Call::Discovery] {
+        assert_eq!(script.leave_out(call), Err(ScriptError::NotADeviceRead(call)));
+    }
 }

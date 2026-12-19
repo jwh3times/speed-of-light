@@ -125,10 +125,50 @@ interval, all of which must be used. Discoveries before it, and each GPU's last 
 before it, are optional context that takes no virtual time, so a focused test can find and adopt
 its GPUs. A call that passes the context by leaves it unanswered for good. `Script::synthesize`
 adds a response for a call the recording never saw, reported as synthetic and kept apart from
-the recorded operations. Virtual time moves to each call's recorded start and on by its
+the recorded operations. `Script::leave_out` drops a device read the code under test never
+makes, such as the tuning state `sol record` reads each sample when the test drives a loop that
+reads only telemetry. Its results stay in the evidence, a call to it diverges, and errors still
+number operations as the recording does. Writes and discovery can't be left out, so a skipped
+restore is still caught. Virtual time moves to each call's recorded start and on by its
 duration, so `Replay::events` tells a slow driver call from a gap between polls without
 sleeping. A script is built in code, or read from a recording with `Recording::scripts` or
 `Sequence::scripts` ([recording segments](#recording-segments)).
+
+### Regression fixtures
+
+`cargo test --locked -p sol-core --test regressions` and `-p sol-service --test regressions`
+replay committed recordings and assert how Speed of Light responds (#148). Through the tuner, a
+power limit the driver accepted and didn't keep is reported *not enforced*, and a fan write is
+*applied* once the driver reports its target, though the recorded fan speed still lags. Through
+the service, with discovery coming through its own device source (`Opened::add`) and ticks at
+the recording's elapsed times, a fan curve keeps its duty for two readings with no temperature
+and hands the fans back to firmware on the third. A scripted scenario has the driver take 3 s to
+say it's still loading: the service polls again only after its backoff, in virtual time, then
+adopts the GPU, and the test never sleeps.
+
+Each fixture sits beside its tests in `tests/fixtures/recordings/`, with a README row giving its
+source issue, schema, hardware, the synthetic additions its test makes and the behaviour it
+protects. A test in each file fails when a fixture doesn't validate, has no row, is marked
+simulated where it isn't (or the other way round), or names a test that doesn't exist. To add a
+regression:
+
+1. Reduce the evidence to the few samples that show the fault. A recording from a real report
+   is redacted by `sol record`; check it with `sol recording inspect` before committing it, and
+   keep large captures out of Git. Without one, add a scenario to
+   `crates/sol-core/examples/record-fixture.rs`, which records a simulated GPU with the
+   simulator's faults through the same capture, and run
+   `cargo run -p sol-core --example record-fixture -- <scenario> <out.json>`.
+2. Build the script with `Recording::scripts`, leave out the reads the code under test never
+   makes, and add each write it makes that the recording didn't see with `Script::synthesize`,
+   placed where the code makes it. Recordings hold reads only until selftest capture (#154).
+3. Assert the behaviour the fix protects, not only that the replay was used up, and call
+   `Replay::finish`.
+4. Add the fixture's README row.
+
+A passing regression proves how Speed of Light responds to that evidence. It is no evidence
+about the driver: a simulated fixture, a synthetic response or a passing replay never supports a
+compatibility-matrix entry, which needs a hardware report or `selftest` output
+([compatibility matrix](compat-matrix.md)).
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
@@ -375,8 +415,6 @@ the tooling is to make reporting take two minutes.
 
 ## Planned
 
-- **Replay timed recordings**: use telemetry and errors captured by `sol record` as CI
-  fixtures so a bug seen on a user's laptop becomes a permanent regression test.
 - **Driver-update canary**: a self-hosted runner with real GPUs that runs layers 3 and 4 on
   every new driver release, and opens a PR that updates the matrix.
 - **Stability testing as a feature**: an automated undervolt/offset search that runs a stress

@@ -111,6 +111,7 @@ pub struct Script {
     devices: Vec<Device>,
     discoveries: Vec<Observed<Result<Vec<Gpu>, BackendError>>>,
     selection: Option<Range<Duration>>,
+    left_out: Vec<Call>,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -128,6 +129,9 @@ pub enum ScriptError {
     NoSuchOperation { track: Track, index: usize },
     #[error("a selection must hold some time")]
     EmptySelection,
+    /// Only a device's reads can be left out: a write left out could hide a skipped restore.
+    #[error("{0} can't be left out: only a device's reads can")]
+    NotADeviceRead(Call),
 }
 
 fn append<T>(
@@ -225,6 +229,26 @@ impl Script {
         }
         self.selection = Some(range);
         Ok(())
+    }
+
+    /// Replay without `read`, a device read the code under test never makes, such as the
+    /// tuning state `sol record` reads each sample when the test drives a loop that reads only
+    /// telemetry. Its recorded results stay in the evidence, but none is required or answered,
+    /// and a call to it diverges. A divergence still numbers operations as the recording does.
+    /// Writes and discovery can't be left out, so a skipped restore is still caught.
+    pub fn leave_out(&mut self, read: Call) -> Result<(), ScriptError> {
+        match read {
+            Call::Capabilities | Call::Telemetry | Call::TuningState | Call::FanTargets => {
+                self.left_out.push(read);
+                Ok(())
+            }
+            _ => Err(ScriptError::NotADeviceRead(read)),
+        }
+    }
+
+    /// The script's GPUs, in the order they were added.
+    pub fn gpus(&self) -> Vec<Gpu> {
+        (0..self.devices.len()).map(Gpu).collect()
     }
 }
 
@@ -350,8 +374,9 @@ impl Queue<Result<Vec<Gpu>, BackendError>> {
 }
 
 impl Queue<Operation> {
-    fn device(device: Device, selection: Option<&Range<Duration>>) -> Self {
+    fn device(device: Device, selection: Option<&Range<Duration>>, left_out: &[Call]) -> Self {
         let held = held(&device.observed, selection);
+        let kept = |o: &Observed<Operation>| !left_out.contains(&o.value.call());
         // The GPU's capabilities as last read before a selection: context, like discovery.
         let capabilities = selection.and_then(|_| {
             device.observed[..held.start].iter().rposition(|o| matches!(o.value, Operation::Capabilities(_)))
@@ -377,6 +402,7 @@ impl Queue<Operation> {
                 nth += 1;
             }
             match observed.next() {
+                Some(o) if !kept(&o) => {}
                 Some(o) if held.contains(&index) => steps.push_back(Step::observed(index, o, false)),
                 Some(o) if capabilities == Some(index) => steps.push_back(Step::observed(index, o, true)),
                 _ => {}
@@ -519,7 +545,7 @@ impl Replay {
         let devices = script
             .devices
             .into_iter()
-            .map(|device| (device.info.clone(), Queue::device(device, selection)))
+            .map(|device| (device.info.clone(), Queue::device(device, selection, &script.left_out)))
             .collect();
         let now = selection.map_or(Duration::ZERO, |range| range.start);
         Self(Arc::new(Mutex::new(State {
