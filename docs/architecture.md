@@ -178,7 +178,8 @@ own JSON schema, separate from IPC and `sol doctor` reports. It implements `Back
 `recording::replay` serves a `Script` of discovery outcomes and each GPU's operations through
 `Backend` and `GpuDevice`, for tests only. It has no state model: every answer is a recorded
 result, or a synthetic one a test added explicitly. Each GPU's calls must come in the recorded
-order, and replay keeps a virtual clock from the recorded starts and durations
+order, though a test may leave out device reads it never makes (never a write), and replay keeps
+a virtual clock from the recorded starts and durations
 ([ADR 0008](adr/0008-replay-recorded-gpu-operations.md),
 [testing](testing.md#ordered-replay)).
 

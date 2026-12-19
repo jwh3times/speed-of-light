@@ -1,6 +1,6 @@
 {
   "recording_schema": 1,
-  "recording_id": "rec:39dc775a706c6a74",
+  "recording_id": "rec:7868ae6ed03832fd",
   "segment": 1,
   "previous_sha256": null,
   "context": "observed",
@@ -8,15 +8,15 @@
     {
       "name": "simulated",
       "initialization": {
-        "start_ns": 44400,
+        "start_ns": 34600,
         "duration_ns": 200,
         "value": {
           "Ok": null
         }
       },
       "discovery": {
-        "start_ns": 45500,
-        "duration_ns": 14000,
+        "start_ns": 35700,
+        "duration_ns": 9500,
         "value": {
           "Ok": 1
         }
@@ -24,10 +24,10 @@
       "devices": [
         {
           "info": {
-            "start_ns": 60100,
-            "duration_ns": 0,
+            "start_ns": 45800,
+            "duration_ns": 100,
             "value": {
-              "id": "gpu:fae71a79cad9cfca",
+              "id": "gpu:cb0063bb05716344",
               "vendor": "simulated",
               "name": "Simulated GPU",
               "architecture": "Simulated",
@@ -36,8 +36,8 @@
             }
           },
           "capabilities": {
-            "start_ns": 83200,
-            "duration_ns": 10600,
+            "start_ns": 61700,
+            "duration_ns": 7500,
             "value": {
               "Ok": {
                 "power_limit": {
@@ -70,10 +70,10 @@
   "samples": [
     [
       {
-        "id": "gpu:fae71a79cad9cfca",
+        "id": "gpu:cb0063bb05716344",
         "telemetry": {
-          "start_ns": 459200,
-          "duration_ns": 2600,
+          "start_ns": 398300,
+          "duration_ns": 1700,
           "value": {
             "Ok": {
               "gpu_temp": 25.0,
@@ -105,7 +105,7 @@
           }
         },
         "tuning_state": {
-          "start_ns": 462800,
+          "start_ns": 400900,
           "duration_ns": 100,
           "value": {
             "Ok": {
@@ -116,8 +116,8 @@
           }
         },
         "fan_targets": {
-          "start_ns": 463100,
-          "duration_ns": 600,
+          "start_ns": 401100,
+          "duration_ns": 700,
           "value": {
             "Ok": [
               30.0,
@@ -129,13 +129,13 @@
     ],
     [
       {
-        "id": "gpu:fae71a79cad9cfca",
+        "id": "gpu:cb0063bb05716344",
         "telemetry": {
-          "start_ns": 251116400,
-          "duration_ns": 4100,
+          "start_ns": 250931700,
+          "duration_ns": 4500,
           "value": {
             "Ok": {
-              "gpu_temp": 25.0,
+              "gpu_temp": 25.161987,
               "core_clock": 210,
               "memory_clock": 9500,
               "power_draw": 15000,
@@ -164,7 +164,7 @@
           }
         },
         "tuning_state": {
-          "start_ns": 251122200,
+          "start_ns": 250937900,
           "duration_ns": 200,
           "value": {
             "Ok": {
@@ -175,8 +175,8 @@
           }
         },
         "fan_targets": {
-          "start_ns": 251122600,
-          "duration_ns": 900,
+          "start_ns": 250938200,
+          "duration_ns": 800,
           "value": {
             "Ok": [
               30.0,
@@ -188,5 +188,5 @@
     ]
   ],
   "stop": "complete",
-  "sha256": "ebc715c0eec77cfabce5800739705f8ddca496bfb1c1b7bea575799dcb871f05"
+  "sha256": "d464c57c92660abb16c0cedb355aa7e8c2553c8ccb69dfbf507c46b88374c4a9"
 }

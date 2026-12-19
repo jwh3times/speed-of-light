@@ -115,8 +115,9 @@ and a later segment replays on its own and on to the end through `sol_core`.
 serves a `Script` of discovery outcomes and each GPU's operations, writes included, through the
 `Backend` interface ([ADR 0008](adr/0008-replay-recorded-gpu-operations.md)). Each GPU answers
 its calls in the recorded order with exact write arguments, while different GPUs may be polled
-in any order. There is no state model: a power limit the driver accepted but never enforced
-replays through `tuner::write_and_verify` as *not enforced*. A call the script doesn't expect
+in any order. There is no state model: a driver that accepted a write and kept its old value
+reads back the old value, so the tuner reports it *not enforced*
+([regression fixtures](#regression-fixtures)). A call the script doesn't expect
 next panics with the device, operation index, expected call and actual call, and
 `Replay::finish` reports it, or else the first call nothing made, such as a skipped restore.
 Dropping the replay without calling `finish` panics on such a call too, so a test can't forget
@@ -148,15 +149,16 @@ adopts the GPU, and the test never sleeps.
 
 Each fixture sits beside its tests in `tests/fixtures/recordings/`, with a README row giving its
 source issue, schema, hardware, the synthetic additions its test makes and the behaviour it
-protects. A test in each file fails when a fixture doesn't validate, has no row, is marked
-simulated where it isn't (or the other way round), or names a test that doesn't exist. To add a
-regression:
+protects. A test in each file, from `crates/sol-core/tests/common/fixtures.rs`, fails when a
+fixture doesn't validate, has no row, leaves a column empty, gives another schema, is marked
+simulated where it isn't (or the other way round), or names a test that doesn't load it. To add
+a regression:
 
-1. Reduce the evidence to the few samples that show the fault. A recording from a real report
-   is redacted by `sol record`; check it with `sol recording inspect` before committing it, and
+1. Reduce the evidence to the few samples that show the fault. A recording a user shared is
+   redacted by `sol record`; check it with `sol recording inspect` before committing it, and
    keep large captures out of Git. Without one, add a scenario to
    `crates/sol-core/examples/record-fixture.rs`, which records a simulated GPU with the
-   simulator's faults through the same capture, and run
+   simulator's faults through the same capture `sol record` uses, and run
    `cargo run -p sol-core --example record-fixture -- <scenario> <out.json>`.
 2. Build the script with `Recording::scripts`, leave out the reads the code under test never
    makes, and add each write it makes that the recording didn't see with `Script::synthesize`,
@@ -165,6 +167,8 @@ regression:
    `Replay::finish`.
 4. Add the fixture's README row.
 
+While schema 1 is still being completed (ADR 0009), a change to it rebuilds the simulated
+fixtures rather than migrating them: delete each, run its scenario again, and review the result.
 A passing regression proves how Speed of Light responds to that evidence. It is no evidence
 about the driver: a simulated fixture, a synthetic response or a passing replay never supports a
 compatibility-matrix entry, which needs a hardware report or `selftest` output

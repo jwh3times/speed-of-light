@@ -3,38 +3,26 @@
 //! fixture's provenance. Replay answers in virtual time and never sleeps.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+#[path = "../../sol-core/tests/common/fixtures.rs"]
+mod fixtures;
+
+use fixtures::positions;
 use sol_core::compat::CompatMatrix;
 use sol_core::profile::FanSetting;
 use sol_core::recording::replay::{Call, Gpu, Operation, Replay, Script};
-use sol_core::recording::{Origin, Recording};
 use sol_core::sim::{SimConfig, SimulatedGpu};
 use sol_core::tuner::SafetyPolicy;
 use sol_core::{BackendError, DeviceId, DeviceInfo, GpuDevice, Percent, Vendor};
 use sol_ipc::{BackendState, DeviceStatus, FanModeView, Request, Response};
 use sol_service::backends::Opened;
 use sol_service::{RETRY_FIRST, Service, ServiceOptions};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings")
-}
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/recordings");
 
-/// A one-GPU fixture's script, checked as `sol recording validate` would check it.
 fn fixture(name: &str) -> (Script, Gpu) {
-    let recording = Recording::from_json(&std::fs::read(fixtures().join(name)).unwrap()).unwrap();
-    let mut scripts = recording.scripts().unwrap();
-    assert_eq!(scripts.len(), 1, "{name} has one backend");
-    let script = scripts.remove(0).script;
-    let gpus = script.gpus();
-    assert_eq!(gpus.len(), 1, "{name} has one GPU");
-    (script, gpus[0])
-}
-
-/// Where each recorded `call` sits among the GPU's operations, in order.
-fn positions(script: &Script, gpu: Gpu, call: Call) -> Vec<usize> {
-    let observed = script.observed(gpu).unwrap();
-    observed.iter().enumerate().filter(|(_, o)| o.value.call() == call).map(|(i, _)| i).collect()
+    fixtures::fixture(Path::new(FIXTURES), name)
 }
 
 fn options(dir: &Path) -> ServiceOptions {
@@ -71,8 +59,8 @@ fn fan_mode(svc: &mut Service) -> FanModeView {
 }
 
 /// `temperature-sensor-lost.json`: four readings with a temperature, then three without. The
-/// writes are synthetic: the startup takeover's `set_fans_auto`, the curve's one duty, and the
-/// handback. Each sits where the service makes it, so a write early, late or missing diverges.
+/// writes are synthetic responses: the startup takeover's `set_fans_auto`, the curve's one duty,
+/// and the handback. Each sits where the service makes it, so a write early, late or missing diverges.
 #[test]
 fn a_fan_curve_hands_the_fans_back_to_firmware_once_the_sensor_stays_silent() {
     let (mut script, gpu) = fixture("temperature-sensor-lost.json");
@@ -117,17 +105,17 @@ fn a_fan_curve_hands_the_fans_back_to_firmware_once_the_sensor_stays_silent() {
 
 /// Scripted, not recorded (the recorder discovers once): the driver takes 3 s to say it's
 /// still loading, then finds the GPU. The service waits its backoff in virtual time, polls
-/// again, adopts the GPU and reads it. The capabilities and telemetry are a simulated GPU's,
-/// and the startup takeover's `set_fans_auto` is synthetic.
+/// again, adopts the GPU and reads it. The GPU, its capabilities and telemetry are a simulated
+/// one's, and the startup takeover's `set_fans_auto` is a synthetic response.
 #[test]
 fn the_service_retries_a_slow_driver_after_its_backoff_and_adopts_the_gpu() {
     let sim = SimulatedGpu::new(SimConfig::default());
     let info = DeviceInfo {
         id: DeviceId("gpu:a".into()),
-        vendor: Vendor::Nvidia,
-        name: "NVIDIA GeForce RTX 3080".into(),
-        architecture: Some("Ampere".into()),
-        driver_version: Some("566.36".into()),
+        vendor: Vendor::Simulated,
+        name: "Simulated GPU".into(),
+        architecture: Some("Simulated".into()),
+        driver_version: Some("0.0".into()),
         vbios_version: None,
         pci_bus_id: None,
     };
@@ -162,30 +150,7 @@ fn the_service_retries_a_slow_driver_after_its_backoff_and_adopts_the_gpu() {
     assert!(wall.elapsed() < s(1), "replay never sleeps for recorded latency");
 }
 
-/// Every committed fixture is a valid recording, listed in the README with its provenance,
-/// marked there as simulated exactly when it is, and replayed by the test the README names.
 #[test]
 fn every_fixture_is_valid_and_listed_with_its_provenance() {
-    let readme = std::fs::read_to_string(fixtures().join("README.md")).unwrap();
-    let tests = include_str!("regressions.rs");
-    let mut listed = 0;
-    for entry in std::fs::read_dir(fixtures()).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_str().unwrap();
-        let recording = Recording::from_json(&std::fs::read(&path).unwrap()).unwrap();
-        let row = readme.lines().find(|l| l.starts_with(&format!("| `{name}` |"))).unwrap_or_else(|| {
-            panic!("{name} has no row in the fixtures README");
-        });
-        let simulated = recording.summary().origin == Origin::Simulated;
-        assert_eq!(row.contains("| simulated |"), simulated, "{name}: the README's hardware column");
-        let test = row.rsplit('`').nth(1).unwrap();
-        assert!(tests.contains(&format!("fn {test}()")), "{name}: no test {test} in regressions.rs");
-        listed += 1;
-    }
-    let rows = readme.lines().filter(|l| l.starts_with("| `") && l.contains(".json` |")).count();
-    assert_eq!(rows, listed, "every README row names a fixture that exists");
-    assert!(listed > 0);
+    fixtures::check_index(Path::new(FIXTURES), include_str!("regressions.rs"));
 }
