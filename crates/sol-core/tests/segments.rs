@@ -95,9 +95,9 @@ fn rotation_splits_a_capture_into_linked_standalone_segments() {
     }
     // One timeline: a later segment begins where its first sample was taken, after the last
     // segment's samples.
-    assert_eq!(summaries[0].from, Duration::ZERO);
-    assert!(summaries[1].from > summaries[0].span);
-    assert!(summaries[2].from > summaries[1].from + summaries[1].span);
+    assert_eq!(summaries[0].starts_at, Duration::ZERO);
+    assert!(summaries[1].starts_at > summaries[0].span);
+    assert!(summaries[2].starts_at > summaries[1].starts_at + summaries[1].span);
 }
 
 #[test]
@@ -218,8 +218,9 @@ fn reseal(text: &str) -> String {
             compact.push(c);
         }
     }
-    let field = compact.rfind(",\"sha256\":\"").unwrap();
-    let old = &compact[field + 11..field + 11 + 64];
+    let key = ",\"sha256\":\"";
+    let field = compact.rfind(key).unwrap();
+    let old = &compact[field + key.len()..field + key.len() + 64];
     let sha = format!("{:x}", Sha256::digest(format!("{}}}", &compact[..field])));
     text.replacen(old, &sha, 1)
 }
@@ -251,7 +252,7 @@ fn consecutive_segments_of_one_recording_form_a_sequence() {
     assert!(!suffix.whole(), "segments 1 and 2 are missing");
     assert_eq!((suffix.segments.clone(), suffix.samples), (3..=4, 4));
     assert_eq!(suffix.context, Context::Inherited);
-    assert_eq!(suffix.from, read(&a[2]).summary().from);
+    assert_eq!(suffix.starts_at, read(&a[2]).summary().starts_at);
 
     let prefix = sequence(&[("a1", &a[0]), ("a2", &a[1])]).unwrap().summary();
     assert!(!prefix.whole(), "segment 2 rotated into one that isn't here");
@@ -365,16 +366,13 @@ fn a_later_segment_replays_on_its_own() {
     assert_eq!(read_every_sample(devices[0].as_ref(), 2), [Some(320_000); 2]);
     replay.finish().unwrap();
 
-    // Inherited capabilities aren't a fresh observation, so they aren't answered.
+    // Inherited capabilities answer as context, so code that adopts the GPU can replay it.
     let replay = sol_core::recording::replay::Replay::new(recording.scripts().unwrap().remove(0).script);
     let devices = replay.backend().devices().unwrap();
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = devices[0].capabilities();
-    }))
-    .unwrap_err();
-    let message = panic.downcast_ref::<String>().unwrap();
-    assert!(message.contains("expected telemetry(), got capabilities()"), "{message}");
-    assert!(replay.finish().is_err());
+    assert_eq!(devices[0].capabilities().unwrap().fans.unwrap().count, 2);
+    assert_eq!(read_every_sample(devices[0].as_ref(), 2), [Some(320_000); 2]);
+    replay.finish().unwrap();
+    assert_eq!(replay.now(), read(&texts[1]).summary().starts_at + read(&texts[1]).summary().span);
 }
 
 #[test]

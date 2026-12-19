@@ -73,12 +73,13 @@ fn summary(files: &[PathBuf]) -> Result<Summary> {
     }
     let segments = files.iter().map(|f| Ok((f.display().to_string(), read(f)?))).collect::<Result<_>>()?;
     let sequence = Sequence::new(segments).map_err(|invalid| {
-        problems("these files aren't one recording's consecutive segments:", &invalid.problems)
+        listing("these files aren't one recording's consecutive segments:", &invalid.problems)
     })?;
     Ok(sequence.summary())
 }
 
-fn problems(heading: &str, problems: &[String]) -> anyhow::Error {
+/// An error that lists each problem under its heading.
+fn listing(heading: &str, problems: &[String]) -> anyhow::Error {
     let mut message = heading.to_owned();
     for problem in problems {
         message.push_str("\n  - ");
@@ -100,13 +101,19 @@ fn read(path: &Path) -> Result<Recording> {
     let mut bytes = Vec::new();
     file.take(SEGMENT_LIMIT as u64 + 1).read_to_end(&mut bytes).with_context(open)?;
     Recording::from_json(&bytes).map_err(|invalid| {
-        problems(&format!("{} isn't a valid recording:", path.display()), &invalid.problems)
+        listing(&format!("{} isn't a valid recording:", path.display()), &invalid.problems)
     })
 }
 
-fn segments(s: &Summary) -> String {
+/// The segment numbers held: `3`, or `2 to 5`.
+fn numbers(s: &Summary) -> String {
     let (first, last) = (s.segments.start(), s.segments.end());
-    if first == last { format!("segment {first}") } else { format!("segments {first} to {last}") }
+    if first == last { first.to_string() } else { format!("{first} to {last}") }
+}
+
+fn segments(s: &Summary) -> String {
+    let plural = if s.segments.start() == s.segments.end() { "" } else { "s" };
+    format!("segment{plural} {}", numbers(s))
 }
 
 fn samples(n: usize) -> String {
@@ -166,16 +173,14 @@ fn inspect(s: &Summary) -> String {
     };
     // Writing to a String can't fail.
     let _ = writeln!(out, "Recording {}: schema {}, {origin}, {}", s.recording_id, s.schema, stop(s.stop));
-    let (first, last) = (s.segments.start(), s.segments.end());
-    let held = if first == last { first.to_string() } else { format!("{first} to {last}") };
     let whole = if s.whole() { " (the whole recording)" } else { "" };
-    let _ = writeln!(out, "Segments: {held}{whole}");
+    let _ = writeln!(out, "Segments: {}{whole}", numbers(s));
     if !s.whole() {
         let _ = writeln!(out, "{}", part(s));
     }
     let _ = write!(out, "Samples: {} over {}", s.samples, duration(s.span));
-    if s.from > Duration::ZERO {
-        let _ = write!(out, " from {} into the recording", duration(s.from));
+    if s.starts_at > Duration::ZERO {
+        let _ = write!(out, " from {} into the recording", duration(s.starts_at));
     }
     if let Some(polls) = s.polls {
         let _ = write!(

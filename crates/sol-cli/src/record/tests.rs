@@ -5,7 +5,7 @@ use crate::{Cli, Command};
 use clap::Parser;
 use sol_core::recording::{BACKEND_LABELS, Recording, Stop};
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn record_defaults_and_long_durations() {
@@ -82,6 +82,12 @@ fn rotation_keeps_every_scheduled_sample() {
     }
     // A sample taken as a segment filled opens the next one: none of the 20 polls is lost.
     assert_eq!(held, 20);
+}
+
+#[test]
+fn a_suggested_command_quotes_paths_with_spaces() {
+    let paths = [PathBuf::from("C:/My Recordings/capture.json"), PathBuf::from("capture.2.json")];
+    assert_eq!(shell_words(&paths), "\"C:/My Recordings/capture.json\" capture.2.json");
 }
 
 #[test]

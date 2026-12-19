@@ -203,7 +203,7 @@ column, a sample or a GPU, never the file's text. `recording::Sequence` checks s
 as one recording: one identifier and one discovery, consecutive numbers, each linked to the
 checksum of the one before and starting after it ended. `Summary::whole` says whether it holds
 the whole run. `Recording::scripts` and `Sequence::scripts` turn either into a replay `Script` per
-backend; a later segment's inherited discovery is replayed only as context. `sol recording
+backend; a later segment's inherited discovery and capabilities are replayed only as context. `sol recording
 inspect` and `validate` print a `Summary` or its problems, for one segment or several. The
 single-GPU `Snapshot` reader only accepts the single observation format above.
 

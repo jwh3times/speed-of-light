@@ -127,7 +127,7 @@ impl TimedCapture {
     /// Encode the next schema-1 segment, at most `limit` bytes, sealed with its checksum. The
     /// caller schedules each poll and owns publication. A sample that would take the segment
     /// past `limit` is kept for the next one, and the segment ends [`Stop::Rotated`]; one that
-    /// doesn't fit even an empty segment ends capture with [`Stop::SizeLimit`].
+    /// wouldn't fit even the next segment empty ends capture with [`Stop::SizeLimit`].
     pub fn write_segment(
         &mut self,
         out: &mut impl Write,
@@ -144,6 +144,16 @@ impl TimedCapture {
         }
         // A segment with samples ends complete or rotated, and `complete` is the longer.
         let mut remaining = limit - head.len() - unpadded(v1::Stop::Complete)?;
+        // The most one sample may take to open the next segment, whose header is longer by its
+        // link and perhaps a digit. A sample that can't is never carried over to be lost there.
+        let zeros = "0".repeat(64);
+        let next = Header {
+            segment: segment.saturating_add(1),
+            previous_sha256: Some(&zeros),
+            context: Context::Inherited,
+            ..self.header()
+        };
+        let alone = limit.saturating_sub(self::head(&next)?.len() + unpadded(v1::Stop::Complete)?);
         out.write_all(head.as_bytes())?;
         let mut separator = "\n    ";
         let mut samples = 0;
@@ -156,7 +166,7 @@ impl TimedCapture {
             let text = sample_text(&frame)?;
             let needed = separator.len() + text.len();
             if needed > remaining {
-                if samples == 0 {
+                if samples == 0 || "\n    ".len() + text.len() > alone {
                     break v1::Stop::SizeLimit;
                 }
                 self.pending = Some(frame);
@@ -256,5 +266,50 @@ mod tests {
             assert_eq!(stop, Stop::SizeLimit, "segment {segment}");
             assert!(bytes.len() <= limit, "segment {segment}: {} bytes over {limit}", bytes.len());
         }
+    }
+
+    /// Fill segment 1 with one sample and `spare` bytes to spare, then poll once more.
+    fn after_a_full_segment_1(spare: usize) -> (TimedCapture, Stop, Vec<u8>) {
+        let mut capture = opened();
+        let limit = exactly_one(&mut capture) + spare;
+        let mut polls = 0;
+        let mut bytes = Vec::new();
+        let stop = capture
+            .write_segment(&mut bytes, limit, || {
+                polls += 1;
+                polls == 1
+            })
+            .unwrap();
+        (capture, stop, bytes)
+    }
+
+    #[test]
+    fn a_sample_too_large_for_the_next_segment_is_never_carried_over_to_be_lost() {
+        // Segment 2's header is longer by its link, so a sample that only just fitted segment 1
+        // alone can't open segment 2: capture stops here rather than rotate and drop it there.
+        let (capture, stop, bytes) = after_a_full_segment_1(30);
+        assert_eq!(stop, Stop::SizeLimit);
+        assert!(capture.pending.is_none());
+        let summary = super::super::Recording::from_json(&bytes).unwrap().summary();
+        assert_eq!((summary.stop, summary.samples), (Stop::SizeLimit, 1));
+
+        // With room for segment 2's link, it rotates, and the sample opens segment 2.
+        let (mut capture, stop, _) = after_a_full_segment_1(200);
+        assert_eq!(stop, Stop::Rotated);
+        let mut bytes = Vec::new();
+        let limit = exactly_one_after_pending(&capture) + 200;
+        assert_eq!(capture.write_segment(&mut bytes, limit, || false).unwrap(), Stop::Complete);
+        let summary = super::super::Recording::from_json(&bytes).unwrap().summary();
+        assert_eq!((summary.segments, summary.samples), (2..=2, 1));
+    }
+
+    /// The length of the next segment holding only the sample already carried over.
+    fn exactly_one_after_pending(capture: &TimedCapture) -> usize {
+        let text = sample_text(capture.pending.as_ref().unwrap()).unwrap();
+        let zeros = "0".repeat(64);
+        head(&capture.header()).unwrap().len()
+            + "\n    ".len()
+            + text.len()
+            + trailer(v1::Stop::Complete, &zeros).unwrap().len()
     }
 }

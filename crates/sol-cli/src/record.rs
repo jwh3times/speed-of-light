@@ -44,7 +44,10 @@ pub struct Options {
 
 pub fn run(options: Options) -> Result<()> {
     let path = &options.out;
-    ensure!(!path.try_exists()?, "{} already exists", path.display());
+    // Segment 2's name too: one left from an earlier capture would stop this one at rotation.
+    for taken in [path.to_owned(), segment_path(path, 2)] {
+        ensure!(!taken.try_exists()?, "{} already exists", taken.display());
+    }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let temporary = || NamedTempFile::new_in(parent).context("creating temporary recording");
     let mut file = temporary()?;
@@ -70,7 +73,7 @@ pub fn run(options: Options) -> Result<()> {
         file.persist_noclobber(&target).with_context(|| {
             let mut message = format!("publishing {}", target.display());
             if !written.is_empty() {
-                message.push_str(&format!("; the segments before it are kept: {}", list(&written)));
+                message.push_str(&format!("; the segments before it are kept: {}", shell_words(&written)));
             }
             message
         })?;
@@ -82,7 +85,7 @@ pub fn run(options: Options) -> Result<()> {
             Stop::SizeLimit => bail!(
                 "recording stopped: one sample of every GPU doesn't fit in a {limit}-byte segment; \
                  complete samples saved in {}",
-                list(&written)
+                shell_words(&written)
             ),
         }
     }
@@ -90,14 +93,19 @@ pub fn run(options: Options) -> Result<()> {
         eprintln!(
             "recorded {} segments: check them together with `sol recording validate {}`",
             written.len(),
-            list(&written)
+            shell_words(&written)
         );
     }
     Ok(())
 }
 
-fn list(paths: &[PathBuf]) -> String {
-    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" ")
+/// Paths as they'd be typed in a shell, quoted where they hold a space.
+fn shell_words(paths: &[PathBuf]) -> String {
+    let word = |p: &PathBuf| {
+        let p = p.display().to_string();
+        if p.contains(char::is_whitespace) { format!("\"{p}\"") } else { p }
+    };
+    paths.iter().map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Segment 1 is the destination given; segment `n` gets `.n` before its extension.

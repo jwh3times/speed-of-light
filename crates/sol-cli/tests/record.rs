@@ -95,11 +95,13 @@ fn late_destination_wins_the_publication_race() {
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
 
-/// The segments `sol record` wrote for `first`, in order: it, then `.2`, `.3` and on beside it.
+/// The segments `sol record` wrote for `first`, a `.json` file, in order: it, then `.2`,
+/// `.3` and on beside it.
 fn written_segments(first: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let stem = first.file_stem().unwrap().to_string_lossy().into_owned();
     let mut found = vec![first.to_owned()];
     for n in 2.. {
-        let next = first.with_file_name(format!("capture.{n}.json"));
+        let next = first.with_file_name(format!("{stem}.{n}.json"));
         if !next.exists() {
             return found;
         }
@@ -141,23 +143,39 @@ fn a_long_capture_rotates_into_numbered_standalone_segments() {
 
 #[test]
 fn rotation_never_replaces_a_later_segment_that_already_exists() {
+    let rotating = |out: &std::path::Path| {
+        let result = record()
+            .args(["--duration", "2", "--interval-ms", "250", "--segment-bytes", "10000", "--out"])
+            .arg(out)
+            .output()
+            .unwrap();
+        (result.status.code(), String::from_utf8_lossy(&result.stderr).into_owned())
+    };
+
+    // Segment 2's name, left from an earlier capture, is refused before anything is recorded.
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("capture.json");
-    let later = dir.path().join("capture.2.json");
+    fs::write(dir.path().join("capture.2.json"), "keep").unwrap();
+    let (code, stderr) = rotating(&out);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("capture.2.json already exists"), "{stderr}");
+    assert!(!out.exists());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1, "no temporary file is left");
+
+    // A later one taken is found at rotation: capture stops, and the segments before it stay.
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("capture.json");
+    let later = dir.path().join("capture.3.json");
     fs::write(&later, "keep").unwrap();
-    let result = record()
-        .args(["--duration", "1", "--interval-ms", "250", "--segment-bytes", "10000", "--out"])
-        .arg(&out)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert_eq!(result.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("publishing") && stderr.contains("capture.2.json"), "{stderr}");
+    let (code, stderr) = rotating(&out);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("publishing") && stderr.contains("capture.3.json"), "{stderr}");
     assert!(stderr.contains("the segments before it are kept"), "{stderr}");
     assert_eq!(fs::read_to_string(&later).unwrap(), "keep");
-    // Segment 1 was published whole before rotation, and stays.
-    sol_core::recording::Recording::from_json(&fs::read(&out).unwrap()).unwrap();
-    assert_eq!(dir.path().read_dir().unwrap().count(), 2, "no temporary file is left");
+    for kept in [&out, &dir.path().join("capture.2.json")] {
+        sol_core::recording::Recording::from_json(&fs::read(kept).unwrap()).unwrap();
+    }
+    assert_eq!(dir.path().read_dir().unwrap().count(), 3, "no temporary file is left");
 }
 
 #[test]

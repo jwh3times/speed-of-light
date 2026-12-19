@@ -104,7 +104,7 @@ pub(super) enum Stop {
     Complete,
     /// The next sample didn't fit, so it opens the next segment.
     Rotated,
-    /// A sample didn't fit even in an empty segment, so capture couldn't go on.
+    /// A sample wouldn't fit even an empty segment, so capture couldn't go on.
     SizeLimit,
 }
 
@@ -163,7 +163,10 @@ impl Checksum {
         let mut hash = Sha256::new();
         let head = serde_json::to_vec(header)?;
         // The header's closing brace gives way to the samples.
-        hash.update(&head[..head.len() - 1]);
+        let fields = head.strip_suffix(b"}").ok_or_else(|| {
+            serde_json::Error::io(std::io::Error::other("the segment header isn't a JSON object"))
+        })?;
+        hash.update(fields);
         write!(hash, ",\"samples\":[").map_err(serde_json::Error::io)?;
         Ok(Self { hash, samples: 0 })
     }

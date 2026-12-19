@@ -215,8 +215,10 @@ impl Script {
     /// on one interval. All of them must be used, and none after it is answered. Discoveries
     /// before it are context: they are answered first, in order, so the test can find its GPUs,
     /// but they need not all be used and take no virtual time, which starts at the selection's
-    /// start. A GPU's synthetic responses count only where the selection holds some of its
-    /// recorded operations.
+    /// start. So is each GPU's last capabilities read before it, so the code under test can adopt
+    /// its GPUs: it answers `capabilities()` if that is the GPU's first call, and a first call
+    /// to anything else passes it by. A GPU's synthetic responses count only where the
+    /// selection holds some of its recorded operations.
     pub fn select(&mut self, range: Range<Duration>) -> Result<(), ScriptError> {
         if range.is_empty() {
             return Err(ScriptError::EmptySelection);
@@ -350,6 +352,10 @@ impl Queue<Result<Vec<Gpu>, BackendError>> {
 impl Queue<Operation> {
     fn device(device: Device, selection: Option<&Range<Duration>>) -> Self {
         let held = held(&device.observed, selection);
+        // The GPU's capabilities as last read before a selection: context, like discovery.
+        let capabilities = selection.and_then(|_| {
+            device.observed[..held.start].iter().rposition(|o| matches!(o.value, Operation::Capabilities(_)))
+        });
         let mut synthetic = device.synthetic;
         synthetic.sort_by_key(|s| s.before);
         let mut synthetic = synthetic.into_iter().peekable();
@@ -370,10 +376,10 @@ impl Queue<Operation> {
                 }
                 nth += 1;
             }
-            if let Some(o) = observed.next()
-                && held.contains(&index)
-            {
-                steps.push_back(Step::observed(index, o, false));
+            match observed.next() {
+                Some(o) if held.contains(&index) => steps.push_back(Step::observed(index, o, false)),
+                Some(o) if capabilities == Some(index) => steps.push_back(Step::observed(index, o, true)),
+                _ => {}
             }
         }
         Self { track: Track::Device(device.info.id), steps, end: end(selection, &held) }
@@ -458,6 +464,10 @@ impl Progress {
         let Self { now, events, divergence, .. } = self;
         if let Some(error) = divergence {
             return Err(error.clone());
+        }
+        // Context is optional: a call that passes it by leaves it unanswered for good.
+        while queue.steps.front().is_some_and(|step| step.context && call(&step.value) != actual) {
+            queue.steps.pop_front();
         }
         match queue.steps.pop_front() {
             Some(step) if call(&step.value) == actual => {

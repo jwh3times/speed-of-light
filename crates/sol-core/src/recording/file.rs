@@ -46,7 +46,8 @@ pub enum Stop {
     /// The next sample would have taken the segment past its limit, so it opens the next
     /// segment.
     Rotated,
-    /// A sample didn't fit even in an empty segment, so capture stopped.
+    /// A sample didn't fit, and wouldn't have fitted an empty segment either, so capture
+    /// stopped.
     SizeLimit,
 }
 
@@ -70,6 +71,15 @@ pub enum Context {
     Inherited,
 }
 
+impl From<v1::Context> for Context {
+    fn from(context: v1::Context) -> Self {
+        match context {
+            v1::Context::Observed => Self::Observed,
+            v1::Context::Inherited => Self::Inherited,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Simulated,
@@ -90,8 +100,8 @@ pub struct Summary {
     pub samples: usize,
     /// Where on the recording's timeline what's held begins: zero from segment 1, else its
     /// first sample.
-    pub from: Duration,
-    /// From `from` to the end of the last call.
+    pub starts_at: Duration,
+    /// From `starts_at` to the end of the last call.
     pub span: Duration,
     /// Between the starts of consecutive samples, when there are at least two.
     pub polls: Option<Polls>,
@@ -223,8 +233,9 @@ impl Recording {
 
     /// Replay this segment: one script for each backend that discovered, so each can stand in
     /// for that backend. From segment 1 a script answers discovery, each GPU's capabilities and
-    /// every sample. From a later segment, discovery is inherited: it's answered as context, and
-    /// the script holds only this segment's samples (`Script::select`).
+    /// every sample. From a later segment, discovery and capabilities are inherited: they're
+    /// answered as optional context, and the script requires only this segment's samples
+    /// (`Script::select`).
     pub fn scripts(&self) -> Result<Vec<BackendScript>, ScriptError> {
         scripts(&self.0, &[])
     }
@@ -255,11 +266,17 @@ impl Sequence {
         let Some((first_name, first)) = segments.first() else {
             return Err(Invalid { problems: vec!["there are no segments to check".into()] });
         };
-        let context = |doc: &v1::Timed| serde_json::to_string(&doc.backends).ok();
+        // What discovery found, compared as written. One that can't be written matches nothing.
+        let same_discovery = |a: &v1::Timed, b: &v1::Timed| {
+            matches!(
+                (serde_json::to_string(&a.backends), serde_json::to_string(&b.backends)),
+                (Ok(a), Ok(b)) if a == b
+            )
+        };
         for (name, segment) in &segments[1..] {
             if segment.0.recording_id != first.0.recording_id {
                 problems.push(format!("{name} is from a different recording than {first_name}"));
-            } else if context(&segment.0) != context(&first.0) {
+            } else if !same_discovery(&segment.0, &first.0) {
                 problems.push(format!(
                     "{name} names the same recording as {first_name}, but not the same backends and GPUs"
                 ));
@@ -424,15 +441,12 @@ fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
         .into_iter()
         .max_by_key(|(_, ns)| *ns)
         .map(|(call, ns)| SlowCall { call, duration: Duration::from_nanos(ns) });
-    let from = if observed { 0 } else { starts.first().copied().unwrap_or_else(|| last_end(first)) };
+    let starts_at = if observed { 0 } else { starts.first().copied().unwrap_or_else(|| last_end(first)) };
     Summary {
         schema: first.recording_schema,
         recording_id: first.recording_id.clone(),
         segments: first.segment..=last.segment,
-        context: match first.context {
-            v1::Context::Observed => Context::Observed,
-            v1::Context::Inherited => Context::Inherited,
-        },
+        context: first.context.into(),
         // Validation refuses a file with no backends.
         origin: if first.backends.iter().all(|b| b.name == SIMULATED) {
             Origin::Simulated
@@ -441,8 +455,8 @@ fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
         },
         stop: last.stop.into(),
         samples: samples().count(),
-        from: Duration::from_nanos(from),
-        span: Duration::from_nanos(last_end(last).saturating_sub(from)),
+        starts_at: Duration::from_nanos(starts_at),
+        span: Duration::from_nanos(last_end(last).saturating_sub(starts_at)),
         polls,
         slowest,
         backends,
@@ -468,17 +482,11 @@ fn scripts(first: &v1::Timed, later: &[&v1::Timed]) -> Result<Vec<BackendScript>
         }
         let outcome = discovery.value.map(|_| found.clone()).map_err(BackendError::from);
         script.discover(at(discovery.start_ns), at(discovery.duration_ns), outcome)?;
-        if observed {
-            for (card, gpu) in backend.devices.iter().zip(&found) {
-                let caps = &card.capabilities;
-                let value = caps.value.clone().map(Into::into).map_err(Into::into);
-                script.observe(
-                    *gpu,
-                    at(caps.start_ns),
-                    at(caps.duration_ns),
-                    Operation::Capabilities(value),
-                )?;
-            }
+        // Inherited, these come before the selection below, so they answer only as context.
+        for (card, gpu) in backend.devices.iter().zip(&found) {
+            let caps = &card.capabilities;
+            let value = caps.value.clone().map(Into::into).map_err(Into::into);
+            script.observe(*gpu, at(caps.start_ns), at(caps.duration_ns), Operation::Capabilities(value))?;
         }
         out.push(BackendScript { backend: backend.name.clone(), script });
     }
@@ -515,13 +523,20 @@ fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
         problems.push("the `recording_id` isn't a recording identifier `sol record` writes".into());
     }
     let n = doc.segment;
-    match (n, &doc.previous_sha256, doc.context) {
-        (0, ..) => problems.push("segment 0: segments are numbered from 1".into()),
-        (1, Some(_), _) => problems.push("segment 1 links to a segment before it".into()),
-        (1, _, v1::Context::Inherited) => problems
+    if n == 0 {
+        problems.push("segment 0: segments are numbered from 1".into());
+        return;
+    }
+    let first = n == 1;
+    match (first, &doc.previous_sha256) {
+        (true, Some(_)) => problems.push("segment 1 links to a segment before it".into()),
+        (false, None) => problems.push(format!("segment {n} doesn't link to segment {}", n - 1)),
+        _ => {}
+    }
+    match (first, doc.context) {
+        (true, v1::Context::Inherited) => problems
             .push("segment 1 marks its discovery inherited, but it's where discovery is observed".into()),
-        (_, None, _) if n > 1 => problems.push(format!("segment {n} doesn't link to segment {}", n - 1)),
-        (_, _, v1::Context::Observed) if n > 1 => {
+        (false, v1::Context::Observed) => {
             problems.push(format!("segment {n} marks its discovery observed, but only segment 1 observes it"))
         }
         _ => {}

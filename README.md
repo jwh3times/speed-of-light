@@ -132,8 +132,9 @@ recording. A single segment, or a run that misses the start or the end, is repor
 a recording, never as the whole run.
 
 Let the command finish. It publishes each segment once it's full, and the last one at the end,
-and never overwrites an existing file. If a segment's name is already taken, it stops and keeps
-the segments it published.
+and never overwrites an existing file. It refuses to start if the first or second segment's name
+is taken. If a later segment's name is taken by the time it's needed, it stops and keeps the
+segments it published.
 
 ### The GUI
 
