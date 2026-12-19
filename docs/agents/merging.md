@@ -78,6 +78,14 @@ tag's version, which means the version stamping (`scripts/check-cargo-version.mj
 reach the build. A failed `package` job leaves the Release without its zip: re-run that job;
 `--clobber` replaces any partial upload.
 
+**A 401 at "Create release App token" is a stale key.** The release App (`release-stamper`) is
+shared with other repositories, so deleting one of its private keys in the App's settings breaks
+every repository whose `RELEASE_APP_PRIVATE_KEY` still holds it: the `tag` job's first step fails
+with `A JSON web token could not be decoded`, and nothing is stamped, tagged or packaged. On
+2026-12-18 this held up v0.17.0. The owner sets the secret, an environment secret of `release`
+(`releases.md`), to the App's current key; then re-run the failed job. The stamp starts from
+`main`'s tip, so the re-run releases every merge still untagged.
+
 **Tags are permanent.** The `Version tags` ruleset blocks updating or deleting any `refs/tags/v*`
 tag, with no bypass actor (`gh api repos/jwh3times/speed-of-light/rulesets/<id>`, the id from
 `gh api repos/jwh3times/speed-of-light/rulesets`), so a mis-stamped tag can't be moved or deleted.
