@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.17.1] - 2026-12-18
+
+### Changed
+
+- docs(merging): a 401 at the release App token step is a stale key (#172)
+
 ## [0.17.0] - 2026-12-18
 
 ### Added
