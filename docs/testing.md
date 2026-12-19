@@ -53,9 +53,36 @@ design for multi-segment capture.
 
 `cargo test --locked -p sol-cli --test record` runs the CLI with simulated GPUs and temporary
 files. It reads the JSON back and checks that an existing destination wins even if it appears
-during capture. The CLI unit tests use a controlled clock for missed deadlines and a small
-byte budget to force a size stop. `cargo test --locked -p sol-core --test timed_capture`
-checks redaction and distinguishes initialisation, discovery and sensor failures.
+during capture. A hidden `--segment-bytes` option, refused outside 4,096 bytes to 32 MiB,
+rotates a two-second capture into numbered segments, each within its limit and valid on its
+own. Segment 2's name already taken is refused before capture starts, and a later one taken
+stops capture at rotation without replacing it, keeping the segments before it. The CLI unit
+tests use a controlled clock for missed deadlines, check that rotation loses none of the
+scheduled samples, and that the suggested command quotes paths with spaces.
+`cargo test --locked -p sol-core --test timed_capture` checks redaction and distinguishes
+initialisation, discovery and sensor failures.
+
+### Recording segments
+
+`cargo test --locked -p sol-core --test segments` rotates simulated captures with
+`TimedCapture::write_segment`. Segments share a recording identifier and the GPUs' pseudonyms,
+link each to the checksum of the one before, and mark discovery observed in segment 1 and
+inherited after it. Across a sweep of limits, no segment passes its limit and none rotates while
+the next sample would still have fit. The smallest limit that holds a segment's header and ending
+stops capture with `size_limit`, and anything smaller is refused before a byte is written. Unit
+tests in `timed.rs` fill a segment exactly with a known sample, and one byte short of it, and show
+that a sample too large to open the next segment, whose header is longer by its link, stops
+capture rather than being carried over and lost. Edits to a segment's identifier, number, link
+or context are refused, as is a v0.17 recording from before segments. `recording::Sequence`
+takes segments in any order and refuses a gap, a duplicate or a segment from another capture.
+Its `Summary::whole` is false for a run that misses segment 1 or ends in a rotation. The tests
+reseal edited text as the writer would to show that a forgery with a valid checksum still fails:
+another capture's segment claiming this recording, a link to the wrong checksum, a segment 1
+that says it ended, and a later segment starting inside the one before. Segment 1 replays
+discovery, capabilities and its samples. A later segment replays alone with its inherited
+discovery and capabilities answered as optional context, so code that adopts its GPUs can run
+on it. A sequence replays across its boundaries, from segment 1 or from a later one, with
+virtual time ending where the last call did.
 
 ### Recording validation
 
@@ -77,6 +104,10 @@ stand-in NVIDIA backend over a simulated GPU shows a hardware recording validati
 `cargo test --locked -p sol-cli --test recording` runs `sol recording validate` and `inspect` on
 a fresh simulated recording and a tampered one, checking exit codes and that output and errors
 go to separate streams. A matching checksum shows integrity only, since anyone can recompute it.
+It also validates and inspects a rotated recording: all its segments in any order as the whole
+recording, one later segment alone, and a run from a later segment to the end, each said to be
+part of a recording. A gap, a segment from another recording and a damaged segment are refused,
+and a later segment replays on its own and on to the end through `sol_core`.
 
 ### Ordered replay
 
@@ -90,12 +121,14 @@ next panics with the device, operation index, expected call and actual call, and
 `Replay::finish` reports it, or else the first call nothing made, such as a skipped restore.
 Dropping the replay without calling `finish` panics on such a call too, so a test can't forget
 the check. `Script::select` limits a test to the operations and discoveries that start in an
-interval, all of which must be used. Discoveries before it are optional context that takes no
-virtual time, so a focused test can find its GPUs. `Script::synthesize` adds a response for a
-call the recording never saw, reported as synthetic and kept apart from the recorded operations.
-Virtual time moves to each call's recorded start and on by its duration, so `Replay::events`
-tells a slow driver call from a gap between polls without sleeping. Scripts are built in code:
-nothing reads a recording file into one.
+interval, all of which must be used. Discoveries before it, and each GPU's last capabilities read
+before it, are optional context that takes no virtual time, so a focused test can find and adopt
+its GPUs. A call that passes the context by leaves it unanswered for good. `Script::synthesize`
+adds a response for a call the recording never saw, reported as synthetic and kept apart from
+the recorded operations. Virtual time moves to each call's recorded start and on by its
+duration, so `Replay::events` tells a slow driver call from a gap between polls without
+sleeping. A script is built in code, or read from a recording with `Recording::scripts` or
+`Sequence::scripts` ([recording segments](#recording-segments)).
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 

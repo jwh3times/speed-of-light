@@ -43,7 +43,8 @@ can contain identifiers, so omit raw text before writing anything, including rec
 Archived fixtures need to survive changes to Rust domain types. Keep versioned recording types
 and explicit conversions in `sol-core` alongside validation, redaction and replay. This costs
 extra mapping code but lets core and service tests use the same evidence without depending on
-the CLI. The CLI owns sampling, file rotation, recovery, inspection and extraction.
+the CLI. The CLI owns sampling, naming and publishing segment files, recovery, inspection and
+extraction. `sol-core` decides where a segment ends, so the size limit holds for every writer.
 
 ## Validation and maintenance
 
@@ -52,6 +53,12 @@ device references and timing before replay. Reject unknown fields and unsupporte
 with actionable errors. Unusual readings may be the reason for the report, so preserve them
 when the device types can represent them. Provide an
 explicit migration tool when a schema change requires conversion.
+
+Schema 1 is still being completed until #20 closes. Until then, a release may add to it, and
+files from an earlier build are refused with a message to record them again rather than
+migrated. Checksums (v0.17) and segments (v0.18) were added this way. No committed fixture uses
+an earlier form, and none is worth converting. Once #20 closes and fixtures are committed, a
+change that breaks an existing file bumps the schema and comes with its migration tool.
 
 Keep small, reviewed, redacted fixtures alongside their tests. Identify the source issue,
 schema, relevant hardware and behaviour each test protects. Keep large diagnostic captures

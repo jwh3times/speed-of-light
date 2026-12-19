@@ -605,3 +605,51 @@ fn a_discovery_nothing_made_fails_the_replay() {
         "discovery left 1 call(s) unused from operation 0, starting with devices()"
     );
 }
+
+/// A GPU whose capabilities were read twice before a selection that holds one telemetry read.
+fn adopted_test() -> (Replay, Box<dyn GpuDevice>) {
+    let mut script = Script::default();
+    let gpu = script.add_device(info("gpu:a")).unwrap();
+    script.discover(ms(0), ms(1), Ok(vec![gpu])).unwrap();
+    let caps = |slowdown: f32| {
+        Operation::Capabilities(Ok(sol_core::Capabilities {
+            slowdown_temp: Some(Celsius(slowdown)),
+            ..Default::default()
+        }))
+    };
+    script.observe(gpu, ms(2), ms(1), caps(80.0)).unwrap();
+    script.observe(gpu, ms(5), ms(1), caps(83.0)).unwrap();
+    script.observe(gpu, ms(10), ms(1), Operation::Telemetry(Ok(Telemetry::default()))).unwrap();
+    script.observe(gpu, ms(20), ms(3), Operation::Telemetry(Ok(Telemetry::default()))).unwrap();
+    script.select(ms(15)..ms(30)).unwrap();
+    let replay = Replay::new(script);
+    let device = replay.backend().devices().unwrap().remove(0);
+    (replay, device)
+}
+
+#[test]
+fn capabilities_read_before_a_selection_answer_as_optional_context() {
+    // Adopting the GPU reads its capabilities as last read, off the clock.
+    let (replay, gpu) = adopted_test();
+    assert_eq!(gpu.capabilities().unwrap().slowdown_temp, Some(Celsius(83.0)));
+    assert_eq!(replay.now(), ms(15));
+    gpu.telemetry().unwrap();
+    replay.finish().unwrap();
+    assert_eq!(replay.now(), ms(23));
+
+    // Not adopting it is fine too: the selection's own read is answered, not the one before.
+    let (replay, gpu) = adopted_test();
+    gpu.telemetry().unwrap();
+    replay.finish().unwrap();
+    assert_eq!(replay.events()[1].waited, ms(5));
+
+    // Once passed by, the context is gone: capabilities aren't answered twice, or late.
+    let (_, gpu) = adopted_test();
+    gpu.capabilities().unwrap();
+    let message = divergence(|| drop(gpu.capabilities()));
+    assert!(message.contains("expected telemetry(), got capabilities()"), "{message}");
+    let (_, gpu) = adopted_test();
+    gpu.telemetry().unwrap();
+    let message = divergence(|| drop(gpu.capabilities()));
+    assert!(message.contains("expected the end of the selection, got capabilities()"), "{message}");
+}

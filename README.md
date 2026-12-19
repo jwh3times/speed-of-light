@@ -118,13 +118,25 @@ checks cover the schema, the 32 MiB limit, unknown fields, references, timings a
 redaction wouldn't have written. Each problem gives its location without repeating the file's
 text. The file ends with a SHA-256 checksum of its content, so re-indenting it or changing its
 line endings is fine, but changing a value is not. Anyone can recompute a checksum, so a match
-shows the file is intact, not who made it. Recordings made with v0.15 or v0.16 have no checksum
-and are refused, so record them again.
+shows the file is intact, not who made it. Recordings made with v0.15 or v0.16 have no checksum,
+and recordings made with v0.17 aren't split into segments. Both are refused, so record them again.
 
-Let the command finish. It publishes the file only at the end and refuses to overwrite an
-existing file. At 32 MiB it saves the complete samples that fit, marks the recording
-`size_limit` and reports an error. Use a longer interval or shorter duration to fit more
-of the run in one file.
+A long recording rotates into numbered segments of at most 32 MiB beside the file you named:
+`readings.json`, then `readings.2.json`, `readings.3.json` and so on. Every segment carries the
+recording's identifier and its number, and each one after the first carries the checksum of the
+segment before it and a copy of discovery marked as inherited, so any segment can be inspected,
+validated and replayed on its own. Give several segments to `inspect` or `validate` to check
+them as one recording: `sol recording validate readings.json readings.2.json readings.3.json`.
+That also checks that they are consecutive segments of the same recording, and refuses a gap or
+a segment from another recording. A single segment, or a run that misses the start or the end,
+is reported as part of a recording, never as the whole run. When `sol record` writes several
+segments, it prints the command that checks them. Name each file: `sol` doesn't expand
+wildcards, and neither do PowerShell and Command Prompt.
+
+Let the command finish. It publishes each segment once it's full, and the last one at the end,
+and never overwrites an existing file. It refuses to start if the first or second segment's name
+is taken. If a later segment's name is taken by the time it's needed, it stops and keeps the
+segments it published.
 
 ### The GUI
 

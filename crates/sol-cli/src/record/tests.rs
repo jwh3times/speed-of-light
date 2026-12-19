@@ -5,6 +5,7 @@ use crate::{Cli, Command};
 use clap::Parser;
 use sol_core::recording::{BACKEND_LABELS, Recording, Stop};
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn record_defaults_and_long_durations() {
@@ -60,22 +61,43 @@ fn a_poll_finishing_exactly_on_a_deadline_does_not_skip_it() {
 }
 
 #[test]
-fn size_stop_keeps_only_whole_samples() {
-    let mut bytes = Vec::new();
+fn rotation_keeps_every_scheduled_sample() {
     let clock = TestClock::default();
     let mut capture = TimedCapture::default();
     capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
-    let complete = capture
-        .write_to(&mut bytes, 4096, polls(Duration::from_secs(5), Duration::from_millis(250), &clock))
-        .unwrap();
-    assert!(!complete);
-    assert!(bytes.len() <= 4096);
-    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["samples"].as_array().unwrap().len(), 1);
-    assert_eq!(doc["stop"], "size_limit");
-    // What fit is still a whole recording, sealed like any other.
-    let summary = Recording::from_json(&bytes).unwrap().summary();
-    assert_eq!((summary.stop, summary.samples), (Stop::SizeLimit, 1));
+    let mut poll = polls(Duration::from_secs(5), Duration::from_millis(250), &clock);
+    let mut held = 0;
+    for n in 1.. {
+        let mut bytes = Vec::new();
+        let stop = capture.write_segment(&mut bytes, 4096, &mut poll).unwrap();
+        assert!(bytes.len() <= 4096);
+        let summary = Recording::from_json(&bytes).unwrap().summary();
+        assert_eq!(summary.segments, n..=n);
+        held += summary.samples;
+        if stop == Stop::Complete {
+            assert!(n > 2, "{n} segments");
+            break;
+        }
+        assert_eq!(stop, Stop::Rotated);
+    }
+    // A sample taken as a segment filled opens the next one: none of the 20 polls is lost.
+    assert_eq!(held, 20);
+}
+
+#[test]
+fn a_suggested_command_quotes_paths_with_spaces() {
+    let paths = [PathBuf::from("C:/My Recordings/capture.json"), PathBuf::from("capture.2.json")];
+    assert_eq!(shell_words(&paths), "\"C:/My Recordings/capture.json\" capture.2.json");
+}
+
+#[test]
+fn later_segments_are_numbered_beside_the_first() {
+    let path = |out: &str, n| segment_path(Path::new(out), n).to_string_lossy().replace('\\', "/");
+    assert_eq!(path("dir/capture.json", 1), "dir/capture.json");
+    assert_eq!(path("dir/capture.json", 2), "dir/capture.2.json");
+    assert_eq!(path("capture.json", 12), "capture.12.json");
+    assert_eq!(path("capture", 3), "capture.3");
+    assert_eq!(path("dir/my.capture.json", 2), "dir/my.capture.2.json");
 }
 
 #[test]

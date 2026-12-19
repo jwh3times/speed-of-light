@@ -20,16 +20,57 @@ pub(super) struct Document {
     pub telemetry: Observation<Result<Sample, Failure>>,
 }
 
-/// A timed recording, as `sol record` writes it. The writer and the reader share these types,
-/// so the checksum both compute covers the same serialization.
+/// One segment of a timed recording, as `sol record` writes it. The writer and the reader share
+/// these types, so the checksum both compute covers the same serialization.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Timed {
     pub recording_schema: u32,
+    /// Shared by every segment of one capture, and by no other capture.
+    pub recording_id: String,
+    /// From 1, in the order the segments were written.
+    pub segment: u32,
+    /// The checksum of the segment before this one; `None` only for segment 1.
+    pub previous_sha256: Option<String>,
+    /// Whether `backends` was observed in this segment or copied from segment 1.
+    pub context: Context,
     pub backends: Vec<Runtime>,
     pub samples: Vec<Vec<Reading>>,
     pub stop: Stop,
     pub sha256: String,
+}
+
+impl Timed {
+    pub fn header(&self) -> Header<'_> {
+        Header {
+            recording_schema: self.recording_schema,
+            recording_id: &self.recording_id,
+            segment: self.segment,
+            previous_sha256: self.previous_sha256.as_deref(),
+            context: self.context,
+            backends: &self.backends,
+        }
+    }
+}
+
+/// The fields of a segment before its samples, in the order they are written and hashed.
+#[derive(Debug, Serialize)]
+pub(super) struct Header<'a> {
+    pub recording_schema: u32,
+    pub recording_id: &'a str,
+    pub segment: u32,
+    pub previous_sha256: Option<&'a str>,
+    pub context: Context,
+    pub backends: &'a [Runtime],
+}
+
+/// Segment 1 observes discovery. Each later segment carries a copy, so it can be read and
+/// replayed on its own, marked so nothing counts it as a fresh observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Context {
+    Observed,
+    Inherited,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,6 +102,9 @@ pub(super) struct Reading {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Stop {
     Complete,
+    /// The next sample didn't fit, so it opens the next segment.
+    Rotated,
+    /// A sample wouldn't fit even an empty segment, so capture couldn't go on.
     SizeLimit,
 }
 
@@ -84,6 +128,18 @@ impl From<&BackendError> for RuntimeFailure {
     }
 }
 
+impl From<RuntimeFailure> for BackendError {
+    fn from(failure: RuntimeFailure) -> Self {
+        let redacted = "redacted".to_owned();
+        match failure {
+            RuntimeFailure::NotPresent => Self::NotPresent(redacted),
+            RuntimeFailure::NotReady => Self::NotReady(redacted),
+            RuntimeFailure::Unavailable => Self::Unavailable(redacted),
+            RuntimeFailure::Init => Self::Init(redacted),
+        }
+    }
+}
+
 impl RuntimeFailure {
     pub fn describe(self) -> &'static str {
         match self {
@@ -95,19 +151,23 @@ impl RuntimeFailure {
     }
 }
 
-/// The SHA-256 of a timed document's compact JSON without its `sha256` field. The writer
-/// feeds it as it streams; the reader feeds it the parsed document.
+/// The SHA-256 of a segment's compact JSON without its `sha256` field. The writer feeds it as
+/// it streams; the reader feeds it the parsed document.
 pub(super) struct Checksum {
     hash: Sha256,
     samples: usize,
 }
 
 impl Checksum {
-    pub fn new(backends: &[Runtime]) -> serde_json::Result<Self> {
+    pub fn new(header: &Header<'_>) -> serde_json::Result<Self> {
         let mut hash = Sha256::new();
-        write!(hash, "{{\"recording_schema\":{SCHEMA},\"backends\":").map_err(serde_json::Error::io)?;
-        serde_json::to_writer(&mut hash, backends)?;
-        hash.update(b",\"samples\":[");
+        let head = serde_json::to_vec(header)?;
+        // The header's closing brace gives way to the samples.
+        let fields = head.strip_suffix(b"}").ok_or_else(|| {
+            serde_json::Error::io(std::io::Error::other("the segment header isn't a JSON object"))
+        })?;
+        hash.update(fields);
+        write!(hash, ",\"samples\":[").map_err(serde_json::Error::io)?;
         Ok(Self { hash, samples: 0 })
     }
 

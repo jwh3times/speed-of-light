@@ -57,8 +57,10 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection) and `recording`
   (single-GPU snapshot replay and timed capture, tested in `tests/recording.rs` and
   `tests/timed_capture.rs`, `recording::Recording`, which checks a timed recording file before
-  anything reads it, tested in `tests/recording_validation.rs`, and `recording::replay`, ordered
-  replay under virtual time, tested in `tests/replay.rs`).
+  anything reads it, tested in `tests/recording_validation.rs`, `recording::Sequence`, rotated
+  segments checked as one recording and turned into replay scripts, tested in
+  `tests/segments.rs`, and `recording::replay`, ordered replay under virtual time, tested in
+  `tests/replay.rs`).
 - `crates/sol-nvidia`: NVML backend. `sol-amd` / `sol-intel`: detection stubs.
 - `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL, and
   `identity`, the clients' check of who owns the pipe (ADR 0006).

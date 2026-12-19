@@ -7,7 +7,7 @@ use sol_core::{
     sim::{SimBackend, SimConfig, SimulatedGpu},
 };
 
-/// A finished `sol record` document from simulated GPUs, `samples` polls long.
+/// A finished one-segment `sol record` document from simulated GPUs, `samples` polls long.
 fn capture(gpus: Vec<SimulatedGpu>, samples: usize) -> String {
     capture_from("simulated", Box::new(SimBackend::new(gpus)), samples)
 }
@@ -17,14 +17,14 @@ fn capture_from(label: &'static str, backend: Box<dyn Backend>, samples: usize) 
     capture.open(label, || Ok(backend));
     let mut out = Vec::new();
     let mut left = samples;
-    let complete = capture
-        .write_to(&mut out, SEGMENT_LIMIT, || {
+    let stop = capture
+        .write_segment(&mut out, SEGMENT_LIMIT, || {
             let due = left > 0;
             left = left.saturating_sub(1);
             due
         })
         .unwrap();
-    assert!(complete);
+    assert_eq!(stop, Stop::Complete);
     String::from_utf8(out).unwrap()
 }
 

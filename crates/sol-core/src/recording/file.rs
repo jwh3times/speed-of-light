@@ -3,10 +3,11 @@
 
 use super::{
     SIMULATED,
+    replay::{Operation, Script, ScriptError},
     v1::{self, Failure, Observation, RuntimeFailure},
 };
-use crate::Vendor;
-use std::{fmt, time::Duration};
+use crate::{BackendError, Vendor};
+use std::{fmt, ops::RangeInclusive, time::Duration};
 
 /// The most a single recording segment may hold, in MiB and in bytes.
 pub const SEGMENT_LIMIT_MIB: usize = 32;
@@ -42,8 +43,41 @@ impl std::error::Error for Invalid {}
 pub enum Stop {
     /// Capture ran for as long as it was asked to.
     Complete,
-    /// The next sample would have taken the file past [`SEGMENT_LIMIT`].
+    /// The next sample would have taken the segment past its limit, so it opens the next
+    /// segment.
+    Rotated,
+    /// A sample didn't fit, and wouldn't have fitted an empty segment either, so capture
+    /// stopped.
     SizeLimit,
+}
+
+impl From<v1::Stop> for Stop {
+    fn from(stop: v1::Stop) -> Self {
+        match stop {
+            v1::Stop::Complete => Self::Complete,
+            v1::Stop::Rotated => Self::Rotated,
+            v1::Stop::SizeLimit => Self::SizeLimit,
+        }
+    }
+}
+
+/// Where a segment's discovery comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    /// Observed in this segment: it's segment 1.
+    Observed,
+    /// Copied from segment 1, so the segment can be read on its own. It isn't a fresh
+    /// observation, and replay serves it only as context.
+    Inherited,
+}
+
+impl From<v1::Context> for Context {
+    fn from(context: v1::Context) -> Self {
+        match context {
+            v1::Context::Observed => Self::Observed,
+            v1::Context::Inherited => Self::Inherited,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,10 +89,19 @@ pub enum Origin {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Summary {
     pub schema: u32,
+    pub recording_id: String,
+    /// The first and last segment held: one segment's number twice, or a sequence's ends.
+    pub segments: RangeInclusive<u32>,
+    /// Where the first segment held got its discovery.
+    pub context: Context,
     pub origin: Origin,
+    /// How the last segment held ended.
     pub stop: Stop,
     pub samples: usize,
-    /// From the start of capture to the end of the last call.
+    /// Where on the recording's timeline what's held begins: zero from segment 1, else its
+    /// first sample.
+    pub starts_at: Duration,
+    /// From `starts_at` to the end of the last call.
     pub span: Duration,
     /// Between the starts of consecutive samples, when there are at least two.
     pub polls: Option<Polls>,
@@ -128,12 +171,13 @@ impl Recording {
         struct Probe {
             recording_schema: Option<serde::de::IgnoredAny>,
             sha256: Option<serde::de::IgnoredAny>,
+            recording_id: Option<serde::de::IgnoredAny>,
         }
         #[derive(serde::Deserialize)]
         struct Schema {
             recording_schema: u64,
         }
-        let sealed = match serde_json::from_slice::<Probe>(bytes) {
+        let (sealed, segmented) = match serde_json::from_slice::<Probe>(bytes) {
             Err(e) => return refuse(json_problem(&e)),
             Ok(Probe { recording_schema: None, .. }) => {
                 return refuse(
@@ -141,7 +185,7 @@ impl Recording {
                         .into(),
                 );
             }
-            Ok(Probe { sha256, .. }) => sha256.is_some(),
+            Ok(Probe { sha256, recording_id, .. }) => (sha256.is_some(), recording_id.is_some()),
         };
         match serde_json::from_slice::<Schema>(bytes) {
             Err(e) => return refuse(json_problem(&e)),
@@ -160,10 +204,18 @@ impl Recording {
                     .into(),
             );
         }
+        if !segmented {
+            return refuse(
+                "there's no `recording_id`, so sol v0.17 wrote it, before recordings were split into \
+                 segments: record it again with this version"
+                    .into(),
+            );
+        }
         let doc: v1::Timed =
             serde_json::from_slice(bytes).map_err(|e| Invalid { problems: vec![json_problem(&e)] })?;
         let mut problems = Vec::new();
         check_checksum(&doc, &mut problems);
+        check_segment(&doc, &mut problems);
         check_references(&doc, &mut problems);
         check_timings(&doc, &mut problems);
         check_privacy(&doc, &mut problems);
@@ -176,93 +228,322 @@ impl Recording {
     }
 
     pub fn summary(&self) -> Summary {
-        let doc = &self.0;
-        let mut calls: Vec<(String, u64)> = Vec::new();
-        let mut gpus = Vec::new();
-        let mut backends = Vec::new();
-        for backend in &doc.backends {
+        summarize(&self.0, &[])
+    }
+
+    /// Replay this segment: one script for each backend that discovered, so each can stand in
+    /// for that backend. From segment 1 a script answers discovery, each GPU's capabilities and
+    /// every sample. From a later segment, discovery and capabilities are inherited: they're
+    /// answered as optional context, and the script requires only this segment's samples
+    /// (`Script::select`).
+    pub fn scripts(&self) -> Result<Vec<BackendScript>, ScriptError> {
+        scripts(&self.0, &[])
+    }
+}
+
+/// A [`Script`] that stands in for one of a recording's backends.
+#[derive(Debug, Clone)]
+pub struct BackendScript {
+    /// The backend's label, from [`super::BACKEND_LABELS`].
+    pub backend: String,
+    pub script: Script,
+}
+
+/// Segments of one recording, each checked as a [`Recording`], that follow one another with no
+/// segment missing between them. It needn't start at segment 1 or reach the last segment:
+/// [`Summary::whole`] says whether it does.
+#[derive(Debug)]
+pub struct Sequence {
+    first: Recording,
+    later: Vec<Recording>,
+}
+
+impl Sequence {
+    /// Check that segments, given in any order, are consecutive segments of one recording.
+    /// Each comes with the name problems call it by, such as its path.
+    pub fn new(segments: Vec<(String, Recording)>) -> Result<Self, Invalid> {
+        let mut problems = Vec::new();
+        let Some((first_name, first)) = segments.first() else {
+            return Err(Invalid { problems: vec!["there are no segments to check".into()] });
+        };
+        // What discovery found, compared as written. One that can't be written matches nothing.
+        let same_discovery = |a: &v1::Timed, b: &v1::Timed| {
+            matches!(
+                (serde_json::to_string(&a.backends), serde_json::to_string(&b.backends)),
+                (Ok(a), Ok(b)) if a == b
+            )
+        };
+        for (name, segment) in &segments[1..] {
+            if segment.0.recording_id != first.0.recording_id {
+                problems.push(format!("{name} is from a different recording than {first_name}"));
+            } else if !same_discovery(&segment.0, &first.0) {
+                problems.push(format!(
+                    "{name} names the same recording as {first_name}, but not the same backends and GPUs"
+                ));
+            }
+        }
+        let mut segments = segments;
+        segments.sort_by_key(|(_, r)| r.0.segment);
+        for pair in segments.windows(2) {
+            let [(a_name, a), (b_name, b)] = pair else { continue };
+            let (a_n, b_n) = (a.0.segment, b.0.segment);
+            let named = |name: &str, n: u32| format!("{name} (segment {n})");
+            if a_n == b_n {
+                problems.push(format!("{a_name} and {b_name} are both segment {a_n}"));
+                continue;
+            }
+            if b_n > a_n + 1 {
+                let missing = if b_n == a_n + 2 {
+                    format!("segment {} is", a_n + 1)
+                } else {
+                    format!("segments {} to {} are", a_n + 1, b_n - 1)
+                };
+                problems.push(format!(
+                    "{missing} missing between {} and {}",
+                    named(a_name, a_n),
+                    named(b_name, b_n)
+                ));
+                continue;
+            }
+            if a.0.stop != v1::Stop::Rotated {
+                problems.push(format!(
+                    "{} ended without rotating, but {} continues it",
+                    named(a_name, a_n),
+                    named(b_name, b_n)
+                ));
+            }
+            if b.0.previous_sha256.as_deref() != Some(a.0.sha256.as_str()) {
+                problems.push(format!(
+                    "{} doesn't link to the checksum of {}",
+                    named(b_name, b_n),
+                    named(a_name, a_n)
+                ));
+            }
+            if first_own_start(&b.0).is_some_and(|start| start < last_end(&a.0)) {
+                problems.push(format!("{} starts before {} ended", named(b_name, b_n), named(a_name, a_n)));
+            }
+        }
+        let mut segments = segments.into_iter().map(|(_, r)| r);
+        match (problems.is_empty(), segments.next()) {
+            (true, Some(first)) => Ok(Self { first, later: segments.collect() }),
+            _ => Err(Invalid { problems }),
+        }
+    }
+
+    pub fn summary(&self) -> Summary {
+        let (first, later) = self.split();
+        summarize(first, &later)
+    }
+
+    /// Replay the sequence across its segment boundaries, as [`Recording::scripts`] replays
+    /// one segment: from segment 1 everything is answered, and from a later segment discovery
+    /// is context and the script holds the samples from that segment on.
+    pub fn scripts(&self) -> Result<Vec<BackendScript>, ScriptError> {
+        let (first, later) = self.split();
+        scripts(first, &later)
+    }
+
+    fn split(&self) -> (&v1::Timed, Vec<&v1::Timed>) {
+        (&self.first.0, self.later.iter().map(|r| &r.0).collect())
+    }
+}
+
+impl Summary {
+    /// Whether this is a whole recording: it starts at segment 1, and its last segment ended
+    /// rather than rotating into one that isn't here.
+    pub fn whole(&self) -> bool {
+        *self.segments.start() == 1 && self.stop != Stop::Rotated
+    }
+}
+
+/// The first call a segment made itself: its discovery in segment 1, else its first sample.
+fn first_own_start(doc: &v1::Timed) -> Option<u64> {
+    match doc.context {
+        v1::Context::Observed => doc.backends.first().map(|b| b.initialization.start_ns),
+        v1::Context::Inherited => doc.samples.iter().flatten().next().map(|r| r.telemetry.start_ns),
+    }
+}
+
+/// Summarise consecutive segments of one recording, already checked.
+fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
+    let last = later.last().copied().unwrap_or(first);
+    let docs = || std::iter::once(first).chain(later.iter().copied());
+    let observed = first.context == v1::Context::Observed;
+    let mut calls: Vec<(String, u64)> = Vec::new();
+    let mut gpus = Vec::new();
+    let mut backends = Vec::new();
+    for backend in &first.backends {
+        // An inherited call was made in segment 1, not in what's held here.
+        if observed {
             calls.push((format!("{} initialization", backend.name), backend.initialization.duration_ns));
             if let Some(d) = &backend.discovery {
                 calls.push((format!("{} discovery", backend.name), d.duration_ns));
             }
-            backends.push(BackendSummary {
-                name: backend.name.clone(),
-                initialization: backend.initialization.value.map_err(RuntimeFailure::describe),
-                discovery: backend.discovery.as_ref().map(|d| d.value.map_err(RuntimeFailure::describe)),
-            });
-            for card in &backend.devices {
-                let info = &card.info.value;
-                let n = gpus.len() + 1;
+        }
+        backends.push(BackendSummary {
+            name: backend.name.clone(),
+            initialization: backend.initialization.value.map_err(RuntimeFailure::describe),
+            discovery: backend.discovery.as_ref().map(|d| d.value.map_err(RuntimeFailure::describe)),
+        });
+        for card in &backend.devices {
+            let info = &card.info.value;
+            let n = gpus.len() + 1;
+            if observed {
                 calls.push((format!("GPU {n} info"), card.info.duration_ns));
                 calls.push((format!("GPU {n} capabilities"), card.capabilities.duration_ns));
-                gpus.push(GpuSummary {
-                    id: info.id.clone(),
-                    backend: backend.name.clone(),
-                    vendor: info.vendor,
-                    name: info.name.clone(),
-                    architecture: info.architecture.clone(),
-                    driver_version: info.driver_version.clone(),
-                    vbios_version: info.vbios_version.clone(),
-                    capabilities: card.capabilities.value.as_ref().map(|_| ()).map_err(|f| f.describe()),
-                    reads: Vec::new(),
-                });
             }
+            gpus.push(GpuSummary {
+                id: info.id.clone(),
+                backend: backend.name.clone(),
+                vendor: info.vendor,
+                name: info.name.clone(),
+                architecture: info.architecture.clone(),
+                driver_version: info.driver_version.clone(),
+                vbios_version: info.vbios_version.clone(),
+                capabilities: card.capabilities.value.as_ref().map(|_| ()).map_err(|f| f.describe()),
+                reads: Vec::new(),
+            });
         }
-        let mut tallies = vec![[Tally::default(), Tally::default(), Tally::default()]; gpus.len()];
-        for frame in &doc.samples {
-            for reading in frame {
-                let Some(n) = gpus.iter().position(|g| g.id == reading.id) else { continue };
-                let label = |op: &str| format!("GPU {} {op}", n + 1);
-                tallies[n][0].add(&reading.telemetry.value);
-                tallies[n][1].add(&reading.tuning_state.value);
-                tallies[n][2].add(&reading.fan_targets.value);
-                calls.push((label("telemetry"), reading.telemetry.duration_ns));
-                calls.push((label("tuning state"), reading.tuning_state.duration_ns));
-                calls.push((label("fan targets"), reading.fan_targets.duration_ns));
-            }
+    }
+    let samples = || docs().flat_map(|doc| &doc.samples);
+    let mut tallies = vec![[Tally::default(), Tally::default(), Tally::default()]; gpus.len()];
+    for frame in samples() {
+        for reading in frame {
+            let Some(n) = gpus.iter().position(|g| g.id == reading.id) else { continue };
+            let label = |op: &str| format!("GPU {} {op}", n + 1);
+            tallies[n][0].add(&reading.telemetry.value);
+            tallies[n][1].add(&reading.tuning_state.value);
+            tallies[n][2].add(&reading.fan_targets.value);
+            calls.push((label("telemetry"), reading.telemetry.duration_ns));
+            calls.push((label("tuning state"), reading.tuning_state.duration_ns));
+            calls.push((label("fan targets"), reading.fan_targets.duration_ns));
         }
-        for (gpu, tally) in gpus.iter_mut().zip(tallies) {
-            gpu.reads = ["telemetry", "tuning state", "fan targets"]
-                .into_iter()
-                .zip(tally)
-                .map(|(operation, t)| t.summary(operation))
-                .collect();
-        }
-        // Validation put every call after the one before it, so these differences can't underflow.
-        let starts: Vec<u64> =
-            doc.samples.iter().filter_map(|frame| frame.first().map(|r| r.telemetry.start_ns)).collect();
-        let polls = (starts.len() >= 2).then(|| {
-            let gaps = starts.windows(2).map(|w| w[1] - w[0]);
-            Polls {
-                mean: Duration::from_nanos(
-                    (starts[starts.len() - 1] - starts[0]) / (starts.len() as u64 - 1),
-                ),
-                longest: Duration::from_nanos(gaps.max().unwrap_or_default()),
-            }
-        });
-        let slowest = calls
+    }
+    for (gpu, tally) in gpus.iter_mut().zip(tallies) {
+        gpu.reads = ["telemetry", "tuning state", "fan targets"]
             .into_iter()
-            .max_by_key(|(_, ns)| *ns)
-            .map(|(call, ns)| SlowCall { call, duration: Duration::from_nanos(ns) });
-        Summary {
-            schema: doc.recording_schema,
-            // Validation refuses a file with no backends.
-            origin: if doc.backends.iter().all(|b| b.name == SIMULATED) {
-                Origin::Simulated
-            } else {
-                Origin::Hardware
-            },
-            stop: match doc.stop {
-                v1::Stop::Complete => Stop::Complete,
-                v1::Stop::SizeLimit => Stop::SizeLimit,
-            },
-            samples: doc.samples.len(),
-            span: Duration::from_nanos(last_end(doc)),
-            polls,
-            slowest,
-            backends,
-            gpus,
+            .zip(tally)
+            .map(|(operation, t)| t.summary(operation))
+            .collect();
+    }
+    // Validation put every call after the one before it, within a segment and across a
+    // sequence, so these differences can't underflow.
+    let starts: Vec<u64> =
+        samples().filter_map(|frame| frame.first().map(|r| r.telemetry.start_ns)).collect();
+    let polls = (starts.len() >= 2).then(|| {
+        let gaps = starts.windows(2).map(|w| w[1] - w[0]);
+        Polls {
+            mean: Duration::from_nanos((starts[starts.len() - 1] - starts[0]) / (starts.len() as u64 - 1)),
+            longest: Duration::from_nanos(gaps.max().unwrap_or_default()),
         }
+    });
+    let slowest = calls
+        .into_iter()
+        .max_by_key(|(_, ns)| *ns)
+        .map(|(call, ns)| SlowCall { call, duration: Duration::from_nanos(ns) });
+    let starts_at = if observed { 0 } else { starts.first().copied().unwrap_or_else(|| last_end(first)) };
+    Summary {
+        schema: first.recording_schema,
+        recording_id: first.recording_id.clone(),
+        segments: first.segment..=last.segment,
+        context: first.context.into(),
+        // Validation refuses a file with no backends.
+        origin: if first.backends.iter().all(|b| b.name == SIMULATED) {
+            Origin::Simulated
+        } else {
+            Origin::Hardware
+        },
+        stop: last.stop.into(),
+        samples: samples().count(),
+        starts_at: Duration::from_nanos(starts_at),
+        span: Duration::from_nanos(last_end(last).saturating_sub(starts_at)),
+        polls,
+        slowest,
+        backends,
+        gpus,
+    }
+}
+
+/// Build one script per backend that discovered, from consecutive segments already checked.
+fn scripts(first: &v1::Timed, later: &[&v1::Timed]) -> Result<Vec<BackendScript>, ScriptError> {
+    let observed = first.context == v1::Context::Observed;
+    let at = Duration::from_nanos;
+    let mut out = Vec::new();
+    // Each GPU's pseudonym, with the script and the place in it that answers for it.
+    let mut gpus = Vec::new();
+    for backend in &first.backends {
+        let Some(discovery) = &backend.discovery else { continue };
+        let mut script = Script::default();
+        let mut found = Vec::new();
+        for card in &backend.devices {
+            let gpu = script.add_device(card.info.value.clone().into())?;
+            gpus.push((card.info.value.id.as_str(), out.len(), gpu));
+            found.push(gpu);
+        }
+        let outcome = discovery.value.map(|_| found.clone()).map_err(BackendError::from);
+        script.discover(at(discovery.start_ns), at(discovery.duration_ns), outcome)?;
+        // Inherited, these come before the selection below, so they answer only as context.
+        for (card, gpu) in backend.devices.iter().zip(&found) {
+            let caps = &card.capabilities;
+            let value = caps.value.clone().map(Into::into).map_err(Into::into);
+            script.observe(*gpu, at(caps.start_ns), at(caps.duration_ns), Operation::Capabilities(value))?;
+        }
+        out.push(BackendScript { backend: backend.name.clone(), script });
+    }
+    let mut first_sample = None;
+    let docs = std::iter::once(first).chain(later.iter().copied());
+    for reading in docs.flat_map(|doc| &doc.samples).flatten() {
+        first_sample.get_or_insert(reading.telemetry.start_ns);
+        // Validation ties every reading to a discovered GPU.
+        let Some(&(_, i, gpu)) = gpus.iter().find(|(id, ..)| *id == reading.id) else { continue };
+        let script = &mut out[i].script;
+        let (t, s, f) = (&reading.telemetry, &reading.tuning_state, &reading.fan_targets);
+        let telemetry = Operation::Telemetry(t.value.clone().map(Into::into).map_err(Into::into));
+        script.observe(gpu, at(t.start_ns), at(t.duration_ns), telemetry)?;
+        let state = Operation::TuningState(s.value.clone().map(Into::into).map_err(Into::into));
+        script.observe(gpu, at(s.start_ns), at(s.duration_ns), state)?;
+        let targets = Operation::FanTargets(f.value.clone().map_err(Into::into));
+        script.observe(gpu, at(f.start_ns), at(f.duration_ns), targets)?;
+    }
+    if !observed {
+        // Inherited discovery is context: answered, but neither required nor on the clock.
+        let start = at(first_sample.unwrap_or_else(|| last_end(first)));
+        for backend in &mut out {
+            backend.script.select(start..Duration::MAX)?;
+        }
+    }
+    Ok(out)
+}
+
+/// A segment says what it is: segment 1 alone observes discovery and links to nothing; each
+/// later one inherits discovery and links to the one before.
+fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
+    let id = doc.recording_id.strip_prefix("rec:");
+    if !id.is_some_and(|hex| super::capture::lower_hex(hex, 16)) {
+        problems.push("the `recording_id` isn't a recording identifier `sol record` writes".into());
+    }
+    let n = doc.segment;
+    if n == 0 {
+        problems.push("segment 0: segments are numbered from 1".into());
+        return;
+    }
+    let first = n == 1;
+    match (first, &doc.previous_sha256) {
+        (true, Some(_)) => problems.push("segment 1 links to a segment before it".into()),
+        (false, None) => problems.push(format!("segment {n} doesn't link to segment {}", n - 1)),
+        _ => {}
+    }
+    match (first, doc.context) {
+        (true, v1::Context::Inherited) => problems
+            .push("segment 1 marks its discovery inherited, but it's where discovery is observed".into()),
+        (false, v1::Context::Observed) => {
+            problems.push(format!("segment {n} marks its discovery observed, but only segment 1 observes it"))
+        }
+        _ => {}
+    }
+    if doc.previous_sha256.as_deref().is_some_and(|sha| !super::capture::lower_hex(sha, 64)) {
+        problems
+            .push("the `previous_sha256` field isn't a SHA-256 checksum (64 lowercase hex digits)".into());
     }
 }
 
@@ -292,7 +573,7 @@ fn check_checksum(doc: &v1::Timed, problems: &mut Vec<String>) {
         problems.push("the `sha256` field isn't a SHA-256 checksum (64 lowercase hex digits)".into());
         return;
     }
-    let computed = v1::Checksum::new(&doc.backends).and_then(|mut checksum| {
+    let computed = v1::Checksum::new(&doc.header()).and_then(|mut checksum| {
         doc.samples.iter().try_for_each(|frame| checksum.sample(frame))?;
         checksum.finish(doc.stop)
     });
