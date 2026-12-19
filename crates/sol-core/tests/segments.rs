@@ -1,0 +1,415 @@
+//! A timed capture rotates into numbered segments. Each one stands on its own, and a run of them
+//! is checked as one recording, then replayed across its boundaries.
+#![allow(clippy::unwrap_used)]
+use sha2::{Digest, Sha256};
+use sol_core::{
+    Backend, GpuDevice,
+    recording::{Context, Recording, SEGMENT_LIMIT, Sequence, Stop, TimedCapture},
+    sim::{SimBackend, SimConfig, SimulatedGpu},
+};
+use std::time::Duration;
+
+fn sim(n: usize) -> Vec<SimulatedGpu> {
+    (0..n).map(|i| SimulatedGpu::with_id(SimConfig::default(), &format!("sim:{i}"))).collect()
+}
+
+fn opened(gpus: Vec<SimulatedGpu>) -> TimedCapture {
+    let mut capture = TimedCapture::default();
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(gpus))));
+    capture
+}
+
+/// Capture `samples` polls of simulated GPUs into segments of at most `limit` bytes.
+fn segments(gpus: Vec<SimulatedGpu>, samples: usize, limit: usize) -> Vec<String> {
+    let mut capture = opened(gpus);
+    let mut left = samples;
+    let mut poll = || {
+        let due = left > 0;
+        left = left.saturating_sub(1);
+        due
+    };
+    let mut out = Vec::new();
+    loop {
+        let mut bytes = Vec::new();
+        let stop = capture.write_segment(&mut bytes, limit, &mut poll).unwrap();
+        out.push(String::from_utf8(bytes).unwrap());
+        match stop {
+            Stop::Rotated => {}
+            Stop::Complete => return out,
+            Stop::SizeLimit => panic!("a sample didn't fit an empty segment"),
+        }
+    }
+}
+
+/// A limit that holds two samples of one simulated GPU, in segment 1 and in later segments,
+/// whose header is longer by a checksum link, but not three.
+fn two_samples() -> usize {
+    segments(sim(1), 2, SEGMENT_LIMIT)[0].len() + 200
+}
+
+fn json(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn read(text: &str) -> Recording {
+    Recording::from_json(text.as_bytes()).unwrap()
+}
+
+/// What a sample adds to a segment: its separator and its text, as the writer indents it.
+fn sample_len(sample: &serde_json::Value) -> usize {
+    ",\n    ".len() + serde_json::to_string_pretty(sample).unwrap().replace('\n', "\n    ").len()
+}
+
+#[test]
+fn rotation_splits_a_capture_into_linked_standalone_segments() {
+    let limit = two_samples();
+    let texts = segments(sim(1), 6, limit);
+    assert_eq!(texts.len(), 3);
+    let summaries: Vec<_> = texts.iter().map(|t| read(t).summary()).collect();
+    let docs: Vec<_> = texts.iter().map(|t| json(t)).collect();
+    for (i, (text, summary)) in texts.iter().zip(&summaries).enumerate() {
+        let n = i as u32 + 1;
+        assert!(text.len() <= limit, "segment {n} is {} bytes", text.len());
+        assert_eq!(summary.segments, n..=n);
+        assert_eq!(summary.samples, 2);
+        assert_eq!(summary.recording_id, summaries[0].recording_id);
+        assert_eq!(summary.gpus[0].id, summaries[0].gpus[0].id, "one pseudonym for the whole recording");
+        assert!(!summary.whole(), "segment {n} alone isn't the whole recording");
+    }
+    assert!(summaries[0].recording_id.starts_with("rec:"));
+    assert_eq!(
+        summaries.iter().map(|s| s.stop).collect::<Vec<_>>(),
+        [Stop::Rotated, Stop::Rotated, Stop::Complete]
+    );
+    assert_eq!(
+        summaries.iter().map(|s| s.context).collect::<Vec<_>>(),
+        [Context::Observed, Context::Inherited, Context::Inherited]
+    );
+    assert_eq!(docs[0]["context"], "observed");
+    assert_eq!(docs[1]["context"], "inherited");
+    assert!(docs[0]["previous_sha256"].is_null());
+    for pair in docs.windows(2) {
+        assert_eq!(pair[1]["previous_sha256"], pair[0]["sha256"]);
+        // Later segments carry segment 1's discovery, so each can be read alone.
+        assert_eq!(pair[1]["backends"], docs[0]["backends"]);
+    }
+    // One timeline: a later segment begins where its first sample was taken, after the last
+    // segment's samples.
+    assert_eq!(summaries[0].from, Duration::ZERO);
+    assert!(summaries[1].from > summaries[0].span);
+    assert!(summaries[2].from > summaries[1].from + summaries[1].span);
+}
+
+#[test]
+fn rotation_never_exceeds_the_limit_and_never_rotates_early() {
+    let base = two_samples();
+    for limit in (base - 1000..base + 3000).step_by(137) {
+        let texts = segments(sim(1), 8, limit);
+        let docs: Vec<_> = texts.iter().map(|t| json(t)).collect();
+        let held: usize = docs.iter().map(|d| d["samples"].as_array().unwrap().len()).sum();
+        assert_eq!(held, 8, "limit {limit}: every sample is kept");
+        for (i, text) in texts.iter().enumerate() {
+            assert!(text.len() <= limit, "limit {limit}: segment {} is {} bytes", i + 1, text.len());
+            assert!(!docs[i]["samples"].as_array().unwrap().is_empty());
+            read(text);
+            if let Some(next) = docs.get(i + 1) {
+                // The next sample didn't fit: with it, and ending `complete` (one byte longer
+                // than `rotated`), the segment would have passed the limit.
+                assert!(
+                    text.len() + sample_len(&next["samples"][0]) + 1 > limit,
+                    "limit {limit}: segment {} rotated early",
+                    i + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sample_too_large_for_an_empty_segment_stops_capture() {
+    let mut capture = opened(sim(1));
+    let mut polled = 0;
+    // The smallest limit that holds the header and an empty segment's ending.
+    let mut limit = 0;
+    let (stop, bytes) = loop {
+        let mut bytes = Vec::new();
+        match capture.write_segment(&mut bytes, limit, || {
+            polled += 1;
+            true
+        }) {
+            Ok(stop) => break (stop, bytes),
+            Err(e) => {
+                assert!(e.to_string().contains("exceeds the recording size limit"), "{e}");
+                assert!(bytes.is_empty(), "a refused segment writes nothing");
+                limit += 1;
+            }
+        }
+    };
+    assert_eq!(stop, Stop::SizeLimit);
+    assert_eq!(bytes.len(), limit, "the header and an empty segment's ending fill it exactly");
+    assert_eq!(polled, 1);
+    let summary = Recording::from_json(&bytes).unwrap().summary();
+    assert_eq!((summary.stop, summary.samples), (Stop::SizeLimit, 0));
+}
+
+/// Edit a segment as JSON. The checksum no longer matches, so expect that problem too.
+fn edited(text: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<String> {
+    let mut doc = json(text);
+    edit(&mut doc);
+    let found = Recording::from_json(doc.to_string().as_bytes()).unwrap_err().problems;
+    assert!(mentions(&found, "SHA-256"), "{found:?}");
+    found
+}
+
+fn mentions(problems: &[String], needle: &str) -> bool {
+    problems.iter().any(|p| p.contains(needle))
+}
+
+#[test]
+fn a_segment_says_where_it_belongs() {
+    let texts = segments(sim(1), 4, two_samples());
+    let (first, second) = (&texts[0], &texts[1]);
+    for (text, edit, problem) in [
+        (first, ("recording_id", "rec:xyz".into()), "isn't a recording identifier"),
+        (first, ("recording_id", "gpu:0123456789abcdef".into()), "isn't a recording identifier"),
+        (first, ("segment", 0.into()), "segments are numbered from 1"),
+        (second, ("segment", 1.into()), "segment 1 links to a segment before it"),
+        (first, ("context", "inherited".into()), "segment 1 marks its discovery inherited"),
+        (second, ("previous_sha256", serde_json::Value::Null), "segment 2 doesn't link to segment 1"),
+        (second, ("context", "observed".into()), "segment 2 marks its discovery observed"),
+        (second, ("previous_sha256", "abc".into()), "`previous_sha256` field isn't a SHA-256"),
+    ] {
+        let (field, value) = edit;
+        let found = edited(text, |doc| doc[field] = value);
+        assert!(mentions(&found, problem), "{field}: {found:?}");
+    }
+}
+
+#[test]
+fn a_recording_from_before_segments_says_to_record_again() {
+    let mut doc = json(&segments(sim(1), 1, SEGMENT_LIMIT)[0]);
+    for field in ["recording_id", "segment", "previous_sha256", "context"] {
+        doc.as_object_mut().unwrap().remove(field);
+    }
+    let found = Recording::from_json(doc.to_string().as_bytes()).unwrap_err().problems;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(mentions(&found, "sol v0.17 wrote it"), "{found:?}");
+    assert!(mentions(&found, "record it again"), "{found:?}");
+}
+
+/// Seal a segment edited as text, as `sol record` would have: the checksum covers its compact
+/// JSON without the `sha256` field. The text keeps the writer's field order, so its whitespace
+/// is all that changes.
+fn reseal(text: &str) -> String {
+    let mut compact = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in text.chars() {
+        if in_string {
+            compact.push(c);
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+        } else if !c.is_whitespace() {
+            in_string = c == '"';
+            compact.push(c);
+        }
+    }
+    let field = compact.rfind(",\"sha256\":\"").unwrap();
+    let old = &compact[field + 11..field + 11 + 64];
+    let sha = format!("{:x}", Sha256::digest(format!("{}}}", &compact[..field])));
+    text.replacen(old, &sha, 1)
+}
+
+fn sequence(parts: &[(&str, &String)]) -> Result<Sequence, Vec<String>> {
+    Sequence::new(parts.iter().map(|(name, text)| (name.to_string(), read(text))).collect())
+        .map_err(|invalid| invalid.problems)
+}
+
+#[test]
+fn resealing_matches_the_writer() {
+    let text = &segments(sim(1), 2, SEGMENT_LIMIT)[0];
+    assert_eq!(&reseal(text), text);
+}
+
+#[test]
+fn consecutive_segments_of_one_recording_form_a_sequence() {
+    let a = segments(sim(1), 8, two_samples());
+    assert_eq!(a.len(), 4);
+    // Given in any order.
+    let whole = sequence(&[("a3", &a[2]), ("a1", &a[0]), ("a4", &a[3]), ("a2", &a[1])]).unwrap().summary();
+    assert!(whole.whole());
+    assert_eq!((whole.segments.clone(), whole.samples, whole.stop), (1..=4, 8, Stop::Complete));
+    assert_eq!(whole.context, Context::Observed);
+    assert_eq!(whole.recording_id, read(&a[0]).summary().recording_id);
+    assert!(whole.polls.is_some());
+
+    let suffix = sequence(&[("a3", &a[2]), ("a4", &a[3])]).unwrap().summary();
+    assert!(!suffix.whole(), "segments 1 and 2 are missing");
+    assert_eq!((suffix.segments.clone(), suffix.samples), (3..=4, 4));
+    assert_eq!(suffix.context, Context::Inherited);
+    assert_eq!(suffix.from, read(&a[2]).summary().from);
+
+    let prefix = sequence(&[("a1", &a[0]), ("a2", &a[1])]).unwrap().summary();
+    assert!(!prefix.whole(), "segment 2 rotated into one that isn't here");
+    assert_eq!(prefix.stop, Stop::Rotated);
+}
+
+#[test]
+fn gaps_duplicates_and_mixed_recordings_are_refused() {
+    let a = segments(sim(1), 8, two_samples());
+    let b = segments(sim(1), 1, SEGMENT_LIMIT);
+    let found = sequence(&[("a1", &a[0]), ("a3", &a[2])]).unwrap_err();
+    assert_eq!(found, ["segment 2 is missing between a1 (segment 1) and a3 (segment 3)"]);
+    let found = sequence(&[("a4", &a[3]), ("a1", &a[0])]).unwrap_err();
+    assert_eq!(found, ["segments 2 to 3 are missing between a1 (segment 1) and a4 (segment 4)"]);
+    let found = sequence(&[("a1", &a[0]), ("again", &a[0])]).unwrap_err();
+    assert_eq!(found, ["a1 and again are both segment 1"]);
+
+    // b is a whole recording of its own.
+    let found = sequence(&[("b1", &b[0]), ("a2", &a[1])]).unwrap_err();
+    assert!(mentions(&found, "a2 is from a different recording than b1"), "{found:?}");
+    assert!(
+        mentions(&found, "b1 (segment 1) ended without rotating, but a2 (segment 2) continues it"),
+        "{found:?}"
+    );
+    assert!(mentions(&found, "a2 (segment 2) doesn't link to the checksum of b1 (segment 1)"), "{found:?}");
+
+    assert!(Sequence::new(Vec::new()).is_err());
+}
+
+#[test]
+fn a_resealed_forgery_still_breaks_the_sequence() {
+    let a = segments(sim(1), 4, two_samples());
+    let b = segments(sim(1), 4, two_samples());
+    let id = |text: &str| json(text)["recording_id"].as_str().unwrap().to_owned();
+    let sha = |text: &str| json(text)["sha256"].as_str().unwrap().to_owned();
+
+    // Another capture's segment, claiming this recording: its GPUs have other pseudonyms.
+    let claimed = reseal(&b[1].replacen(&id(&b[1]), &id(&a[0]), 1));
+    let found = sequence(&[("a1", &a[0]), ("b2", &claimed)]).unwrap_err();
+    assert!(
+        mentions(&found, "b2 names the same recording as a1, but not the same backends and GPUs"),
+        "{found:?}"
+    );
+
+    // A link to the wrong checksum.
+    let relinked = reseal(&a[1].replacen(&sha(&a[0]), &sha(&b[0]), 1));
+    let found = sequence(&[("a1", &a[0]), ("a2", &relinked)]).unwrap_err();
+    assert_eq!(found, ["a2 (segment 2) doesn't link to the checksum of a1 (segment 1)"]);
+
+    // Segment 1 claiming it ended, though segment 2 continues it.
+    let ended = reseal(&a[0].replacen("\"stop\": \"rotated\"", "\"stop\": \"complete\"", 1));
+    let found = sequence(&[("a1", &ended), ("a2", &a[1])]).unwrap_err();
+    assert!(mentions(&found, "a1 (segment 1) ended without rotating"), "{found:?}");
+
+    // Segment 2's first sample moved back into segment 1's last.
+    let last = &json(&a[0])["samples"][1][0]["telemetry"];
+    let inside = last["start_ns"].as_u64().unwrap() + 1;
+    let first = json(&a[1])["samples"][0][0]["telemetry"]["start_ns"].as_u64().unwrap();
+    let moved =
+        reseal(&a[1].replacen(&format!("\"start_ns\": {first},"), &format!("\"start_ns\": {inside},"), 1));
+    read(&moved);
+    let found = sequence(&[("a1", &a[0]), ("a2", &moved)]).unwrap_err();
+    assert_eq!(found, ["a2 (segment 2) starts before a1 (segment 1) ended"]);
+
+    // Starting the moment segment 1's last call ended is in order.
+    let fans = &json(&a[0])["samples"][1][0]["fan_targets"];
+    let ended = fans["start_ns"].as_u64().unwrap() + fans["duration_ns"].as_u64().unwrap();
+    let adjoining =
+        reseal(&a[1].replacen(&format!("\"start_ns\": {first},"), &format!("\"start_ns\": {ended},"), 1));
+    assert_ne!(adjoining, a[1]);
+    sequence(&[("a1", &a[0]), ("a2", &adjoining)]).unwrap();
+}
+
+/// Replay every sample read the recorder made, in order, and return the power limits read.
+fn read_every_sample(gpu: &dyn GpuDevice, samples: usize) -> Vec<Option<u32>> {
+    (0..samples)
+        .map(|_| {
+            gpu.telemetry().unwrap();
+            let state = gpu.tuning_state().unwrap();
+            gpu.fan_targets().unwrap();
+            state.power_limit.map(|p| p.0)
+        })
+        .collect()
+}
+
+#[test]
+fn segment_1_replays_discovery_capabilities_and_its_samples() {
+    let texts = segments(sim(1), 4, two_samples());
+    let recording = read(&texts[0]);
+    let mut scripts = recording.scripts().unwrap();
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].backend, "simulated");
+    let replay = sol_core::recording::replay::Replay::new(scripts.remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    assert_eq!(devices[0].info().id.0, recording.summary().gpus[0].id);
+    assert_eq!(devices[0].capabilities().unwrap().fans.unwrap().count, 2);
+    assert_eq!(read_every_sample(devices[0].as_ref(), 2), [Some(320_000); 2]);
+    replay.finish().unwrap();
+}
+
+#[test]
+fn a_later_segment_replays_on_its_own() {
+    let texts = segments(sim(1), 6, two_samples());
+    let recording = read(&texts[1]);
+    let replay = sol_core::recording::replay::Replay::new(recording.scripts().unwrap().remove(0).script);
+    // Discovery is inherited: answered so the test finds its GPU, then the samples.
+    let devices = replay.backend().devices().unwrap();
+    assert_eq!(devices[0].info().id.0, recording.summary().gpus[0].id);
+    let first = &json(&texts[1])["samples"][0][0]["telemetry"];
+    assert_eq!(replay.now(), Duration::from_nanos(first["start_ns"].as_u64().unwrap()));
+    assert_eq!(read_every_sample(devices[0].as_ref(), 2), [Some(320_000); 2]);
+    replay.finish().unwrap();
+
+    // Inherited capabilities aren't a fresh observation, so they aren't answered.
+    let replay = sol_core::recording::replay::Replay::new(recording.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = devices[0].capabilities();
+    }))
+    .unwrap_err();
+    let message = panic.downcast_ref::<String>().unwrap();
+    assert!(message.contains("expected telemetry(), got capabilities()"), "{message}");
+    assert!(replay.finish().is_err());
+}
+
+#[test]
+fn a_sequence_replays_across_segment_boundaries() {
+    let texts = segments(sim(2), 6, two_samples() * 2);
+    assert!(texts.len() >= 2, "{} segments", texts.len());
+    let parts: Vec<_> = texts.iter().enumerate().map(|(i, t)| (format!("s{}", i + 1), read(t))).collect();
+    let whole = Sequence::new(parts).unwrap();
+    let summary = whole.summary();
+    let replay = sol_core::recording::replay::Replay::new(whole.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    assert_eq!(devices.len(), 2);
+    for gpu in &devices {
+        gpu.capabilities().unwrap();
+    }
+    // The recorder reads each GPU in turn; replay matches each GPU's own order.
+    for _ in 0..6 {
+        for gpu in &devices {
+            read_every_sample(gpu.as_ref(), 1);
+        }
+    }
+    replay.finish().unwrap();
+    assert_eq!(replay.now(), summary.span, "virtual time ends where the last call did");
+
+    // From a later segment on, with segment 1 left out.
+    let later: Vec<_> =
+        texts.iter().enumerate().skip(1).map(|(i, t)| (format!("s{}", i + 1), read(t))).collect();
+    let samples: usize = later.iter().map(|(_, r)| r.summary().samples).sum();
+    let suffix = Sequence::new(later).unwrap();
+    let replay = sol_core::recording::replay::Replay::new(suffix.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    for _ in 0..samples {
+        for gpu in &devices {
+            read_every_sample(gpu.as_ref(), 1);
+        }
+    }
+    replay.finish().unwrap();
+}

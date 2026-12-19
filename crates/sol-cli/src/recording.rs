@@ -1,37 +1,90 @@
 //! `sol recording`: check a recording before sharing it, or before trusting one.
-use anyhow::{Context, Result, anyhow, ensure};
-use sol_core::recording::{Origin, ReadSummary, Recording, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Stop, Summary};
-use std::{fmt::Write, fs::File, io::Read, path::Path, time::Duration};
+use anyhow::{Context as _, Result, anyhow, ensure};
+use sol_core::recording::{
+    Context, Origin, ReadSummary, Recording, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, Stop, Summary,
+};
+use std::{
+    fmt::Write,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// What a matching checksum shows, and what it can't.
 const INTEGRITY: &str = "The SHA-256 checksum matches, so the file is intact since it was written. \
 Anyone can recompute a checksum: it shows the file wasn't damaged or mixed up, not who made it.";
 
+/// What a sequence's links add.
+const LINKS: &str = "Each segment links to the checksum of the one before it, so none is missing \
+between the first and the last.";
+
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
     /// Summarise a recording's hardware, origin, timing and completeness (checks it first).
-    Inspect { file: std::path::PathBuf },
-    /// Check a recording's schema, checksum, size, references, timings and redaction.
-    Validate { file: std::path::PathBuf },
+    /// Give every segment of a rotated recording to summarise them as one.
+    Inspect {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Check a recording's schema, checksum, size, references, timings and redaction. Given
+    /// several segments, also check that they are consecutive segments of one recording.
+    Validate {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 pub fn run(command: Command) -> Result<()> {
     match command {
-        Command::Inspect { file } => {
-            print!("{}", inspect(&read(&file)?.summary()));
+        Command::Inspect { files } => {
+            print!("{}", inspect(&summary(&files)?));
         }
-        Command::Validate { file } => {
-            let summary = read(&file)?.summary();
+        Command::Validate { files } => {
+            let s = summary(&files)?;
+            let name = match files.as_slice() {
+                [file] => file.display().to_string(),
+                files => format!("{} files", files.len()),
+            };
             println!(
-                "{}: valid recording, schema {}, {} samples, {}.\n{INTEGRITY}",
-                file.display(),
-                summary.schema,
-                summary.samples,
-                stop(summary.stop)
+                "{name}: valid recording {}, {}, schema {}, {}, {}.",
+                s.recording_id,
+                segments(&s),
+                s.schema,
+                samples(s.samples),
+                stop(s.stop)
             );
+            if !s.whole() {
+                println!("{}", part(&s));
+            }
+            if files.len() > 1 {
+                println!("{LINKS}");
+            }
+            println!("{INTEGRITY}");
         }
     }
     Ok(())
+}
+
+/// One segment on its own, or several checked as consecutive segments of one recording.
+fn summary(files: &[PathBuf]) -> Result<Summary> {
+    if let [file] = files {
+        return Ok(read(file)?.summary());
+    }
+    let segments = files.iter().map(|f| Ok((f.display().to_string(), read(f)?))).collect::<Result<_>>()?;
+    let sequence = Sequence::new(segments).map_err(|invalid| {
+        problems("these files aren't one recording's consecutive segments:", &invalid.problems)
+    })?;
+    Ok(sequence.summary())
+}
+
+fn problems(heading: &str, problems: &[String]) -> anyhow::Error {
+    let mut message = heading.to_owned();
+    for problem in problems {
+        message.push_str("\n  - ");
+        message.push_str(problem);
+    }
+    anyhow!(message)
 }
 
 /// Read at most one segment's worth: a larger file is refused before it is parsed.
@@ -47,20 +100,43 @@ fn read(path: &Path) -> Result<Recording> {
     let mut bytes = Vec::new();
     file.take(SEGMENT_LIMIT as u64 + 1).read_to_end(&mut bytes).with_context(open)?;
     Recording::from_json(&bytes).map_err(|invalid| {
-        let mut message = format!("{} isn't a valid recording:", path.display());
-        for problem in &invalid.problems {
-            message.push_str("\n  - ");
-            message.push_str(problem);
-        }
-        anyhow!(message)
+        problems(&format!("{} isn't a valid recording:", path.display()), &invalid.problems)
     })
+}
+
+fn segments(s: &Summary) -> String {
+    let (first, last) = (s.segments.start(), s.segments.end());
+    if first == last { format!("segment {first}") } else { format!("segments {first} to {last}") }
+}
+
+fn samples(n: usize) -> String {
+    if n == 1 { "1 sample".into() } else { format!("{n} samples") }
+}
+
+/// What a recording that isn't whole leaves out, so a part is never taken for the whole run.
+fn part(s: &Summary) -> String {
+    let mut missing = Vec::new();
+    match *s.segments.start() {
+        1 => {}
+        2 => missing.push("segment 1 isn't here".to_owned()),
+        3 => missing.push("segments 1 and 2 aren't here".to_owned()),
+        n => missing.push(format!("segments 1 to {} aren't here", n - 1)),
+    }
+    if s.stop == Stop::Rotated {
+        missing.push(format!(
+            "it continues in segment {}, which isn't here",
+            s.segments.end().saturating_add(1)
+        ));
+    }
+    format!("This is part of a recording, not all of it: {}.", missing.join(", and "))
 }
 
 fn stop(stop: Stop) -> String {
     match stop {
         Stop::Complete => "complete".into(),
+        Stop::Rotated => "rotated into the next segment".into(),
         Stop::SizeLimit => {
-            format!("stopped at the {SEGMENT_LIMIT_MIB} MiB limit, so later samples are missing")
+            "stopped because one sample didn't fit in a segment, so later samples are missing".into()
         }
     }
 }
@@ -89,8 +165,18 @@ fn inspect(s: &Summary) -> String {
         Origin::Hardware => "hardware",
     };
     // Writing to a String can't fail.
-    let _ = writeln!(out, "Recording: schema {}, {origin}, {}", s.schema, stop(s.stop));
+    let _ = writeln!(out, "Recording {}: schema {}, {origin}, {}", s.recording_id, s.schema, stop(s.stop));
+    let (first, last) = (s.segments.start(), s.segments.end());
+    let held = if first == last { first.to_string() } else { format!("{first} to {last}") };
+    let whole = if s.whole() { " (the whole recording)" } else { "" };
+    let _ = writeln!(out, "Segments: {held}{whole}");
+    if !s.whole() {
+        let _ = writeln!(out, "{}", part(s));
+    }
     let _ = write!(out, "Samples: {} over {}", s.samples, duration(s.span));
+    if s.from > Duration::ZERO {
+        let _ = write!(out, " from {} into the recording", duration(s.from));
+    }
     if let Some(polls) = s.polls {
         let _ = write!(
             out,
@@ -103,7 +189,10 @@ fn inspect(s: &Summary) -> String {
     if let Some(slow) = &s.slowest {
         let _ = writeln!(out, "Slowest call: {}, {}", slow.call, duration(slow.duration));
     }
-    out.push_str("Backends:\n");
+    out.push_str(match s.context {
+        Context::Observed => "Backends:\n",
+        Context::Inherited => "Backends (inherited from segment 1, not observed here):\n",
+    });
     for b in &s.backends {
         let state = match (&b.initialization, &b.discovery) {
             (Err(why), _) => format!("didn't start ({why})"),

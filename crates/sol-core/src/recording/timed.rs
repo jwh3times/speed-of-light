@@ -1,12 +1,14 @@
 //! Read-only observations for timed capture. Runtime handles stay out of the wire types.
 
 use super::{
+    Stop,
     capture::redact,
-    v1::{self, Card, Checksum, Observation, Reading, Runtime, RuntimeFailure, Stop},
+    v1::{self, Card, Checksum, Context, Header, Observation, Reading, Runtime, RuntimeFailure},
 };
 use crate::{Backend, BackendError, GpuDevice};
 use serde::Serialize;
 use std::{
+    hash::{BuildHasher, RandomState},
     io::{self, Write},
     time::Instant,
 };
@@ -33,18 +35,34 @@ fn runtime_call<T, U>(
     (handle, observation)
 }
 
-/// Capture discovery once, then sample each enumerated GPU on the caller's schedule.
+/// Capture discovery once, then sample each enumerated GPU on the caller's schedule, into as
+/// many segments as the samples need. Every segment shares one recording identifier and one
+/// timeline, and carries discovery so it can be read on its own.
 #[derive(Debug)]
 pub struct TimedCapture {
     origin: Instant,
+    recording_id: String,
     backends: Vec<Runtime>,
     /// Each discovered GPU with its pseudonym, in discovery order.
     gpus: Vec<(String, Box<dyn GpuDevice>)>,
+    /// How many segments have been written, and the checksum of the last.
+    written: u32,
+    previous_sha256: Option<String>,
+    /// A sample that didn't fit in the last segment, which opens the next one.
+    pending: Option<Vec<Reading>>,
 }
 
 impl Default for TimedCapture {
     fn default() -> Self {
-        Self { origin: Instant::now(), backends: Vec::new(), gpus: Vec::new() }
+        Self {
+            origin: Instant::now(),
+            recording_id: format!("rec:{:016x}", RandomState::new().hash_one(())),
+            backends: Vec::new(),
+            gpus: Vec::new(),
+            written: 0,
+            previous_sha256: None,
+            pending: None,
+        }
     }
 }
 
@@ -106,46 +124,137 @@ impl TimedCapture {
             .collect()
     }
 
-    /// Encode one schema-1 document, sealed with its checksum. The caller schedules each poll
-    /// and owns publication. A false result means the next complete sample did not fit.
-    pub fn write_to(
-        &self,
+    /// Encode the next schema-1 segment, at most `limit` bytes, sealed with its checksum. The
+    /// caller schedules each poll and owns publication. A sample that would take the segment
+    /// past `limit` is kept for the next one, and the segment ends [`Stop::Rotated`]; one that
+    /// doesn't fit even an empty segment ends capture with [`Stop::SizeLimit`].
+    pub fn write_segment(
+        &mut self,
         out: &mut impl Write,
         limit: usize,
         mut poll: impl FnMut() -> bool,
-    ) -> io::Result<bool> {
-        let header = format!(
-            "{{\n  \"recording_schema\": {},\n  \"backends\": {},\n  \"samples\": [",
-            v1::SCHEMA,
-            serde_json::to_string_pretty(&self.backends)?.replace('\n', "\n  ")
-        );
-        let mut remaining = limit
-            .checked_sub(header.len() + trailer(Stop::SizeLimit, &"0".repeat(64))?.len())
-            .ok_or_else(|| io::Error::other("discovery exceeds the recording size limit"))?;
-        let mut checksum = Checksum::new(&self.backends)?;
-        out.write_all(header.as_bytes())?;
+    ) -> io::Result<Stop> {
+        let header = self.header();
+        let segment = header.segment;
+        let head = head(&header)?;
+        let mut checksum = Checksum::new(&header)?;
+        let unpadded = |stop| Ok::<_, io::Error>(trailer(stop, &"0".repeat(64))?.len());
+        if head.len() + unpadded(v1::Stop::SizeLimit)? > limit {
+            return Err(io::Error::other("discovery exceeds the recording size limit"));
+        }
+        // A segment with samples ends complete or rotated, and `complete` is the longer.
+        let mut remaining = limit - head.len() - unpadded(v1::Stop::Complete)?;
+        out.write_all(head.as_bytes())?;
         let mut separator = "\n    ";
-        let mut stop = Stop::Complete;
-        while poll() {
-            let frame = self.frame();
-            let text = serde_json::to_string_pretty(&frame)?.replace('\n', "\n    ");
+        let mut samples = 0;
+        let stop = loop {
+            let frame = match self.pending.take() {
+                Some(frame) => frame,
+                None if poll() => self.frame(),
+                None => break v1::Stop::Complete,
+            };
+            let text = sample_text(&frame)?;
             let needed = separator.len() + text.len();
             if needed > remaining {
-                stop = Stop::SizeLimit;
-                break;
+                if samples == 0 {
+                    break v1::Stop::SizeLimit;
+                }
+                self.pending = Some(frame);
+                break v1::Stop::Rotated;
             }
             checksum.sample(&frame)?;
             out.write_all(separator.as_bytes())?;
             out.write_all(text.as_bytes())?;
             remaining -= needed;
+            samples += 1;
             separator = ",\n    ";
+        };
+        let sha256 = checksum.finish(stop)?;
+        out.write_all(trailer(stop, &sha256)?.as_bytes())?;
+        self.written = segment;
+        self.previous_sha256 = Some(sha256);
+        Ok(stop.into())
+    }
+
+    /// The next segment's header.
+    fn header(&self) -> Header<'_> {
+        let segment = self.written + 1;
+        Header {
+            recording_schema: v1::SCHEMA,
+            recording_id: &self.recording_id,
+            segment,
+            previous_sha256: self.previous_sha256.as_deref(),
+            context: if segment == 1 { Context::Observed } else { Context::Inherited },
+            backends: &self.backends,
         }
-        out.write_all(trailer(stop, &checksum.finish(stop)?)?.as_bytes())?;
-        Ok(stop == Stop::Complete)
     }
 }
 
-fn trailer(stop: Stop, sha256: &str) -> serde_json::Result<String> {
+/// A segment's text up to its first sample: the header, its closing brace giving way to the
+/// samples.
+fn head(header: &Header<'_>) -> io::Result<String> {
+    serde_json::to_string_pretty(header)?
+        .strip_suffix("\n}")
+        .map(|fields| format!("{fields},\n  \"samples\": ["))
+        .ok_or_else(|| io::Error::other("the segment header isn't a JSON object"))
+}
+
+/// A sample as it's written, indented inside the samples array.
+fn sample_text(frame: &[Reading]) -> serde_json::Result<String> {
+    Ok(serde_json::to_string_pretty(frame)?.replace('\n', "\n    "))
+}
+
+fn trailer(stop: v1::Stop, sha256: &str) -> serde_json::Result<String> {
     let stop = serde_json::to_string(&stop)?;
     Ok(format!("\n  ],\n  \"stop\": {stop},\n  \"sha256\": \"{sha256}\"\n}}\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::sim::{SimBackend, SimConfig, SimulatedGpu};
+
+    fn opened() -> TimedCapture {
+        let mut capture = TimedCapture::default();
+        let gpu = SimulatedGpu::with_id(SimConfig::default(), "sim:0");
+        capture.open("simulated", || Ok(Box::new(SimBackend::new(vec![gpu]))));
+        capture
+    }
+
+    /// Hold a sample whose size is known, and return the length of the next segment holding
+    /// only it and ending `complete`.
+    fn exactly_one(capture: &mut TimedCapture) -> usize {
+        let frame = capture.frame();
+        let text = sample_text(&frame).unwrap();
+        capture.pending = Some(frame);
+        let zeros = "0".repeat(64);
+        head(&capture.header()).unwrap().len()
+            + "\n    ".len()
+            + text.len()
+            + trailer(v1::Stop::Complete, &zeros).unwrap().len()
+    }
+
+    #[test]
+    fn a_sample_that_fills_a_segment_exactly_fits() {
+        let mut capture = opened();
+        let limit = exactly_one(&mut capture);
+        let mut bytes = Vec::new();
+        let stop = capture.write_segment(&mut bytes, limit, || false).unwrap();
+        assert_eq!(stop, Stop::Complete);
+        assert_eq!(bytes.len(), limit);
+    }
+
+    #[test]
+    fn a_sample_one_byte_too_large_never_passes_the_limit() {
+        let mut capture = opened();
+        // Segment 2 too, whose header carries a link to segment 1.
+        for segment in 1..=2 {
+            let limit = exactly_one(&mut capture) - 1;
+            let mut bytes = Vec::new();
+            let stop = capture.write_segment(&mut bytes, limit, || false).unwrap();
+            assert_eq!(stop, Stop::SizeLimit, "segment {segment}");
+            assert!(bytes.len() <= limit, "segment {segment}: {} bytes over {limit}", bytes.len());
+        }
+    }
 }

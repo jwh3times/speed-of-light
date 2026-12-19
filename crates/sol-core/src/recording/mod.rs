@@ -9,8 +9,8 @@ mod timed;
 mod v1;
 
 pub use file::{
-    BackendSummary, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording, SEGMENT_LIMIT,
-    SEGMENT_LIMIT_MIB, SlowCall, Stop, Summary,
+    BackendScript, BackendSummary, Context, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording,
+    SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, SlowCall, Stop, Summary,
 };
 pub use timed::TimedCapture;
 

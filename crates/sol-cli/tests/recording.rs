@@ -90,3 +90,143 @@ fn an_oversized_or_missing_file_is_refused() {
     assert_eq!(code, Some(1));
     assert!(err.contains("missing.json"), "{err}");
 }
+
+/// A simulated recording forced to rotate, as its segments' paths in order.
+fn rotated(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {
+    let first = dir.join(format!("{name}.json"));
+    let (code, _, err) = sol(
+        &[
+            "record",
+            "--simulate",
+            "1",
+            "--duration",
+            "2",
+            "--interval-ms",
+            "250",
+            "--segment-bytes",
+            "6000",
+            "--out",
+        ],
+        &first,
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let mut segments = vec![first];
+    while let Some(next) =
+        Some(dir.join(format!("{name}.{}.json", segments.len() + 1))).filter(|p| p.exists())
+    {
+        segments.push(next);
+    }
+    assert!(segments.len() >= 3, "{segments:?}");
+    segments
+}
+
+fn sol_files(args: &[&str], files: &[std::path::PathBuf]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_sol")).args(args).args(files).output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+#[test]
+fn a_rotated_recording_validates_whole_and_by_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let segments = rotated(dir.path(), "capture");
+    let last = segments.len();
+
+    // Given in any order, every segment is the whole recording.
+    let mut shuffled = segments.clone();
+    shuffled.reverse();
+    let (code, out, err) = sol_files(&["recording", "validate"], &shuffled);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&format!("{last} files: valid recording rec:")), "{out}");
+    assert!(out.contains(&format!("segments 1 to {last}")), "{out}");
+    assert!(out.contains("complete"), "{out}");
+    assert!(out.contains("links to the checksum of the one before"), "{out}");
+    assert!(!out.contains("part of a recording"), "{out}");
+
+    // One later segment stands alone, and says it's only part of the run.
+    let (code, out, err) = sol(&["recording", "validate"], &segments[1]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("segment 2,"), "{out}");
+    assert!(out.contains("This is part of a recording, not all of it: segment 1 isn't here"), "{out}");
+    assert!(out.contains("it continues in segment 3, which isn't here"), "{out}");
+    let (code, out, err) = sol(&["recording", "inspect"], &segments[1]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Segments: 2\n"), "{out}");
+    assert!(out.contains("inherited from segment 1"), "{out}");
+    assert!(out.contains("into the recording"), "{out}");
+
+    // So does a run of them from a later segment to the end.
+    let (code, out, err) = sol_files(&["recording", "inspect"], &segments[1..]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&format!("Segments: 2 to {last}\n")), "{out}");
+    assert!(out.contains("part of a recording, not all of it: segment 1 isn't here."), "{out}");
+
+    let (code, out, err) = sol_files(&["recording", "inspect"], &segments);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&format!("Segments: 1 to {last} (the whole recording)\n")), "{out}");
+}
+
+#[test]
+fn a_gap_or_another_recording_in_a_sequence_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = rotated(dir.path(), "a");
+    let b = rotated(dir.path(), "b");
+
+    let gap = [a[0].clone(), a[2].clone()];
+    let (code, out, err) = sol_files(&["recording", "validate"], &gap);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("aren't one recording's consecutive segments"), "{err}");
+    assert!(err.contains("segment 2 is missing between"), "{err}");
+
+    let mixed = [a[0].clone(), b[1].clone()];
+    let (code, _, err) = sol_files(&["recording", "inspect"], &mixed);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("is from a different recording than"), "{err}");
+
+    // A damaged segment is named before any sequence check.
+    let mut text = fs::read_to_string(&a[1]).unwrap();
+    text = text.replacen("\"power_limit\": 320000", "\"power_limit\": 330000", 1);
+    fs::write(&a[1], text).unwrap();
+    let (code, _, err) = sol_files(&["recording", "validate"], &a);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("a.2.json isn't a valid recording"), "{err}");
+    assert!(err.contains("SHA-256"), "{err}");
+}
+
+#[test]
+fn a_later_segment_replays_on_its_own() {
+    use sol_core::{
+        Backend,
+        recording::{Recording, Sequence, replay::Replay},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let segments = rotated(dir.path(), "capture");
+    let read = |path: &Path| Recording::from_json(&fs::read(path).unwrap()).unwrap();
+
+    let later = read(&segments[1]);
+    let samples = later.summary().samples;
+    let replay = Replay::new(later.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    assert_eq!(devices.len(), 1);
+    for _ in 0..samples {
+        let telemetry = devices[0].telemetry().unwrap();
+        assert!(telemetry.gpu_temp.is_some());
+        assert_eq!(devices[0].tuning_state().unwrap().power_limit.unwrap().0, 320_000);
+        assert_eq!(devices[0].fan_targets().unwrap().len(), 2);
+    }
+    replay.finish().unwrap();
+
+    // And from that segment to the end of the recording, across the boundaries.
+    let parts = segments[1..].iter().map(|p| (p.display().to_string(), read(p))).collect();
+    let suffix = Sequence::new(parts).unwrap();
+    let samples = suffix.summary().samples;
+    let replay = Replay::new(suffix.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    for _ in 0..samples {
+        devices[0].telemetry().unwrap();
+        devices[0].tuning_state().unwrap();
+        devices[0].fan_targets().unwrap();
+    }
+    replay.finish().unwrap();
+}
