@@ -138,12 +138,27 @@ segments, it prints the command that checks them. Name each file: `sol` doesn't 
 wildcards, and neither do PowerShell and Command Prompt.
 
 Ctrl+C (or Ctrl+Break) ends a recording early: the segment being written is saved, marked as
-interrupted, and `sol record` prints what it saved. A second Ctrl+C stops it at once, for a
-capture stuck waiting on the driver, and loses the segment being written. It publishes each
-segment once it's full, and the last one at the end, and never overwrites an existing file. It
-refuses to start if any file is already named as one of the recording's segments, such as one
-left from an earlier run. If the disk fills, it stops with a storage error that names the segments
-it kept; the one being written is lost.
+interrupted, and `sol record` prints what it saved. Until a segment is finished, `sol record`
+writes it as a `.partial` file beside it (`readings.json.partial`, `readings.3.json.partial`),
+getting each sample onto the disk before it reads the next. It publishes each segment under its
+own name once it's full, and the last one at the end, and never overwrites an existing file. A
+second Ctrl+C stops it at once, for a capture stuck waiting on the driver, and leaves the segment
+being written as its `.partial` file. So does a crash of `sol` or of Windows, with every sample
+written before it. If the disk fills, it stops with a storage error that names the segments it
+kept and the `.partial` file (one that holds nothing is removed). It refuses to start if any file
+is already named as one of the recording's segments or their `.partial` files, such as one left
+from an earlier run.
+
+To get the samples back from a `.partial` file, recover them into a new file:
+`sol recording recover readings.3.json.partial --out readings.3.recovered.json`. It copies the
+complete samples that pass every check into a new segment of the same recording, marked
+recovered, and says what it left out: it stops at the first sample cut short, damaged or failing
+the checks. It never replaces a file and leaves the `.partial` file as it was; move it away or
+delete it before recording to that name again. `inspect` and `validate` report a recovered
+segment as the end of a recording whose real end was lost, and refuse a segment after it. A
+finished segment needs no recovering, and `recover` refuses it: if a file took a finished
+segment's name while it was being written, the segment stays whole as its `.partial` file, so
+check it with `sol recording validate` and give it a name of its own.
 
 To catch a problem that turns up overnight, record until you stop it, and cap the disk it may
 use: `sol record --out readings.json --continuous --max-storage-mib 2048`. Every segment is kept

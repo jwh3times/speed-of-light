@@ -58,8 +58,10 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   (single-GPU snapshot replay and timed capture, tested in `tests/recording.rs` and
   `tests/timed_capture.rs`, and its discovery run again after a GPU is lost in
   `tests/rediscovery.rs`, `recording::Recording`, which checks a timed recording file before
-  anything reads it, tested in `tests/recording_validation.rs`, `recording::Sequence`, rotated
-  segments checked as one recording (or, with `Sequence::order` and `recording::Summarizer`, a
+  anything reads it, tested in `tests/recording_validation.rs`, and recovers the complete samples
+  of a segment capture didn't finish (`Recording::recover`), tested in `tests/recovery.rs`,
+  `recording::Sequence`, rotated segments checked as one recording (or, with `Sequence::order`
+  and `recording::Summarizer`, a
   long run of them one segment at a time) and turned into replay scripts, tested in
   `tests/segments.rs`, and `recording::replay`, ordered replay under virtual time, tested in
   `tests/replay.rs`). `tests/regressions.rs` replays the committed recordings in
@@ -78,7 +80,7 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   folder, for `install` and `set-startup-profile`), `registration` (the service's registration
   as data), `trust` (the state folder's ACL), `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `record` /
-  `recording` (`inspect` and `validate`) / `selftest`.
+  `recording` (`inspect`, `validate` and `recover`) / `selftest`.
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
   `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, the fan-curve
   editor's `fans`, the profile manager's `manager`, the history graphs' `history`, and the app

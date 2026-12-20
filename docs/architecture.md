@@ -194,20 +194,27 @@ and the segment ends `rotated`; one that wouldn't fit the next segment either st
 `size_limit`. A capture asked to stop early (`sol record` at Ctrl+C or Ctrl+Break) ends its
 segment `interrupted`, which nothing may follow. Every segment keeps room for its longest
 ending, so one that ends early never passes its limit. `sol record` samples for `--duration`
-seconds, or with `--continuous` until it is stopped. It writes each segment to a temporary file in
-the destination directory and publishes it, without replacing anything, as `x.json`, `x.2.json`
-and so on, and refuses to start while any file is named as one of the recording's segments. With
-`--max-storage-mib`, a storage budget that must hold two full segments, it deletes this capture's
-oldest completed segments before each new one until the rest and one full segment fit, and
+seconds, or with `--continuous` until it is stopped. It writes each segment as its partial file,
+the segment's name with `.partial` added (`x.json.partial`), synced after the header and after
+each sample, before the next poll is read, so a crash of `sol` or of the system leaves every
+sample written by then. A finished segment is renamed, without replacing anything, to `x.json`,
+`x.2.json` and so on, and `sol record` refuses to start while any file is named as one of the
+recording's segments or their partial files. With `--max-storage-mib`, a storage budget that
+must hold two full segments, it deletes this capture's oldest completed segments before each new
+one until the rest and one full segment fit, and
 `TimedCapture::set_retention` records the budget and how many segments were discarded in that
 segment's header. A failed write, publish or delete is reported as a storage failure, apart from
-a capture failure, and keeps the completed segments. The CLI reaches the files through a
-`Storage` trait, so its loop is tested over memory. A segment has a `recording_id` shared by the
-whole capture (`RecordingId`, drawn afresh for each one), its `segment` number, the
-`previous_sha256` of the segment before it, `retention` when capture keeps to a storage budget,
-and `backends`, observed in segment 1 and copied into each later segment with `context` marked
-`inherited`. Then come the `samples` array, a `stop` reason and a `sha256` checksum. Each sample
-is one poll: its `readings` of every GPU discovered, and any `rediscoveries` run at that poll.
+a capture failure, and keeps the completed segments. A failed write or capture, like a second
+Ctrl+C, leaves the segment being written as its partial file (one that holds nothing is removed),
+and a finished segment that can't be published stays whole as its partial file; the error names
+it, with the command that recovers it or, for a finished one, checks it. The CLI reaches the
+files through a `Storage` trait (`create`, `publish`, `abandon`, `discard` and `name`), so its
+loop is tested over memory. A segment has a `recording_id` shared by the whole capture
+(`RecordingId`, drawn afresh for each one), its `segment` number, the `previous_sha256` of the
+segment before it, `retention` when capture keeps to a storage budget, and `backends`, observed
+in segment 1 and copied into each later segment with `context` marked `inherited`. Then come the
+`samples` array, a `stop` reason and a `sha256` checksum. Each sample is one poll: its `readings`
+of every GPU discovered, and any `rediscoveries` run at that poll.
 Timings in every segment run from the capture's one origin, on the clock `TimedCapture` is given
 (`with_clock`; a monotonic one by default). The checksum covers the segment's compact JSON
 without that field, so it survives reformatting. The writer and `recording::Recording`, the
@@ -222,9 +229,9 @@ old pseudonym, with its info and capabilities read again (`refreshed`). A GPU it
 the backend opened is recorded the same way, under a pseudonym of its own, but never sampled.
 
 `Recording::from_json` treats the file as untrusted. It checks the size and schema before
-parsing everything, and refuses a form a release before v0.19 wrote (`retention` and
-`interrupted` are optional additions, so a v0.19 segment still validates), then the checksum,
-what the segment says about its place, references, timings, and the redaction allowlists
+parsing everything, and refuses a form a release before v0.19 wrote (`retention` and the
+`interrupted` and `recovered` stops are additions, so a v0.19 segment still validates), then the
+checksum, what the segment says about its place, references, timings, and the redaction allowlists
 `TimedCapture` applies. A segment's `retention` must name a budget above zero, and say no more
 segments were discarded than came before it. A discovery run again must name a backend that
 discovered, list each GPU once, list only its own backend's GPUs or ones it reads again, and read
@@ -235,7 +242,8 @@ redaction checks. Problems name a line and column, a sample or a GPU (one read a
 `recording::Sequence` checks several segments as one recording: one identifier and one
 discovery, consecutive numbers, each following one that rotated, linked to its checksum and
 starting after it ended, and, under rolling retention, the same budget in every segment and a
-discard count that never goes back. `Summary::whole` says whether it holds the whole run, and
+discard count that never goes back. `Summary::whole` says whether it holds the whole run (not
+when it misses segment 1 or ends in a rotation or a recovered segment), and
 `Summary::discarded_prefix` whether the segments missing before the first one held were discarded
 by rolling retention, as the last one held says, rather than simply not given. A `Sequence` holds
 every segment. For a long run, `Recording::link` keeps what a segment says about its place
@@ -253,6 +261,21 @@ Given several files, they read them twice, holding one at a time: each is checke
 then they are read again in order to be summarised, and a file that changed between the reads is
 refused. The single-GPU `Snapshot` reader only accepts the single
 observation format above.
+
+`Recording::recover` turns a partial file back into a segment. `TimedCapture::write_segment`
+flushes after the header and after each sample, so a partial file is the header, then complete
+samples, the last perhaps cut short. Recovery treats it as untrusted too: it refuses a file over
+the segment limit, a header cut short or failing its checks, and a segment that was finished (one
+that validates needs no recovering, and one that doesn't is never sealed again). It reads the
+complete samples after the header and stops at what follows them: nothing (`Rest::Nothing`), a
+sample or ending cut short, or the zeros a system crash can leave (`Rest::Torn`), or bytes no
+stop leaves (`Rest::Damaged`), copying nothing after them. It keeps the longest run of samples
+that passes every check `from_json` makes (`Rest::Refused` holds the problems of the first one
+left out), and seals it as a new segment with the partial file's identifier, number, link and
+retention, the stop `recovered` and its own checksum. Nothing may follow a `recovered` segment.
+`sol recording recover` reads the partial file as `inspect` reads a segment, writes the
+recovered one to a new file through a temporary file in its folder without replacing anything,
+leaves the partial file untouched, and says what was left out.
 
 ## Why Rust
 

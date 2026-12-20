@@ -19,7 +19,9 @@ and in the scheduled review. These facts apply to this repository only.
   `serde_json` and `toml` carry the IPC wire format, the profiles, the GUI's app rules and the
   compiled-in compat matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and
   `tracing-appender` the installed service's log files. `tempfile` publishes recordings without
-  overwriting existing files and provides temporary test folders. `sha2` computes the SHA-256
+  overwriting existing files (a finished segment's `.partial` file renamed through a `TempPath`
+  whose cleanup is disabled, so a failed publish never deletes it, and a recovered segment through
+  a `NamedTempFile`) and provides temporary test folders. `sha2` computes the SHA-256
   checksum that seals each recording (`sol-core`). `proptest` is test-only.
   `nvml-wrapper-sys` and `libloading` are declared in `[workspace.dependencies]` for the backends
   to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
@@ -79,8 +81,10 @@ and in the scheduled review. These facts apply to this repository only.
   (sha2, and the `serde_json` output a recording's checksum covers) and `recording/file/sequence.rs`
   (sha2, the digest of discovery a segment's link holds),
   `crates/sol-cli/src/main.rs` and `crates/sol-service/src/cli.rs` (clap),
-  `crates/sol-cli/src/main.rs` and `crates/sol-service/src/main.rs` and `host.rs` (tokio), and
-  `crates/sol-cli/src/record.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture).
+  `crates/sol-cli/src/main.rs` and `crates/sol-service/src/main.rs` and `host.rs` (tokio),
+  `crates/sol-cli/src/record.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture;
+  tempfile's `TempPath::persist_noclobber` publishes a segment, and `disable_cleanup` keeps one
+  that can't be published) and `crates/sol-cli/src/recording.rs` (tempfile, a recovered segment).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the

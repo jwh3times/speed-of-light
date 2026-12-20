@@ -11,8 +11,9 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
   the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics,
   [single-GPU snapshot replay](#single-gpu-snapshot-replay), [timed capture](#timed-capture),
-  [ordered replay](#ordered-replay) and the [regression fixtures](#regression-fixtures), which
-  `sol-service` replays through the service too.
+  [recovering a segment](#recovering-a-segment), [ordered replay](#ordered-replay) and the
+  [regression fixtures](#regression-fixtures), which `sol-service` replays through the service
+  too.
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
@@ -54,21 +55,28 @@ design for multi-segment capture.
 
 `cargo test --locked -p sol-cli --test record` runs the CLI with simulated GPUs and temporary
 files. It reads the JSON back and checks that an existing destination wins even if it appears
-during capture. A hidden `--segment-bytes` option, refused outside 4,096 bytes to 32 MiB,
+during capture, the finished segment staying whole as its `.partial` file and the error saying
+to validate it. A hidden `--segment-bytes` option, refused outside 4,096 bytes to 32 MiB,
 rotates a two-second capture into numbered segments, each within its limit and valid on its
 own. A file already named as any of the recording's segments, segment 2 or one far past it, is
 refused before capture starts, and nothing is written. The CLI unit tests in
 `crates/sol-cli/src/record/tests.rs` use a controlled clock for missed deadlines, and show that a
 stop request ends the schedule promptly, even mid-wait, with or without a duration. They check
 that rotation loses none of the scheduled samples, that the suggested command quotes paths with
-spaces, that a storage budget must hold two full segments, and that leftover segment names are
-found. Over in-memory storage, rolling retention discards only the oldest segments and never
-passes its budget, counting the segment being written, and what it keeps checks as a suffix whose
-missing start was discarded; without a budget every segment is kept. A failed write keeps the
-completed segments and names the one that failed, an interrupted capture keeps its last segment,
+spaces, that a storage budget must hold two full segments, and that leftover segment names and
+their `.partial` files are found, but not a look-alike name. Over in-memory storage, rolling
+retention discards only the oldest segments and never passes its budget, counting the segment
+being written, and what it keeps checks as a suffix whose missing start was discarded; without a
+budget every segment is kept. Every byte written is synced before capture waits for the next
+sample. A failed write keeps the completed segments and names the one that failed, and keeps
+what the unfinished segment held, which recovers; an unfinished segment that holds nothing isn't
+kept, and finished segments leave no partial file. An interrupted capture keeps its last segment,
 a segment already moved away counts as discarded, a refused delete names its segment, and a
-capture failure is told from a storage failure. Even under a budget too small for two segments,
-which the CLI refuses, the segment before the one being written is kept. The unit tests in
+capture failure is told from a storage failure. On disk, a segment is its partial file until it
+is published, which never replaces anything; a second capture can't take the same partial file,
+one whose name was taken meanwhile stays as its partial file, and one given up is kept only when
+it holds anything. Even under a budget too small for two segments, which the CLI refuses, the
+segment before the one being written is kept. The unit tests in
 `crates/sol-cli/src/recording/tests.rs` give `sol recording`'s two-pass check its reader, and
 show that a segment that changes between the two reads is refused.
 `cargo test --locked -p sol-core --test timed_capture` checks redaction and distinguishes
@@ -107,6 +115,27 @@ checks a long one, holding one segment at a time: `Sequence::order` over their l
 `Summarizer` over the segments in order, with the same problems as checking them all at once. It
 takes them in any order, takes a suffix and a retained suffix, and what retention kept replays on
 its own with discovery inherited.
+
+### Recovering a segment
+
+`cargo test --locked -p sol-core --test recovery` cuts captured segments short and recovers them
+with `Recording::recover`. Every point `TimedCapture::write_segment` flushes at, after the header
+and after each sample, recovers the samples written by then into a segment ending `recovered`
+that validates. A sample cut short and a tail of zeros a system crash leaves are left out as
+torn; damage in the middle stops recovery there, copying nothing after it, and is told from a
+sample cut short; a sample that fails the checks ends recovery before it, with its problems. A
+header cut short, damaged or failing its checks has nothing to recover. A finished segment needs
+no recovering, one that fails its checks isn't sealed again, and one whose ending alone was cut
+short gives up all its samples. No raw identifier reaches a partial file or a recovered one. A
+recovered segment replays on its own, and after the finished segments before it as one
+recording that isn't whole, across the boundary; nothing may follow it.
+
+`cargo test --locked -p sol-cli --test recording` kills a running `sol record --simulate` after
+a few samples, as a crash would, and checks that it left a `.partial` file and no segment, with no
+raw identifier in it. `sol record` then refuses to start over it, naming `sol recording recover`;
+`recover` writes a new file whose `validate` and `inspect` say its end was lost, and leaves the
+partial file byte for byte. Recovery never replaces a file, even its own earlier output, and
+refuses a finished segment and a file that isn't one, writing nothing.
 
 ### Discovery run again
 
