@@ -4,6 +4,7 @@
 
 mod capture;
 mod file;
+mod id;
 pub mod replay;
 mod timed;
 mod v1;
@@ -12,6 +13,7 @@ pub use file::{
     BackendScript, BackendSummary, Context, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording,
     SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, SlowCall, Stop, Summary,
 };
+pub use id::RecordingId;
 pub use timed::TimedCapture;
 
 /// The backend labels `sol record` writes. A recording naming any other backend is rejected,

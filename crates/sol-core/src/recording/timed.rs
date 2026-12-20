@@ -1,7 +1,7 @@
 //! Read-only observations for timed capture. Runtime handles stay out of the wire types.
 
 use super::{
-    Stop,
+    RecordingId, Stop,
     capture::redact,
     v1::{
         self, Card, Checksum, Context, Failure, Header, Observation, Poll, Reading, Rediscovery, Runtime,
@@ -12,7 +12,6 @@ use crate::{Backend, BackendError, DeviceId, DeviceInfo, GpuDevice};
 use serde::Serialize;
 use std::{
     fmt,
-    hash::{BuildHasher, RandomState},
     io::{self, Write},
     time::{Duration, Instant},
 };
@@ -101,7 +100,7 @@ struct Unsampled {
 /// found when it began.
 pub struct TimedCapture {
     clock: Clock,
-    recording_id: String,
+    recording_id: RecordingId,
     backends: Vec<Runtime>,
     opened: Vec<Opened>,
     /// Each discovered GPU, in discovery order.
@@ -139,7 +138,7 @@ impl TimedCapture {
     pub fn with_clock(now: impl Fn() -> Duration + Send + 'static) -> Self {
         Self {
             clock: Box::new(now),
-            recording_id: format!("rec:{:016x}", RandomState::new().hash_one(())),
+            recording_id: RecordingId::new(),
             backends: Vec::new(),
             opened: Vec::new(),
             gpus: Vec::new(),
@@ -354,7 +353,7 @@ impl TimedCapture {
         let segment = self.written + 1;
         Header {
             recording_schema: v1::SCHEMA,
-            recording_id: &self.recording_id,
+            recording_id: self.recording_id.as_str(),
             segment,
             previous_sha256: self.previous_sha256.as_deref(),
             context: if segment == 1 { Context::Observed } else { Context::Inherited },

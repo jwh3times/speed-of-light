@@ -79,7 +79,7 @@ fn rotation_splits_a_capture_into_linked_standalone_segments() {
         assert_eq!(summary.gpus[0].id, summaries[0].gpus[0].id, "one pseudonym for the whole recording");
         assert!(!summary.whole(), "segment {n} alone isn't the whole recording");
     }
-    assert!(summaries[0].recording_id.starts_with("rec:"));
+    assert!(summaries[0].recording_id.as_str().starts_with("rec:"));
     assert_eq!(
         summaries.iter().map(|s| s.stop).collect::<Vec<_>>(),
         [Stop::Rotated, Stop::Rotated, Stop::Complete]
