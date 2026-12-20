@@ -56,7 +56,8 @@ explicit migration tool when a schema change requires conversion.
 
 Schema 1 is still being completed until #20 closes. Until then, a release may add to it, and
 files from an earlier build are refused with a message to record them again rather than
-migrated. Checksums (v0.17) and segments (v0.18) were added this way. No committed fixture uses
+migrated. Checksums (v0.17), segments (v0.18) and discovery run again after a GPU is lost
+(v0.19) were added this way. No committed fixture uses
 an earlier form, and none is worth converting. The regression fixtures committed meanwhile are
 simulated and rebuilt by their generator when schema 1 changes. Once #20 closes, a change that
 breaks an existing file bumps the schema and comes with its migration tool.

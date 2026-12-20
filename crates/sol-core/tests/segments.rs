@@ -1,9 +1,12 @@
 //! A timed capture rotates into numbered segments. Each one stands on its own, and a run of them
 //! is checked as one recording, then replayed across its boundaries.
 #![allow(clippy::unwrap_used)]
+#[path = "common/machine.rs"]
+mod machine;
+
 use sha2::{Digest, Sha256};
 use sol_core::{
-    Backend, GpuDevice,
+    Backend, GpuDevice, Vendor,
     recording::{Context, Recording, SEGMENT_LIMIT, Sequence, Stop, TimedCapture},
     sim::{SimBackend, SimConfig, SimulatedGpu},
 };
@@ -308,9 +311,9 @@ fn a_resealed_forgery_still_breaks_the_sequence() {
     assert!(mentions(&found, "a1 (segment 1) ended without rotating"), "{found:?}");
 
     // Segment 2's first sample moved back into segment 1's last.
-    let last = &json(&a[0])["samples"][1][0]["telemetry"];
+    let last = &json(&a[0])["samples"][1]["readings"][0]["telemetry"];
     let inside = last["start_ns"].as_u64().unwrap() + 1;
-    let first = json(&a[1])["samples"][0][0]["telemetry"]["start_ns"].as_u64().unwrap();
+    let first = json(&a[1])["samples"][0]["readings"][0]["telemetry"]["start_ns"].as_u64().unwrap();
     let moved =
         reseal(&a[1].replacen(&format!("\"start_ns\": {first},"), &format!("\"start_ns\": {inside},"), 1));
     read(&moved);
@@ -318,7 +321,7 @@ fn a_resealed_forgery_still_breaks_the_sequence() {
     assert_eq!(found, ["a2 (segment 2) starts before a1 (segment 1) ended"]);
 
     // Starting the moment segment 1's last call ended is in order.
-    let fans = &json(&a[0])["samples"][1][0]["fan_targets"];
+    let fans = &json(&a[0])["samples"][1]["readings"][0]["fan_targets"];
     let ended = fans["start_ns"].as_u64().unwrap() + fans["duration_ns"].as_u64().unwrap();
     let adjoining =
         reseal(&a[1].replacen(&format!("\"start_ns\": {first},"), &format!("\"start_ns\": {ended},"), 1));
@@ -361,7 +364,7 @@ fn a_later_segment_replays_on_its_own() {
     // Discovery is inherited: answered so the test finds its GPU, then the samples.
     let devices = replay.backend().devices().unwrap();
     assert_eq!(devices[0].info().id.0, recording.summary().gpus[0].id);
-    let first = &json(&texts[1])["samples"][0][0]["telemetry"];
+    let first = &json(&texts[1])["samples"][0]["readings"][0]["telemetry"];
     assert_eq!(replay.now(), Duration::from_nanos(first["start_ns"].as_u64().unwrap()));
     assert_eq!(read_every_sample(devices[0].as_ref(), 2), [Some(320_000); 2]);
     replay.finish().unwrap();
@@ -410,4 +413,64 @@ fn a_sequence_replays_across_segment_boundaries() {
         }
     }
     replay.finish().unwrap();
+}
+
+#[test]
+fn a_sequence_replays_each_gpu_only_on_the_backend_that_found_it() {
+    use machine::{Look, Machine};
+    use serde_json::Value;
+    let look = |label, vendor, name| Look { label, vendor, name, architecture: "Ada" };
+    let nvidia = || {
+        let look = look("nvidia-nvml", Vendor::Nvidia, "NVIDIA GeForce RTX 4090");
+        Machine::hardware(look, &["nvml:secret-0", "nvml:secret-1"])
+    };
+    let amd =
+        || Machine::hardware(look("amd-adlx", Vendor::Amd, "AMD Radeon RX 7900 XTX"), &["adlx:secret-0"]);
+    const LIMIT: usize = 96 * 1024;
+    // NVIDIA loses a GPU at 1 and finds one it never had, at 3; its own is back at 5, found at 7.
+    let nvidia_events = |s: u64, m: &Machine| match s {
+        1 => {
+            m.lose("nvml:secret-1");
+            m.plug("nvml:secret-7");
+        }
+        5 => m.restore("nvml:secret-1"),
+        _ => {}
+    };
+    let doc = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    // Where segment 1 ends.
+    let (n, a) = (nvidia(), amd());
+    let probe = machine::capture_all(&[n.clone(), a], 120, LIMIT, |s| nvidia_events(s, &n));
+    let held = doc(&probe[0])["samples"].as_array().unwrap().len() as u64;
+    assert!(probe.len() > 1 && held > 8, "segment 1 holds {held} samples: make segments larger");
+    // AMD's GPU is lost and back in segment 2, and found again there.
+    let (n, a) = (nvidia(), amd());
+    let texts = machine::capture_all(&[n.clone(), a.clone()], held + 5, LIMIT, |s| {
+        nvidia_events(s, &n);
+        if s == held + 1 {
+            a.lose("adlx:secret-0");
+        } else if s == held + 2 {
+            a.restore("adlx:secret-0");
+        }
+    });
+    assert_eq!(texts.len(), 2);
+    sequence(&[("s1", &texts[0]), ("s2", &texts[1])]).unwrap().scripts().unwrap();
+
+    // Edited and resealed: AMD's discovery in segment 2 lists and reads again the GPU NVIDIA
+    // found in segment 1, as though it were AMD's own newcomer.
+    let first = doc(&texts[0]);
+    let newcomer = &first["samples"][3]["rediscoveries"][0]["refreshed"][0]["info"]["value"]["id"];
+    let newcomer = newcomer.as_str().unwrap();
+    let amds = doc(&texts[1])["backends"][1]["devices"][0]["info"]["value"]["id"].clone();
+    let amds = amds.as_str().unwrap();
+    let from = texts[1].find("\"rediscoveries\"").unwrap();
+    let to = from + texts[1][from..].find("\"readings\"").unwrap();
+    assert!(texts[1][from..to].contains("amd-adlx") && !texts[1][to..].contains("\"rediscoveries\""));
+    let edited =
+        format!("{}{}{}", &texts[1][..from], texts[1][from..to].replace(amds, newcomer), &texts[1][to..]);
+    let forged = reseal(&edited);
+    read(&forged);
+    let scripts = sequence(&[("s1", &texts[0]), ("s2", &forged)]).unwrap().scripts().unwrap();
+    let gpus = |backend: &str| scripts.iter().find(|b| b.backend == backend).unwrap().script.gpus().len();
+    // NVIDIA's two and its newcomer; AMD's one and the GPU it now reads again as its own.
+    assert_eq!((gpus("nvidia-nvml"), gpus("amd-adlx")), (3, 2));
 }

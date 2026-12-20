@@ -56,7 +56,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `tuner` (plan / gate / write / verify), `fan` (curve engine), `profile` (TOML),
   `compat` (matrix), `crashguard`, `sim` (simulated GPU with fault injection) and `recording`
   (single-GPU snapshot replay and timed capture, tested in `tests/recording.rs` and
-  `tests/timed_capture.rs`, `recording::Recording`, which checks a timed recording file before
+  `tests/timed_capture.rs`, and its discovery run again after a GPU is lost in
+  `tests/rediscovery.rs`, `recording::Recording`, which checks a timed recording file before
   anything reads it, tested in `tests/recording_validation.rs`, `recording::Sequence`, rotated
   segments checked as one recording and turned into replay scripts, tested in
   `tests/segments.rs`, and `recording::replay`, ordered replay under virtual time, tested in

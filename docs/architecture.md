@@ -195,19 +195,38 @@ publishes it, without replacing anything, as `x.json`, `x.2.json` and so on. A s
 `recording_id` shared by the whole capture, its `segment` number, the `previous_sha256` of the
 segment before it, and `backends`, observed in segment 1 and copied into each later segment with
 `context` marked `inherited`. Then come the `samples` array, a `stop` reason and a `sha256`
-checksum. Timings in every segment run from the capture's one origin. The checksum covers the
-segment's compact JSON without that field, so it survives reformatting. The writer and
+checksum. Each sample is one poll: its `readings` of every GPU discovered, and any
+`rediscoveries` run at that poll. Timings in every segment run from the capture's one origin,
+on the clock `TimedCapture` is given (`with_clock`; a monotonic one by default). The checksum
+covers the segment's compact JSON without that field, so it survives reformatting. The writer and
 `recording::Recording`, the reader, share the wire types in `v1` and compute the checksum in the
-same way. `Recording::from_json` treats the file as untrusted. It checks the size
-and schema before parsing everything, then the checksum, what the segment says about its place,
-references, timings, and the redaction allowlists `TimedCapture` applies. Problems name a line and
-column, a sample or a GPU, never the file's text. `recording::Sequence` checks several segments
+same way.
+
+A GPU stays in every sample once discovered, its reads recording `lost` while it is gone. A loss
+starts a backoff on its backend: discovery runs again at the first poll 2, 4, 8 and 16 s and then
+every 30 s after the last try, starting again from 2 s at each new loss, until none of that
+backend's GPUs is lost. `TimedCapture` knows a GPU discovery lists again by the driver's
+identifier, held only in memory, so one that comes back is read through its new handle under its
+old pseudonym, with its info and capabilities read again (`refreshed`). A GPU it didn't list when
+the backend opened is recorded the same way, under a pseudonym of its own, but never sampled.
+
+`Recording::from_json` treats the file as untrusted. It checks the size and schema before
+parsing everything, and refuses a form an earlier release wrote, then the checksum, what the
+segment says about its place, references, timings, and the redaction allowlists `TimedCapture`
+applies. A discovery run again must name a backend that discovered, list each GPU once, list only
+its own backend's GPUs or ones it reads again, and read again only what it lists, never a GPU
+another backend found; what it reads again passes the same redaction checks. Problems name a line
+and column, a sample or a GPU (one read again as `sample k, refreshed GPU j`), never the file's
+text. `recording::Sequence` checks several segments
 as one recording: one identifier and one discovery, consecutive numbers, each following one
 that rotated, linked to its checksum and starting after it ended. `Summary::whole` says whether
 it holds the whole run. `Recording::scripts` and `Sequence::scripts` turn either into a replay
 `Script` per backend that discovered; a later segment's inherited discovery and capabilities are
-replayed only as context. `sol recording inspect` and `validate` print a `Summary` or its
-problems, for one segment or several. The single-GPU `Snapshot` reader only accepts the single
+replayed only as context. Each discovery run again replays as a discovery call listing its GPUs,
+followed by the capabilities read again, and a GPU it lists first joins the script; replayed info
+stays as first discovered. `sol recording inspect` and `validate` print a `Summary` or its
+problems, for one segment or several; the summary counts each backend's runs of discovery again
+and how many failed. The single-GPU `Snapshot` reader only accepts the single
 observation format above.
 
 ## Why Rust

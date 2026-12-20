@@ -85,19 +85,39 @@ discovery and capabilities answered as optional context, so code that adopts its
 on it. A sequence replays across its boundaries, from segment 1 or from a later one, with
 virtual time ending where the last call did.
 
+### Discovery run again
+
+`cargo test --locked -p sol-core --test rediscovery` captures with `TimedCapture::with_clock` on
+virtual time, so nothing sleeps. Its machine, in `crates/sol-core/tests/common/machine.rs`, holds
+simulated GPUs that drop off the bus, come back with a new handle or are plugged in, on a backend
+whose discovery can fail, and can present them as a hardware backend; `recording_validation` and
+`sol-cli`'s `recording` tests share it. The tests show that every poll still reads every GPU,
+that discovery runs again 2, 4, 8 and 16 seconds and then every 30 seconds after a loss, that a
+second loss starts the backoff again from 2 seconds, and that a GPU listed but still lost keeps
+it going. A GPU that comes back keeps its pseudonym and is read through its new handle, with only
+its info and capabilities read again; a healthy GPU isn't taken twice, a GPU listed twice in one
+run is taken once, and a GPU is known again only on its own backend, even where two drivers give
+their GPUs the same identifier. A GPU first listed then is recorded but not sampled, and two
+captures of one machine share no identity. The scripts replay with backends, and the GPUs in each
+poll, taken in the reverse of the recorded order, and from a later segment on its own.
+
 ### Recording validation
 
 `cargo test --locked -p sol-core --test recording_validation` captures simulated GPUs with
 `TimedCapture`, then edits the JSON to break each rule `Recording::from_json` enforces:
 - the checksum, which a changed value breaks and re-indenting doesn't
 - the 32 MiB limit, checked before parsing
-- a file that isn't a JSON object, an unsupported schema, and a recording with no checksum from
-  before recordings were sealed
+- a file that isn't a JSON object, an unsupported schema (named whatever shape its samples
+  take), a recording with no checksum from before recordings were sealed, and a v0.18 recording,
+  whose samples are bare lists of readings
 - no backends, or a first call far from zero that suggests an absolute time
 - unknown fields and wrong types, reported by line and column with the file's text withheld
-- samples that miss, repeat or invent a GPU
-- calls out of order or overflowing
-- identifying text redaction wouldn't write
+- samples that miss, repeat or invent a GPU, or read one only a discovery run again found
+- a discovery run again on a backend that didn't discover or that the file doesn't list, that
+  lists a GPU twice or one neither its own nor read again, or that reads again a GPU it doesn't
+  list, one twice, or one another backend found, even a newcomer
+- calls out of order or overflowing, a discovery run again and what it reads again included
+- identifying text redaction wouldn't write, in a GPU found first or found again
 - simulated GPUs mixed with hardware
 
 Unusual readings, such as -40 °C, still pass, and a damaged file lists at most 20 problems. A
@@ -105,6 +125,7 @@ stand-in NVIDIA backend over a simulated GPU shows a hardware recording validati
 `cargo test --locked -p sol-cli --test recording` runs `sol recording validate` and `inspect` on
 a fresh simulated recording and a tampered one, checking exit codes and that output and errors
 go to separate streams. A matching checksum shows integrity only, since anyone can recompute it.
+`inspect` says how many times discovery ran again after a GPU was lost and how many runs failed.
 It also validates and inspects a rotated recording: all its segments in any order as the whole
 recording, one later segment alone, and a run from a later segment to the end, each said to be
 part of a recording. A gap, a segment from another recording and a damaged segment are refused,

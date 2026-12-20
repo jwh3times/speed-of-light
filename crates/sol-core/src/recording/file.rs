@@ -128,6 +128,9 @@ pub struct BackendSummary {
     pub initialization: Result<(), &'static str>,
     /// `None` when initialization failed, so discovery never ran.
     pub discovery: Option<Result<usize, &'static str>>,
+    /// Each time discovery ran again after one of its GPUs was lost, in order: how many GPUs
+    /// it listed, or why it failed.
+    pub rediscoveries: Vec<Result<usize, &'static str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +211,13 @@ impl Recording {
             return refuse(
                 "there's no `recording_id`, so sol v0.17 wrote it, before recordings were split into \
                  segments: record it again with this version"
+                    .into(),
+            );
+        }
+        if samples_are_bare_lists(bytes) {
+            return refuse(
+                "each sample is a bare list of readings, so sol v0.18 wrote it, before recordings \
+                 held discovery run again after a GPU is lost: record it again with this version"
                     .into(),
             );
         }
@@ -360,8 +370,32 @@ impl Summary {
 fn first_own_start(doc: &v1::Timed) -> Option<u64> {
     match doc.context {
         v1::Context::Observed => doc.backends.first().map(|b| b.initialization.start_ns),
-        v1::Context::Inherited => doc.samples.iter().flatten().next().map(|r| r.telemetry.start_ns),
+        v1::Context::Inherited => doc.samples.first().and_then(poll_start),
     }
+}
+
+/// Whether the first sample is a bare list of readings, as sol v0.18 wrote samples. A file whose
+/// samples can't be read even that far gets the full parse's account of why.
+fn samples_are_bare_lists(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Samples {
+        samples: Option<Vec<Shape>>,
+    }
+    /// What a sample is, without holding more than one at a time.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Shape {
+        List(#[allow(dead_code)] Vec<serde::de::IgnoredAny>),
+        Other(#[allow(dead_code)] serde::de::IgnoredAny),
+    }
+    let samples = serde_json::from_slice::<Samples>(bytes).ok().and_then(|s| s.samples);
+    matches!(samples.as_deref(), Some([Shape::List(_), ..]))
+}
+
+/// When a poll's first call started: its first discovery run again, else its first reading.
+fn poll_start(poll: &v1::Poll) -> Option<u64> {
+    let rediscovery = poll.rediscoveries.first().map(|r| r.discovery.start_ns);
+    rediscovery.or_else(|| poll.readings.first().map(|r| r.telemetry.start_ns))
 }
 
 /// Summarise consecutive segments of one recording, already checked.
@@ -384,6 +418,7 @@ fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
             name: backend.name.clone(),
             initialization: backend.initialization.value.map_err(RuntimeFailure::describe),
             discovery: backend.discovery.as_ref().map(|d| d.value.map_err(RuntimeFailure::describe)),
+            rediscoveries: Vec::new(),
         });
         for card in &backend.devices {
             let info = &card.info.value;
@@ -406,8 +441,23 @@ fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
         }
     }
     let samples = || docs().flat_map(|doc| &doc.samples);
+    let frames = || samples().map(|poll| &poll.readings);
+    for retry in samples().flat_map(|poll| &poll.rediscoveries) {
+        // Validation names a backend that discovered, so it's summarised.
+        let Some(backend) = backends.iter_mut().find(|b| b.name == retry.backend) else { continue };
+        let d = &retry.discovery;
+        backend.rediscoveries.push(d.value.as_ref().map(Vec::len).map_err(|f| f.describe()));
+        calls.push((format!("{} discovery run again", retry.backend), d.duration_ns));
+        for card in &retry.refreshed {
+            calls.push((format!("{} refreshed GPU info", retry.backend), card.info.duration_ns));
+            calls.push((
+                format!("{} refreshed GPU capabilities", retry.backend),
+                card.capabilities.duration_ns,
+            ));
+        }
+    }
     let mut tallies = vec![[Tally::default(), Tally::default(), Tally::default()]; gpus.len()];
-    for frame in samples() {
+    for frame in frames() {
         for reading in frame {
             let Some(n) = gpus.iter().position(|g| g.id == reading.id) else { continue };
             let label = |op: &str| format!("GPU {} {op}", n + 1);
@@ -428,8 +478,7 @@ fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
     }
     // Validation put every call after the one before it, within a segment and across a
     // sequence, so these differences can't underflow.
-    let starts: Vec<u64> =
-        samples().filter_map(|frame| frame.first().map(|r| r.telemetry.start_ns)).collect();
+    let starts: Vec<u64> = samples().filter_map(poll_start).collect();
     let polls = (starts.len() >= 2).then(|| {
         let gaps = starts.windows(2).map(|w| w[1] - w[0]);
         Polls {
@@ -492,18 +541,51 @@ fn scripts(first: &v1::Timed, later: &[&v1::Timed]) -> Result<Vec<BackendScript>
     }
     let mut first_sample = None;
     let docs = std::iter::once(first).chain(later.iter().copied());
-    for reading in docs.flat_map(|doc| &doc.samples).flatten() {
-        first_sample.get_or_insert(reading.telemetry.start_ns);
-        // Validation ties every reading to a discovered GPU.
-        let Some(&(_, i, gpu)) = gpus.iter().find(|(id, ..)| *id == reading.id) else { continue };
-        let script = &mut out[i].script;
-        let (t, s, f) = (&reading.telemetry, &reading.tuning_state, &reading.fan_targets);
-        let telemetry = Operation::Telemetry(t.value.clone().map(Into::into).map_err(Into::into));
-        script.observe(gpu, at(t.start_ns), at(t.duration_ns), telemetry)?;
-        let state = Operation::TuningState(s.value.clone().map(Into::into).map_err(Into::into));
-        script.observe(gpu, at(s.start_ns), at(s.duration_ns), state)?;
-        let targets = Operation::FanTargets(f.value.clone().map_err(Into::into));
-        script.observe(gpu, at(f.start_ns), at(f.duration_ns), targets)?;
+    for poll in docs.flat_map(|doc| &doc.samples) {
+        first_sample = first_sample.or_else(|| poll_start(poll));
+        for retry in &poll.rediscoveries {
+            // Validation names a backend that discovered, so it has a script.
+            let Some(i) = out.iter().position(|b| b.backend == retry.backend) else { continue };
+            let script = &mut out[i].script;
+            // A GPU first listed here joins the script, so replay can hand it out.
+            for card in &retry.refreshed {
+                let id = card.info.value.id.as_str();
+                if !gpus.iter().any(|&(known, b, _)| known == id && b == i) {
+                    gpus.push((id, i, script.add_device(card.info.value.clone().into())?));
+                }
+            }
+            let gpu =
+                |id: &str| gpus.iter().find(|&&(known, b, _)| known == id && b == i).map(|&(_, _, gpu)| gpu);
+            let d = &retry.discovery;
+            let outcome = match &d.value {
+                Ok(listed) => Ok(listed.iter().filter_map(|id| gpu(id)).collect()),
+                Err(failure) => Err(BackendError::from(*failure)),
+            };
+            script.discover(at(d.start_ns), at(d.duration_ns), outcome)?;
+            for card in &retry.refreshed {
+                let Some(gpu) = gpu(&card.info.value.id) else { continue };
+                let caps = &card.capabilities;
+                let value = caps.value.clone().map(Into::into).map_err(Into::into);
+                script.observe(
+                    gpu,
+                    at(caps.start_ns),
+                    at(caps.duration_ns),
+                    Operation::Capabilities(value),
+                )?;
+            }
+        }
+        for reading in &poll.readings {
+            // Validation ties every reading to a discovered GPU.
+            let Some(&(_, i, gpu)) = gpus.iter().find(|(id, ..)| *id == reading.id) else { continue };
+            let script = &mut out[i].script;
+            let (t, s, f) = (&reading.telemetry, &reading.tuning_state, &reading.fan_targets);
+            let telemetry = Operation::Telemetry(t.value.clone().map(Into::into).map_err(Into::into));
+            script.observe(gpu, at(t.start_ns), at(t.duration_ns), telemetry)?;
+            let state = Operation::TuningState(s.value.clone().map(Into::into).map_err(Into::into));
+            script.observe(gpu, at(s.start_ns), at(s.duration_ns), state)?;
+            let targets = Operation::FanTargets(f.value.clone().map_err(Into::into));
+            script.observe(gpu, at(f.start_ns), at(f.duration_ns), targets)?;
+        }
     }
     if !observed {
         // Inherited discovery is context: answered, but neither required nor on the clock.
@@ -625,10 +707,18 @@ fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
             ids.push(id);
         }
     }
+    // Each GPU with the backend that found it, as discovery finds more when it runs again.
+    let mut found: Vec<(usize, &str)> = Vec::new();
+    for (i, backend) in doc.backends.iter().enumerate() {
+        found.extend(backend.devices.iter().map(|c| (i, c.info.value.id.as_str())));
+    }
     for (k, frame) in doc.samples.iter().enumerate() {
         let k = k + 1;
+        for retry in &frame.rediscoveries {
+            check_rediscovery(doc, k, retry, &mut found, problems);
+        }
         let mut reads = vec![0usize; ids.len()];
-        for reading in frame {
+        for reading in &frame.readings {
             // The first GPU with this identifier; a duplicate identifier is reported above.
             match ids.iter().position(|id| *id == reading.id) {
                 Some(n) => reads[n] += 1,
@@ -645,11 +735,73 @@ fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
     }
 }
 
+/// The backend discovery ran again on, with its place: one that discovered when it opened.
+fn rediscovered<'a>(doc: &'a v1::Timed, retry: &v1::Rediscovery) -> Option<(usize, &'a v1::Runtime)> {
+    let discovered = |b: &v1::Runtime| b.discovery.as_ref().is_some_and(|d| d.value.is_ok());
+    doc.backends.iter().enumerate().find(|(_, b)| b.name == retry.backend && discovered(b))
+}
+
+/// How a problem names the backend discovery ran again on: as the file lists it, else by its
+/// label when it's one `sol record` writes. `None` for a name that's neither.
+fn rediscovered_label(doc: &v1::Timed, retry: &v1::Rediscovery) -> Option<String> {
+    match doc.backends.iter().enumerate().find(|(_, b)| b.name == retry.backend) {
+        Some((i, backend)) => Some(backend_label(i, backend)),
+        None => super::BACKEND_LABELS.contains(&retry.backend.as_str()).then(|| retry.backend.clone()),
+    }
+}
+
+/// Discovery run again lists only its own backend's GPUs and the ones it read again, each once,
+/// and reads again only what it lists. `found` holds each GPU already found with its backend's
+/// place, and gains the ones this run finds first.
+fn check_rediscovery<'a>(
+    doc: &v1::Timed,
+    k: usize,
+    retry: &'a v1::Rediscovery,
+    found: &mut Vec<(usize, &'a str)>,
+    problems: &mut Vec<String>,
+) {
+    let Some((i, backend)) = rediscovered(doc, retry) else {
+        problems.push(match rediscovered_label(doc, retry) {
+            Some(label) => format!("sample {k} runs discovery again on {label}, which didn't discover"),
+            None => format!("sample {k} runs discovery again on a backend the file doesn't list"),
+        });
+        return;
+    };
+    let label = backend_label(i, backend);
+    let at = format!("sample {k}: discovery run again on {label}");
+    let own: Vec<&str> = backend.devices.iter().map(|c| c.info.value.id.as_str()).collect();
+    let read: Vec<&str> = retry.refreshed.iter().map(|c| c.info.value.id.as_str()).collect();
+    let listed: Vec<&str> = match &retry.discovery.value {
+        Ok(listed) => listed.iter().map(String::as_str).collect(),
+        Err(_) => Vec::new(),
+    };
+    let twice = |ids: &[&str]| ids.iter().enumerate().any(|(j, id)| ids[..j].contains(id));
+    if twice(&listed) {
+        problems.push(format!("{at} lists a GPU twice"));
+    }
+    if twice(&read) {
+        problems.push(format!("{at} reads a GPU again twice"));
+    }
+    if listed.iter().any(|id| !own.contains(id) && !read.contains(id)) {
+        problems.push(format!("{at} lists a GPU that is neither one of its own nor read again"));
+    }
+    if read.iter().any(|id| !listed.contains(id)) {
+        problems.push(format!("{at} reads a GPU it doesn't list"));
+    }
+    if found.iter().any(|&(j, id)| j != i && read.contains(&id)) {
+        problems.push(format!("{at} reads again a GPU another backend found"));
+    }
+    for id in read {
+        if !found.contains(&(i, id)) {
+            found.push((i, id));
+        }
+    }
+}
+
 /// Only what redaction would have written: fixed backend labels, pseudonyms, and device text
 /// that passes the same allowlists, or redaction's placeholder. The text itself is never quoted.
 /// Simulated GPUs come only from the simulator, and a file never mixes it with hardware.
 fn check_privacy(doc: &v1::Timed, problems: &mut Vec<String>) {
-    use super::capture::{REDACTED, architecture, model_name, pseudonym, version};
     let simulated = |b: &v1::Runtime| b.name == SIMULATED;
     if doc.backends.iter().any(simulated) && !doc.backends.iter().all(simulated) {
         problems.push("the file mixes the simulator with hardware backends".into());
@@ -662,33 +814,50 @@ fn check_privacy(doc: &v1::Timed, problems: &mut Vec<String>) {
         }
         for card in &backend.devices {
             n += 1;
-            let info = &card.info.value;
-            let allowed = |s: &str, ok: fn(&str) -> bool| s == REDACTED || ok(s);
-            if !pseudonym(&info.id) {
-                problems.push(format!("GPU {n}'s identifier isn't a recording pseudonym"));
-            }
-            if !allowed(&info.name, model_name) {
-                problems.push(format!("GPU {n}'s name isn't a model name"));
-            }
-            if !info.architecture.as_deref().is_none_or(|s| allowed(s, architecture)) {
-                problems.push(format!("GPU {n}'s architecture isn't one sol knows"));
-            }
-            if !info.driver_version.as_deref().is_none_or(|s| allowed(s, version)) {
-                problems.push(format!("GPU {n}'s driver version isn't a version number"));
-            }
-            if !info.vbios_version.as_deref().is_none_or(|s| allowed(s, version)) {
-                problems.push(format!("GPU {n}'s VBIOS version isn't a version number"));
-            }
-            match (info.vendor == Vendor::Simulated, simulated(backend)) {
-                (true, false) => {
-                    problems.push(format!("GPU {n} is simulated but {label} is a hardware backend"))
-                }
-                (false, true) => {
-                    problems.push(format!("GPU {n} isn't simulated but {label} is the simulator"))
-                }
-                _ => {}
+            check_info(&format!("GPU {n}"), &card.info.value, Some((i, backend)), problems);
+        }
+    }
+    for (k, poll) in doc.samples.iter().enumerate() {
+        for retry in &poll.rediscoveries {
+            for (j, card) in retry.refreshed.iter().enumerate() {
+                let name = format!("sample {}, refreshed GPU {}", k + 1, j + 1);
+                check_info(&name, &card.info.value, rediscovered(doc, retry), problems);
             }
         }
+    }
+}
+
+/// One GPU's info, named `name`, as redaction would have written it for its backend, when that
+/// is known.
+fn check_info(
+    name: &str,
+    info: &v1::Info,
+    backend: Option<(usize, &v1::Runtime)>,
+    problems: &mut Vec<String>,
+) {
+    use super::capture::{REDACTED, architecture, model_name, pseudonym, version};
+    let allowed = |s: &str, ok: fn(&str) -> bool| s == REDACTED || ok(s);
+    if !pseudonym(&info.id) {
+        problems.push(format!("{name}'s identifier isn't a recording pseudonym"));
+    }
+    if !allowed(&info.name, model_name) {
+        problems.push(format!("{name}'s name isn't a model name"));
+    }
+    if !info.architecture.as_deref().is_none_or(|s| allowed(s, architecture)) {
+        problems.push(format!("{name}'s architecture isn't one sol knows"));
+    }
+    if !info.driver_version.as_deref().is_none_or(|s| allowed(s, version)) {
+        problems.push(format!("{name}'s driver version isn't a version number"));
+    }
+    if !info.vbios_version.as_deref().is_none_or(|s| allowed(s, version)) {
+        problems.push(format!("{name}'s VBIOS version isn't a version number"));
+    }
+    let Some((i, backend)) = backend else { return };
+    let label = backend_label(i, backend);
+    match (info.vendor == Vendor::Simulated, backend.name == SIMULATED) {
+        (true, false) => problems.push(format!("{name} is simulated but {label} is a hardware backend")),
+        (false, true) => problems.push(format!("{name} isn't simulated but {label} is the simulator")),
+        _ => {}
     }
 }
 
@@ -737,7 +906,17 @@ fn check_timings(doc: &v1::Timed, problems: &mut Vec<String>) {
     let ids: Vec<&str> =
         doc.backends.iter().flat_map(|b| &b.devices).map(|c| c.info.value.id.as_str()).collect();
     for (k, frame) in doc.samples.iter().enumerate() {
-        for (j, reading) in frame.iter().enumerate() {
+        for retry in &frame.rediscoveries {
+            let label = rediscovered_label(doc, retry).unwrap_or_else(|| "a backend".into());
+            let d = &retry.discovery;
+            step(&|| format!("sample {}, discovery run again on {label}", k + 1), d.start_ns, d.duration_ns);
+            for (j, card) in retry.refreshed.iter().enumerate() {
+                let at = |op: &str| format!("sample {}, refreshed GPU {} {op}", k + 1, j + 1);
+                step(&|| at("info"), card.info.start_ns, card.info.duration_ns);
+                step(&|| at("capabilities"), card.capabilities.start_ns, card.capabilities.duration_ns);
+            }
+        }
+        for (j, reading) in frame.readings.iter().enumerate() {
             let gpu = match ids.iter().position(|id| *id == reading.id) {
                 Some(n) => format!("GPU {}", n + 1),
                 None => format!("reading {}", j + 1),
@@ -763,8 +942,16 @@ fn last_end(doc: &v1::Timed) -> u64 {
             last = last.max(end_of(&card.info)).max(end_of(&card.capabilities));
         }
     }
-    for reading in doc.samples.iter().flatten() {
-        last = last.max(end_of(&reading.fan_targets));
+    for poll in &doc.samples {
+        for retry in &poll.rediscoveries {
+            last = last.max(end_of(&retry.discovery));
+            for card in &retry.refreshed {
+                last = last.max(end_of(&card.info)).max(end_of(&card.capabilities));
+            }
+        }
+        for reading in &poll.readings {
+            last = last.max(end_of(&reading.fan_targets));
+        }
     }
     last
 }

@@ -3,31 +3,38 @@
 use super::{
     Stop,
     capture::redact,
-    v1::{self, Card, Checksum, Context, Header, Observation, Reading, Runtime, RuntimeFailure},
+    v1::{
+        self, Card, Checksum, Context, Failure, Header, Observation, Poll, Reading, Rediscovery, Runtime,
+        RuntimeFailure,
+    },
 };
-use crate::{Backend, BackendError, GpuDevice};
+use crate::{Backend, BackendError, DeviceId, DeviceInfo, GpuDevice};
 use serde::Serialize;
 use std::{
+    fmt,
     hash::{BuildHasher, RandomState},
     io::{self, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-fn observe<T, U>(origin: Instant, read: impl FnOnce() -> T, encode: impl FnOnce(T) -> U) -> Observation<U> {
-    let start = Instant::now();
+/// Time since capture began, on whatever clock the capture keeps.
+type Clock = Box<dyn Fn() -> Duration + Send>;
+
+fn observe<T, U>(clock: &Clock, read: impl FnOnce() -> T, encode: impl FnOnce(T) -> U) -> Observation<U> {
+    let start = clock();
     let result = read();
-    let duration_ns = start.elapsed().as_nanos() as u64;
-    Observation { start_ns: (start - origin).as_nanos() as u64, duration_ns, value: encode(result) }
+    let duration_ns = clock().saturating_sub(start).as_nanos() as u64;
+    Observation { start_ns: start.as_nanos() as u64, duration_ns, value: encode(result) }
 }
 
 // Retain the live handle for subsequent calls, but only its summary for the file.
 fn runtime_call<T, U>(
-    origin: Instant,
+    clock: &Clock,
     call: impl FnOnce() -> Result<T, BackendError>,
     summary: impl FnOnce(&T) -> U,
 ) -> (Option<T>, Observation<Result<U, RuntimeFailure>>) {
     let mut handle = None;
-    let observation = observe(origin, call, |result| {
+    let observation = observe(clock, call, |result| {
         let value = result.as_ref().map(summary).map_err(Into::into);
         handle = result.ok();
         value
@@ -35,38 +42,114 @@ fn runtime_call<T, U>(
     (handle, observation)
 }
 
+/// How long to wait before running discovery again after a GPU is lost, by how many times it has
+/// already run since: 2, 4, 8 and 16 seconds, then every 30.
+fn retry_delay(attempts: u32) -> Duration {
+    Duration::from_secs(match attempts {
+        0..=3 => 2 << attempts,
+        _ => 30,
+    })
+}
+
+/// A backend that opened, kept so discovery can run on it again.
+#[derive(Debug)]
+struct Opened {
+    /// Its place in `backends`.
+    index: usize,
+    backend: Box<dyn Backend>,
+    /// When to run discovery again, while one of its GPUs is lost.
+    backoff: Option<Backoff>,
+}
+
+#[derive(Debug)]
+struct Backoff {
+    /// How many times discovery has run again since the last loss.
+    attempts: u32,
+    due: Duration,
+}
+
+/// A GPU capture reads at every poll, found when its backend opened.
+#[derive(Debug)]
+struct Sampled {
+    pseudonym: String,
+    /// The driver's identifier, held only to know the GPU when discovery lists it again.
+    raw: DeviceId,
+    /// Its backend's place in `backends`.
+    backend: usize,
+    device: Box<dyn GpuDevice>,
+    /// Whether its last reading found it lost.
+    lost: bool,
+}
+
+/// A GPU discovery listed only when it ran again. It is recorded, but not read.
+#[derive(Debug)]
+struct Unsampled {
+    pseudonym: String,
+    raw: DeviceId,
+    backend: usize,
+}
+
 /// Capture discovery once, then sample each enumerated GPU on the caller's schedule, into as
 /// many segments as the samples need. Every segment shares one recording identifier and one
 /// timeline, and carries discovery so it can be read on its own.
-#[derive(Debug)]
+///
+/// A GPU stays in every sample once discovered. When a reading finds it lost, discovery runs
+/// again on its backend, at the first poll 2, 4, 8 and 16 seconds and then every 30 seconds after
+/// the last try, until no GPU of that backend is lost; each new loss starts it again from 2
+/// seconds. A GPU discovery lists again is read through the new handle, under its pseudonym.
+/// One it didn't list when it opened is recorded but not sampled: capture follows the GPUs
+/// found when it began.
 pub struct TimedCapture {
-    origin: Instant,
+    clock: Clock,
     recording_id: String,
     backends: Vec<Runtime>,
-    /// Each discovered GPU with its pseudonym, in discovery order.
-    gpus: Vec<(String, Box<dyn GpuDevice>)>,
+    opened: Vec<Opened>,
+    /// Each discovered GPU, in discovery order.
+    gpus: Vec<Sampled>,
+    unsampled: Vec<Unsampled>,
     /// How many segments have been written, and the checksum of the last.
     written: u32,
     previous_sha256: Option<String>,
     /// A sample that didn't fit in the last segment, which opens the next one.
-    pending: Option<Vec<Reading>>,
+    pending: Option<Poll>,
+}
+
+impl fmt::Debug for TimedCapture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TimedCapture")
+            .field("recording_id", &self.recording_id)
+            .field("backends", &self.backends)
+            .field("opened", &self.opened)
+            .field("gpus", &self.gpus)
+            .field("unsampled", &self.unsampled)
+            .field("written", &self.written)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for TimedCapture {
     fn default() -> Self {
+        let origin = Instant::now();
+        Self::with_clock(move || origin.elapsed())
+    }
+}
+
+impl TimedCapture {
+    /// Capture on `now`, the time since capture began, such as a virtual clock a test moves.
+    pub fn with_clock(now: impl Fn() -> Duration + Send + 'static) -> Self {
         Self {
-            origin: Instant::now(),
+            clock: Box::new(now),
             recording_id: format!("rec:{:016x}", RandomState::new().hash_one(())),
             backends: Vec::new(),
+            opened: Vec::new(),
             gpus: Vec::new(),
+            unsampled: Vec::new(),
             written: 0,
             previous_sha256: None,
             pending: None,
         }
     }
-}
 
-impl TimedCapture {
     /// Use a fixed backend label from [`super::BACKEND_LABELS`]. Raw runtime errors never enter
     /// the recording.
     pub fn open(
@@ -74,24 +157,25 @@ impl TimedCapture {
         name: &'static str,
         open: impl FnOnce() -> Result<Box<dyn Backend>, BackendError>,
     ) {
-        let (backend, initialization) = runtime_call(self.origin, open, |_| ());
+        let index = self.backends.len();
+        let (backend, initialization) = runtime_call(&self.clock, open, |_| ());
         let mut runtime =
             Runtime { name: name.to_owned(), initialization, discovery: None, devices: Vec::new() };
         if let Some(mut backend) = backend {
-            let (devices, discovery) = runtime_call(self.origin, || backend.devices(), Vec::len);
+            let (devices, discovery) = runtime_call(&self.clock, || backend.devices(), Vec::len);
             runtime.discovery = Some(discovery);
-            for gpu in devices.into_iter().flatten() {
-                let card = Card {
-                    info: observe(self.origin, || gpu.info(), redact),
-                    capabilities: observe(
-                        self.origin,
-                        || gpu.capabilities(),
-                        |r| r.map(Into::into).map_err(Into::into),
-                    ),
-                };
-                self.gpus.push((card.info.value.id.clone(), gpu));
+            for device in devices.into_iter().flatten() {
+                let card = card(&self.clock, device.as_ref(), None);
+                self.gpus.push(Sampled {
+                    pseudonym: card.info.value.id.clone(),
+                    raw: device.info().id.clone(),
+                    backend: index,
+                    device,
+                    lost: false,
+                });
                 runtime.devices.push(card);
             }
+            self.opened.push(Opened { index, backend, backoff: None });
         }
         self.backends.push(runtime);
     }
@@ -100,28 +184,107 @@ impl TimedCapture {
         &self.backends
     }
 
-    pub fn sample(&self) -> impl Serialize + use<> {
+    pub fn sample(&mut self) -> impl Serialize + use<> {
         self.frame()
     }
 
-    fn frame(&self) -> Vec<Reading> {
-        self.gpus
-            .iter()
-            .map(|(id, gpu)| Reading {
-                id: id.clone(),
-                telemetry: observe(
-                    self.origin,
-                    || gpu.telemetry(),
-                    |r| r.map(Into::into).map_err(Into::into),
-                ),
-                tuning_state: observe(
-                    self.origin,
-                    || gpu.tuning_state(),
-                    |r| r.map(Into::into).map_err(Into::into),
-                ),
-                fan_targets: observe(self.origin, || gpu.fan_targets(), |r| r.map_err(Into::into)),
+    fn frame(&mut self) -> Poll {
+        let now = (self.clock)();
+        let mut rediscoveries = Vec::new();
+        for i in 0..self.opened.len() {
+            if self.opened[i].backoff.as_ref().is_some_and(|backoff| backoff.due <= now) {
+                rediscoveries.push(self.rediscover(i));
+            }
+        }
+        let clock = &self.clock;
+        // The backends with a GPU this poll found lost that wasn't lost before.
+        let mut newly_lost = Vec::new();
+        let readings = self
+            .gpus
+            .iter_mut()
+            .map(|gpu| {
+                let device = &gpu.device;
+                let reading = Reading {
+                    id: gpu.pseudonym.clone(),
+                    telemetry: observe(
+                        clock,
+                        || device.telemetry(),
+                        |r| r.map(Into::into).map_err(Into::into),
+                    ),
+                    tuning_state: observe(
+                        clock,
+                        || device.tuning_state(),
+                        |r| r.map(Into::into).map_err(Into::into),
+                    ),
+                    fan_targets: observe(clock, || device.fan_targets(), |r| r.map_err(Into::into)),
+                };
+                let lost = |failure: Option<&Failure>| failure == Some(&Failure::Lost);
+                let was_lost = gpu.lost;
+                gpu.lost = lost(reading.telemetry.value.as_ref().err())
+                    || lost(reading.tuning_state.value.as_ref().err())
+                    || lost(reading.fan_targets.value.as_ref().err());
+                if gpu.lost && !was_lost {
+                    newly_lost.push(gpu.backend);
+                }
+                reading
             })
-            .collect()
+            .collect();
+        // Each loss starts the backoff from 2 seconds; it ends once none of the backend's GPUs
+        // is lost. One that discovery lists but that is still lost keeps it going.
+        for opened in &mut self.opened {
+            if newly_lost.contains(&opened.index) {
+                opened.backoff = Some(Backoff { attempts: 0, due: now + retry_delay(0) });
+            } else if !self.gpus.iter().any(|gpu| gpu.backend == opened.index && gpu.lost) {
+                opened.backoff = None;
+            }
+        }
+        Poll { rediscoveries, readings }
+    }
+
+    /// Run discovery again on `self.opened[i]`, and take back each lost GPU it lists.
+    fn rediscover(&mut self, i: usize) -> Rediscovery {
+        let Self { clock, backends, opened, gpus, unsampled, .. } = self;
+        let opened = &mut opened[i];
+        let b = opened.index;
+        let (devices, discovery) = runtime_call(clock, || opened.backend.devices(), |_| ());
+        if let Some(backoff) = &mut opened.backoff {
+            backoff.attempts += 1;
+            backoff.due = Duration::from_nanos(discovery.start_ns) + retry_delay(backoff.attempts);
+        }
+        let mut listed = Vec::new();
+        let mut refreshed = Vec::new();
+        // A GPU the driver lists twice is taken once.
+        let mut seen: Vec<DeviceId> = Vec::new();
+        for device in devices.into_iter().flatten() {
+            let raw = &device.info().id;
+            if seen.contains(raw) {
+                continue;
+            }
+            seen.push(raw.clone());
+            if let Some(gpu) = gpus.iter_mut().find(|gpu| gpu.backend == b && gpu.raw == *raw) {
+                listed.push(gpu.pseudonym.clone());
+                if gpu.lost {
+                    refreshed.push(card(clock, device.as_ref(), Some(&gpu.pseudonym)));
+                    gpu.device = device;
+                }
+                // A GPU still read through its old handle needs no second one.
+                continue;
+            }
+            let known = unsampled.iter().find(|u| u.backend == b && u.raw == *raw);
+            let card = card(clock, device.as_ref(), known.map(|u| u.pseudonym.as_str()));
+            if known.is_none() {
+                let raw = raw.clone();
+                unsampled.push(Unsampled { pseudonym: card.info.value.id.clone(), raw, backend: b });
+            }
+            listed.push(card.info.value.id.clone());
+            refreshed.push(card);
+        }
+        let Observation { start_ns, duration_ns, value } = discovery;
+        Rediscovery {
+            backend: backends[b].name.clone(),
+            discovery: Observation { start_ns, duration_ns, value: value.map(|()| listed) },
+            refreshed,
+        }
     }
 
     /// Encode the next schema-1 segment, at most `limit` bytes, sealed with its checksum. The
@@ -200,6 +363,23 @@ impl TimedCapture {
     }
 }
 
+/// Read a GPU's info and capabilities, under `pseudonym` when it already has one.
+fn card(clock: &Clock, device: &dyn GpuDevice, pseudonym: Option<&str>) -> Card {
+    let info = observe(
+        clock,
+        || device.info(),
+        |info: &DeviceInfo| {
+            let mut info = redact(info);
+            if let Some(pseudonym) = pseudonym {
+                info.id = pseudonym.to_owned();
+            }
+            info
+        },
+    );
+    let capabilities = observe(clock, || device.capabilities(), |r| r.map(Into::into).map_err(Into::into));
+    Card { info, capabilities }
+}
+
 /// A segment's text up to its first sample: the header, its closing brace giving way to the
 /// samples.
 fn head(header: &Header<'_>) -> io::Result<String> {
@@ -210,7 +390,7 @@ fn head(header: &Header<'_>) -> io::Result<String> {
 }
 
 /// A sample as it's written, indented inside the samples array.
-fn sample_text(frame: &[Reading]) -> serde_json::Result<String> {
+fn sample_text(frame: &Poll) -> serde_json::Result<String> {
     Ok(serde_json::to_string_pretty(frame)?.replace('\n', "\n    "))
 }
 

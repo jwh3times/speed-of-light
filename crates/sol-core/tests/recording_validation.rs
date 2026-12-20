@@ -1,5 +1,9 @@
 //! A recording file is untrusted input: `Recording::from_json` checks it before anything reads it.
 #![allow(clippy::unwrap_used)]
+#[path = "common/machine.rs"]
+mod machine;
+
+use machine::Machine;
 use sol_core::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceId, DeviceInfo, DeviceResult,
     GpuDevice, MhzOffset, Milliwatts, Percent, Telemetry, TuningState, Vendor,
@@ -201,6 +205,21 @@ fn a_recording_from_before_checksums_says_to_record_again() {
 }
 
 #[test]
+fn a_recording_from_before_retries_of_discovery_says_to_record_again() {
+    // v0.18 wrote each sample as a bare list of readings.
+    let text = capture(sim(2), 2);
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for sample in doc["samples"].as_array_mut().unwrap() {
+        *sample = sample["readings"].take();
+        assert!(sample.is_array());
+    }
+    let found = problems(&serde_json::to_string_pretty(&doc).unwrap());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(mentions(&found, "so sol v0.18 wrote it"), "{found:?}");
+    assert!(mentions(&found, "record it again"), "{found:?}");
+}
+
+#[test]
 fn a_file_with_no_backends_or_an_absolute_clock_is_refused() {
     let text = capture(sim(1), 1);
     let found = edited(&text, |doc| {
@@ -261,13 +280,13 @@ fn edited(text: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<String> 
 #[test]
 fn every_sample_reads_each_discovered_gpu_once() {
     let text = capture(sim(2), 3);
-    let found = edited(&text, |doc| doc["samples"][1][0]["id"] = "gpu:00000000000000ff".into());
+    let found = edited(&text, |doc| doc["samples"][1]["readings"][0]["id"] = "gpu:00000000000000ff".into());
     assert!(mentions(&found, "sample 2 names a GPU that no backend discovered"), "{found:?}");
     assert!(mentions(&found, "sample 2 has no reading for GPU 1"), "{found:?}");
 
     let found = edited(&text, |doc| {
-        let first = doc["samples"][2][0].clone();
-        doc["samples"][2][1] = first;
+        let first = doc["samples"][2]["readings"][0].clone();
+        doc["samples"][2]["readings"][1] = first;
     });
     assert!(mentions(&found, "sample 3 reads GPU 1 more than once"), "{found:?}");
     assert!(mentions(&found, "sample 3 has no reading for GPU 2"), "{found:?}");
@@ -306,8 +325,8 @@ fn every_sample_reads_each_discovered_gpu_once() {
 fn calls_follow_one_another_in_the_order_they_were_written() {
     let text = capture(sim(1), 2);
     let found = edited(&text, |doc| {
-        let earlier = doc["samples"][0][0]["fan_targets"]["start_ns"].clone();
-        doc["samples"][1][0]["telemetry"]["start_ns"] = earlier;
+        let earlier = doc["samples"][0]["readings"][0]["fan_targets"]["start_ns"].clone();
+        doc["samples"][1]["readings"][0]["telemetry"]["start_ns"] = earlier;
     });
     assert!(mentions(&found, "sample 2, GPU 1 telemetry starts before the previous call ended"), "{found:?}");
 
@@ -379,7 +398,7 @@ fn unusual_readings_and_failed_reads_are_kept_and_counted() {
     let text = capture(gpus, 2);
     let recording = Recording::from_json(text.as_bytes()).unwrap();
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(doc["samples"][0][0]["telemetry"]["value"]["Ok"]["gpu_temp"], -40.0);
+    assert_eq!(doc["samples"][0]["readings"][0]["telemetry"]["value"]["Ok"]["gpu_temp"], -40.0);
 
     let summary = recording.summary();
     assert_eq!(summary.gpus[1].capabilities, Err("lost"));
@@ -396,7 +415,7 @@ fn a_badly_damaged_file_lists_a_bounded_number_of_problems() {
     let text = capture(sim(1), 30);
     let found = edited(&text, |doc| {
         for frame in doc["samples"].as_array_mut().unwrap() {
-            frame[0]["id"] = "gpu:00000000000000ff".into();
+            frame["readings"][0]["id"] = "gpu:00000000000000ff".into();
         }
     });
     assert_eq!(found.len(), 21, "{found:?}");
@@ -405,7 +424,7 @@ fn a_badly_damaged_file_lists_a_bounded_number_of_problems() {
     // Exactly as many as are listed: the checksum, two for each of 9 samples, and the vendor.
     let found = edited(&text, |doc| {
         for frame in doc["samples"].as_array_mut().unwrap().iter_mut().take(9) {
-            frame[0]["id"] = "gpu:00000000000000ff".into();
+            frame["readings"][0]["id"] = "gpu:00000000000000ff".into();
         }
         doc["backends"][0]["devices"][0]["info"]["value"]["vendor"] = "nvidia".into();
     });
@@ -433,4 +452,196 @@ fn structure_errors_say_where_without_repeating_the_file() {
     }
     let found = problems(&text.replacen("\"name\": \"Simulated GPU\",", "", 1));
     assert!(mentions(&found, "missing field `name`"), "{found:?}");
+}
+
+/// GPU 2 is lost at second 2, and a GPU never seen before is plugged in at 3. Discovery runs
+/// again at 4, finding GPU 1 and the newcomer, and at 8, after GPU 2 is back at 7.
+fn with_rediscoveries() -> String {
+    let machine = Machine::with(&["sim:secret-0", "sim:secret-1"]);
+    let [text] = machine::capture(&machine, 10, SEGMENT_LIMIT, |s, m| match s {
+        2 => m.lose("sim:secret-1"),
+        3 => m.plug("sim:secret-9"),
+        7 => m.restore("sim:secret-1"),
+        _ => {}
+    })
+    .try_into()
+    .unwrap();
+    text
+}
+
+/// Discovery run again at second 8: it lists GPU 1, GPU 2 and the newcomer, and reads GPU 2 and
+/// the newcomer again.
+fn second_retry(doc: &mut serde_json::Value) -> &mut serde_json::Value {
+    &mut doc["samples"][8]["rediscoveries"][0]
+}
+
+#[test]
+fn discovery_run_again_names_only_its_own_backend_and_gpus() {
+    let text = with_rediscoveries();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        doc["samples"][4]["rediscoveries"][0].is_object()
+            && doc["samples"][8]["rediscoveries"][0].is_object()
+    );
+    Recording::from_json(text.as_bytes()).unwrap();
+
+    let found = edited(&text, |doc| second_retry(doc)["backend"] = "nvidia-nvml".into());
+    assert!(
+        mentions(&found, "sample 9 runs discovery again on nvidia-nvml, which didn't discover"),
+        "{found:?}"
+    );
+    let found = edited(&text, |doc| second_retry(doc)["backend"] = "C:\\Users\\private".into());
+    assert!(
+        mentions(&found, "sample 9 runs discovery again on a backend the file doesn't list"),
+        "{found:?}"
+    );
+    assert!(!found.iter().any(|p| p.contains("private")), "{found:?}");
+
+    let found = edited(&text, |doc| {
+        let listed = &mut second_retry(doc)["discovery"]["value"]["Ok"];
+        listed[1] = listed[0].clone();
+    });
+    assert!(mentions(&found, "sample 9: discovery run again on simulated lists a GPU twice"), "{found:?}");
+
+    let found = edited(&text, |doc| {
+        second_retry(doc)["discovery"]["value"]["Ok"][0] = "gpu:00000000000000ff".into();
+    });
+    assert!(
+        mentions(
+            &found,
+            "sample 9: discovery run again on simulated lists a GPU that is neither one of its own nor read again"
+        ),
+        "{found:?}"
+    );
+
+    // GPU 2's context, read again, but no longer listed.
+    let found = edited(&text, |doc| {
+        let listed = &mut second_retry(doc)["discovery"]["value"]["Ok"];
+        listed.as_array_mut().unwrap().remove(1);
+    });
+    assert!(
+        mentions(&found, "sample 9: discovery run again on simulated reads a GPU it doesn't list"),
+        "{found:?}"
+    );
+    let found = edited(&text, |doc| {
+        second_retry(doc)["discovery"]["value"] = serde_json::json!({"Err": "not_ready"});
+    });
+    assert!(
+        mentions(&found, "sample 9: discovery run again on simulated reads a GPU it doesn't list"),
+        "{found:?}"
+    );
+
+    // The newcomer is recorded, never sampled.
+    let found = edited(&text, |doc| {
+        let newcomer = second_retry(doc)["discovery"]["value"]["Ok"][2].clone();
+        doc["samples"][9]["readings"][1]["id"] = newcomer;
+    });
+    assert!(mentions(&found, "sample 10 names a GPU that no backend discovered"), "{found:?}");
+}
+
+#[test]
+fn a_gpu_found_again_is_held_to_the_same_privacy_and_timing_as_one_found_first() {
+    let text = with_rediscoveries();
+    let found = edited(&text, |doc| {
+        let info = &mut second_retry(doc)["refreshed"][1]["info"]["value"];
+        info["id"] = "sim:secret-9".into();
+        info["name"] = "C:\\Users\\private".into();
+    });
+    assert!(
+        mentions(&found, "sample 9, refreshed GPU 2's identifier isn't a recording pseudonym"),
+        "{found:?}"
+    );
+    assert!(mentions(&found, "sample 9, refreshed GPU 2's name isn't a model name"), "{found:?}");
+    assert!(!found.iter().any(|p| p.contains("private") || p.contains("secret")), "{found:?}");
+
+    let found = edited(&text, |doc| {
+        second_retry(doc)["discovery"]["duration_ns"] = 5.into();
+    });
+    assert!(
+        mentions(&found, "sample 9, refreshed GPU 1 info starts before the previous call ended"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn discovery_run_again_needs_a_backend_that_discovered_and_reads_each_gpu_once() {
+    let text = with_rediscoveries();
+    // Listed, but its discovery failed, so it had no GPU to lose.
+    let found = edited(&text, |doc| {
+        doc["backends"][0]["discovery"]["value"] = serde_json::json!({"Err": "not_ready"});
+    });
+    assert!(
+        mentions(&found, "sample 5 runs discovery again on simulated, which didn't discover"),
+        "{found:?}"
+    );
+
+    let found = edited(&text, |doc| {
+        let retry = second_retry(doc);
+        retry["refreshed"][1] = retry["refreshed"][0].clone();
+    });
+    assert!(
+        mentions(&found, "sample 9: discovery run again on simulated reads a GPU again twice"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn discovery_run_again_never_reads_another_backends_gpu() {
+    let look = |label, vendor, name| machine::Look { label, vendor, name, architecture: "Ada" };
+    let nvidia = Machine::hardware(
+        look("nvidia-nvml", Vendor::Nvidia, "NVIDIA GeForce RTX 4090"),
+        &["nvml:secret-0", "nvml:secret-1"],
+    );
+    let amd = Machine::hardware(look("amd-adlx", Vendor::Amd, "AMD Radeon RX 7900 XTX"), &["adlx:secret-0"]);
+    let [text] = machine::capture_all(&[nvidia.clone(), amd.clone()], 6, SEGMENT_LIMIT, |s| match s {
+        1 => {
+            amd.lose("adlx:secret-0");
+            nvidia.lose("nvml:secret-1");
+            nvidia.plug("nvml:secret-7");
+        }
+        2 => amd.restore("adlx:secret-0"),
+        _ => {}
+    })
+    .try_into()
+    .unwrap();
+    Recording::from_json(text.as_bytes()).unwrap();
+    // At 3, discovery runs again on both: NVIDIA's lists a newcomer, and AMD's finds its GPU back.
+    fn amd_retry(doc: &mut serde_json::Value) -> &mut serde_json::Value {
+        let retry = &mut doc["samples"][3]["rediscoveries"][1];
+        assert_eq!(retry["backend"], "amd-adlx");
+        retry
+    }
+    let read_as = |id: serde_json::Value| {
+        edited(&text, |doc| {
+            let retry = amd_retry(doc);
+            retry["discovery"]["value"]["Ok"][0] = id.clone();
+            retry["refreshed"][0]["info"]["value"]["id"] = id;
+        })
+    };
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let message = "sample 4: discovery run again on amd-adlx reads again a GPU another backend found";
+    // AMD's GPU read again as though it were the one NVIDIA found when it opened...
+    let found = read_as(doc["backends"][0]["devices"][0]["info"]["value"]["id"].clone());
+    assert!(mentions(&found, message), "{found:?}");
+    // ...or the newcomer NVIDIA's discovery listed when it ran again.
+    let nvidia_retry = &doc["samples"][3]["rediscoveries"][0];
+    assert_eq!(nvidia_retry["backend"], "nvidia-nvml");
+    let found = read_as(nvidia_retry["refreshed"][0]["info"]["value"]["id"].clone());
+    assert!(mentions(&found, message), "{found:?}");
+}
+
+#[test]
+fn a_newer_schema_is_named_whatever_shape_its_samples_take() {
+    let text = capture(sim(1), 2);
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let bare: Vec<serde_json::Value> =
+        doc["samples"].as_array().unwrap().iter().map(|poll| poll["readings"].clone()).collect();
+    // Samples no schema 1 file holds, and samples shaped as sol v0.18 wrote them.
+    for samples in [serde_json::json!({"chunks": []}), serde_json::Value::Array(bare)] {
+        let mut doc = doc.clone();
+        doc["recording_schema"] = 2.into();
+        doc["samples"] = samples;
+        let found = problems(&serde_json::to_string_pretty(&doc).unwrap());
+        assert_eq!(found, ["unsupported recording schema 2: this build of sol reads schema 1"]);
+    }
 }

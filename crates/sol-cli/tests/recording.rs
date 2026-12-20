@@ -1,5 +1,7 @@
 //! `sol recording inspect` and `validate` on files `sol record` made from simulated GPUs.
 #![allow(clippy::unwrap_used)]
+#[path = "../../sol-core/tests/common/machine.rs"]
+mod machine;
 
 use std::{fs, path::Path, process::Command};
 
@@ -229,4 +231,41 @@ fn a_later_segment_replays_on_its_own() {
         devices[0].fan_targets().unwrap();
     }
     replay.finish().unwrap();
+}
+
+#[test]
+fn inspect_says_when_discovery_ran_again_after_a_gpu_was_lost() {
+    let machine = machine::Machine::with(&["sim:secret-0", "sim:secret-1"]);
+    let [text] = machine::capture(&machine, 20, sol_core::recording::SEGMENT_LIMIT, |s, m| match s {
+        5 => m.lose("sim:secret-1"),
+        7 => m.fail_discovery(true),
+        8 => m.fail_discovery(false),
+        15 => m.restore("sim:secret-1"),
+        _ => {}
+    })
+    .try_into()
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lost.json");
+    fs::write(&path, text).unwrap();
+    let (code, out, err) = sol(&["recording", "inspect"], &path);
+    assert_eq!(code, Some(0), "{err}");
+    let line = "simulated: started, discovered 2 GPUs; after a GPU was lost, discovery ran again 3 times, 1 failed\n";
+    assert!(out.contains(line), "{out}");
+
+    // Lost at 5 and back at 6, so one run of discovery at 7 finds it.
+    let machine = machine::Machine::with(&["sim:secret-0", "sim:secret-1"]);
+    let [text] = machine::capture(&machine, 9, sol_core::recording::SEGMENT_LIMIT, |s, m| match s {
+        5 => m.lose("sim:secret-1"),
+        6 => m.restore("sim:secret-1"),
+        _ => {}
+    })
+    .try_into()
+    .unwrap();
+    fs::write(&path, text).unwrap();
+    let (code, out, err) = sol(&["recording", "inspect"], &path);
+    assert_eq!(code, Some(0), "{err}");
+    let line =
+        "simulated: started, discovered 2 GPUs; after a GPU was lost, discovery ran again once, 0 failed\n";
+    assert!(out.contains(line), "{out}");
 }
