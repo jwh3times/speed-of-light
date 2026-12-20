@@ -3,9 +3,12 @@
 use super::*;
 use crate::{Cli, Command};
 use clap::Parser;
-use sol_core::recording::{BACKEND_LABELS, Recording, Stop};
+use sol_core::recording::{BACKEND_LABELS, Recording, Sequence, Stop};
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[test]
 fn record_defaults_and_long_durations() {
@@ -14,33 +17,67 @@ fn record_defaults_and_long_durations() {
             Cli::try_parse_from(["sol", "record", "--out", "new"].into_iter().chain(extra.iter().copied()))
                 .unwrap();
         let Command::Record(options) = cli.command else { panic!() };
-        (options.duration, options.interval_ms)
+        (options.duration, options.interval_ms, options.continuous, options.max_storage_mib)
     };
-    assert_eq!(parse(&[]), (60, 1000));
-    assert_eq!(parse(&["--duration", "86400", "--interval-ms", "5000"]), (86400, 5000));
-    for args in
-        [["--simulate", "0"], ["--duration", "0"], ["--interval-ms", "5001"], ["--interval-ms", "249"]]
-    {
-        assert!(Cli::try_parse_from(["sol", "record", "--out", "unused"].into_iter().chain(args)).is_err());
+    assert_eq!(parse(&[]), (60, 1000, false, None));
+    assert_eq!(parse(&["--duration", "86400", "--interval-ms", "5000"]), (86400, 5000, false, None));
+    assert_eq!(parse(&["--continuous", "--max-storage-mib", "64"]), (60, 1000, true, Some(64)));
+    for args in [
+        &["--simulate", "0"][..],
+        &["--duration", "0"],
+        &["--interval-ms", "5001"],
+        &["--interval-ms", "249"],
+        &["--max-storage-mib", "0"],
+        // A continuous capture has no duration.
+        &["--continuous", "--duration", "60"],
+    ] {
+        let argv = ["sol", "record", "--out", "unused"].into_iter().chain(args.iter().copied());
+        assert!(Cli::try_parse_from(argv).is_err(), "{args:?}");
     }
 }
 
+#[test]
+fn a_storage_budget_must_hold_two_full_segments() {
+    assert_eq!(budget(64, LIMIT).unwrap(), 64 << 20);
+    let refused = budget(63, LIMIT).unwrap_err().to_string();
+    assert!(
+        refused.contains("--max-storage-mib 63 can't be used") && refused.contains("at least 64 MiB"),
+        "{refused}"
+    );
+    // Smaller segments need a smaller budget, rounded up to whole MiB.
+    assert_eq!(budget(1, 4096).unwrap(), 1 << 20);
+    assert!(budget(2, 1536 << 10).unwrap_err().to_string().contains("at least 3 MiB"));
+    // A budget too large to count in bytes is refused, not wrapped round.
+    assert!(budget(u64::MAX, LIMIT).is_err());
+}
+
+/// Virtual time, and when capture is asked to stop, if it is.
 #[derive(Default)]
-struct TestClock(Cell<Duration>);
+struct TestClock(Cell<Duration>, Option<Duration>);
 impl Clock for TestClock {
     fn elapsed(&self) -> Duration {
         self.0.get()
     }
-    fn sleep(&self, wait: Duration) {
-        self.0.set(self.0.get() + wait);
+    fn wait(&self, wait: Duration) -> bool {
+        let until = self.0.get() + wait;
+        match self.1 {
+            Some(stop) if stop <= until => {
+                self.0.set(stop.max(self.0.get()));
+                true
+            }
+            _ => {
+                self.0.set(until);
+                false
+            }
+        }
     }
 }
 
 fn poll_times(first_poll_ms: u64) -> Vec<u128> {
     let clock = TestClock::default();
-    let mut due = polls(Duration::from_millis(950), Duration::from_millis(250), &clock);
+    let mut due = polls(Some(Duration::from_millis(950)), Duration::from_millis(250), &clock);
     let mut times = Vec::new();
-    while due() {
+    while due() == Due::Sample {
         times.push(clock.elapsed().as_millis());
         assert!(times.len() <= 4, "unexpected extra poll");
         clock.0.set(Duration::from_millis(first_poll_ms).max(clock.elapsed()));
@@ -60,12 +97,171 @@ fn a_poll_finishing_exactly_on_a_deadline_does_not_skip_it() {
     assert_eq!(poll_times(500), [0, 500, 750]);
 }
 
+/// The schedule's answers, and when each came, until it stops sampling.
+fn schedule(duration: Option<u64>, stop_ms: u64) -> Vec<(u128, Due)> {
+    let clock = TestClock(Cell::default(), Some(Duration::from_millis(stop_ms)));
+    let mut due = polls(duration.map(Duration::from_millis), Duration::from_millis(1000), &clock);
+    let mut answers = Vec::new();
+    loop {
+        let answer = due();
+        answers.push((clock.elapsed().as_millis(), answer));
+        if answer != Due::Sample {
+            return answers;
+        }
+        assert!(answers.len() < 100, "the schedule never stopped");
+    }
+}
+
+#[test]
+fn a_stop_request_ends_the_schedule_promptly_even_mid_wait() {
+    // Continuous: polls at 0 and 1000 ms, then the request at 1100 ms ends the wait for 2000.
+    assert_eq!(schedule(None, 1100), [(0, Due::Sample), (1000, Due::Sample), (1100, Due::Interrupted)]);
+    // With a duration, the same request ends it early; after the duration, it isn't needed.
+    assert_eq!(schedule(Some(5000), 1100), [(0, Due::Sample), (1000, Due::Sample), (1100, Due::Interrupted)]);
+    assert_eq!(schedule(Some(1500), 9000).last(), Some(&(1500, Due::Complete)));
+    // A request that came while a sample was being taken is seen before the next one.
+    assert_eq!(schedule(None, 0), [(0, Due::Interrupted)]);
+}
+
+/// Segments in memory. Segment `fail` refuses writes past its first `fail_after` bytes.
+#[derive(Default)]
+struct Memory {
+    published: BTreeMap<usize, Vec<u8>>,
+    discarded: Vec<usize>,
+    /// The most bytes held at once, counting the segment being written.
+    peak: Rc<Cell<u64>>,
+    created: usize,
+    fail: Option<(usize, usize)>,
+}
+
+struct Sink {
+    bytes: Vec<u8>,
+    held: u64,
+    peak: Rc<Cell<u64>>,
+    fail_after: Option<usize>,
+}
+
+impl Write for Sink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.fail_after.is_some_and(|after| self.bytes.len() + buf.len() > after) {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "the disk is full"));
+        }
+        self.bytes.extend_from_slice(buf);
+        self.peak.set(self.peak.get().max(self.held + self.bytes.len() as u64));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Storage for Memory {
+    type Segment = Sink;
+    fn create(&mut self) -> io::Result<Sink> {
+        self.created += 1;
+        let fail_after = self.fail.filter(|&(n, _)| n == self.created).map(|(_, after)| after);
+        let held = self.published.values().map(|s| s.len() as u64).sum();
+        Ok(Sink { bytes: Vec::new(), held, peak: self.peak.clone(), fail_after })
+    }
+    fn publish(&mut self, segment: Sink, n: usize) -> io::Result<u64> {
+        let size = segment.bytes.len() as u64;
+        assert!(self.published.insert(n, segment.bytes).is_none(), "segment {n} published twice");
+        Ok(size)
+    }
+    fn discard(&mut self, n: usize) -> io::Result<()> {
+        self.published.remove(&n).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        self.discarded.push(n);
+        Ok(())
+    }
+    fn name(&self, n: usize) -> PathBuf {
+        PathBuf::from(format!("memory/{n}"))
+    }
+}
+
+fn simulated() -> TimedCapture {
+    let mut capture = TimedCapture::default();
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
+    capture
+}
+
+/// `samples` polls, then the end.
+fn samples(n: usize) -> impl FnMut() -> Due {
+    let mut left = n;
+    move || {
+        if left == 0 {
+            return Due::Complete;
+        }
+        left -= 1;
+        Due::Sample
+    }
+}
+
+#[test]
+fn rolling_retention_discards_only_the_oldest_segments_and_keeps_to_its_budget() {
+    const SEGMENT: usize = 4096;
+    let budget = 3 * SEGMENT as u64;
+    let mut storage = Memory::default();
+    let outcome = record(&mut simulated(), &mut storage, SEGMENT, Some(budget), samples(40)).unwrap();
+    assert_eq!(outcome.stop, Stop::Complete);
+    let total = storage.created;
+    assert!(total >= 6, "{total} segments");
+    // The oldest go first, in order, and what's left is the newest, as the outcome says.
+    let kept: Vec<usize> = storage.published.keys().copied().collect();
+    assert_eq!(outcome.kept, kept);
+    assert_eq!(storage.discarded, (1..kept[0]).collect::<Vec<_>>());
+    assert_eq!(*kept.last().unwrap(), total);
+    // Never more than the budget, counting the segment being written.
+    assert!(storage.peak.get() <= budget, "{} of {budget} bytes", storage.peak.get());
+    // What's kept is checked as a suffix whose missing start was discarded.
+    let links =
+        storage.published.iter().map(|(n, bytes)| (n.to_string(), Recording::from_json(bytes).unwrap()));
+    let summary = Sequence::new(links.collect()).unwrap().summary();
+    assert!(summary.discarded_prefix());
+    assert_eq!(summary.retention.unwrap().discarded as usize, kept[0] - 1);
+}
+
+#[test]
+fn without_a_budget_every_segment_is_kept() {
+    let mut storage = Memory::default();
+    let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap();
+    assert_eq!(outcome.kept, (1..=storage.created).collect::<Vec<_>>());
+    assert!(storage.discarded.is_empty());
+}
+
+#[test]
+fn a_storage_failure_keeps_the_completed_segments_and_says_which() {
+    let mut storage = Memory { fail: Some((3, 1000)), ..Memory::default() };
+    let failure = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap_err();
+    assert_eq!(failure.segment, 3);
+    assert_eq!(failure.error.kind(), io::ErrorKind::StorageFull);
+    assert_eq!(failure.kept, [1, 2]);
+    // The unfinished segment isn't published; the completed ones are whole.
+    assert_eq!(storage.published.keys().copied().collect::<Vec<_>>(), [1, 2]);
+    for bytes in storage.published.values() {
+        assert_eq!(Recording::from_json(bytes).unwrap().summary().stop, Stop::Rotated);
+    }
+}
+
+#[test]
+fn an_interrupted_capture_keeps_its_last_segment() {
+    let mut storage = Memory::default();
+    let mut n = 0;
+    let poll = || {
+        n += 1;
+        if n > 12 { Due::Interrupted } else { Due::Sample }
+    };
+    let outcome = record(&mut simulated(), &mut storage, 4096, None, poll).unwrap();
+    assert_eq!(outcome.stop, Stop::Interrupted);
+    let last = storage.published.values().last().unwrap();
+    assert_eq!(Recording::from_json(last).unwrap().summary().stop, Stop::Interrupted);
+}
+
 #[test]
 fn rotation_keeps_every_scheduled_sample() {
     let clock = TestClock::default();
     let mut capture = TimedCapture::default();
     capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
-    let mut poll = polls(Duration::from_secs(5), Duration::from_millis(250), &clock);
+    let mut poll = polls(Some(Duration::from_secs(5)), Duration::from_millis(250), &clock);
     let mut held = 0;
     for n in 1.. {
         let mut bytes = Vec::new();

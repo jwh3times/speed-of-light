@@ -137,10 +137,20 @@ is reported as part of a recording, never as the whole run. When `sol record` wr
 segments, it prints the command that checks them. Name each file: `sol` doesn't expand
 wildcards, and neither do PowerShell and Command Prompt.
 
-Let the command finish. It publishes each segment once it's full, and the last one at the end,
-and never overwrites an existing file. It refuses to start if the first or second segment's name
-is taken. If a later segment's name is taken by the time it's needed, it stops and keeps the
-segments it published.
+Ctrl+C (or Ctrl+Break) ends a recording early: the segment being written is saved, marked as
+interrupted, and `sol record` prints what it saved. It publishes each segment once it's full, and
+the last one at the end, and never overwrites an existing file. It refuses to start if the first
+or second segment's name is taken. If a later segment's name is taken, or the disk fills, it stops
+with a storage error that names the segments it kept; the one being written is lost.
+
+To catch a problem that turns up overnight, record until you stop it, and cap the disk it may
+use: `sol record --out readings.json --continuous --max-storage-mib 2048`. Every segment is kept
+unless you give `--max-storage-mib`. With it, `sol record` deletes this recording's oldest
+segments, never any other file, so that what's left and the segment being written stay within
+the budget, which must hold two full segments (64 MiB). Each segment notes the budget and how
+many segments had been discarded when it began, so `inspect` and `validate` report the missing
+start of what's left as discarded by rolling retention rather than lost. They read one segment at
+a time, so checking a night's segments needs no more memory than checking one.
 
 ### The GUI
 

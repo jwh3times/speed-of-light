@@ -269,3 +269,58 @@ fn inspect_says_when_discovery_ran_again_after_a_gpu_was_lost() {
         "simulated: started, discovered 2 GPUs; after a GPU was lost, discovery ran again once, 0 failed\n";
     assert!(out.contains(line), "{out}");
 }
+
+#[test]
+fn a_continuous_capture_has_no_duration_and_an_unusable_budget_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("capture.json");
+    let (code, _, err) =
+        sol(&["record", "--simulate", "1", "--continuous", "--duration", "5", "--out"], &path);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("--continuous") && err.contains("--duration"), "{err}");
+    // A budget that can't hold two 32 MiB segments, refused before anything is captured.
+    let (code, _, err) =
+        sol(&["record", "--simulate", "1", "--continuous", "--max-storage-mib", "63", "--out"], &path);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("--max-storage-mib 63 can't be used") && err.contains("at least 64 MiB"), "{err}");
+    assert!(!path.exists());
+}
+
+#[test]
+fn rolling_retention_keeps_the_newest_segments_which_validate_as_a_discarded_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("capture.json");
+    // 64 simulated GPUs make a sample about 100 KB, so three seconds of 256 KiB segments
+    // pass a 1 MiB budget.
+    let (code, _, err) = sol(
+        &[
+            "record",
+            "--simulate",
+            "64",
+            "--duration",
+            "3",
+            "--interval-ms",
+            "250",
+            "--segment-bytes",
+            "262144",
+            "--max-storage-mib",
+            "1",
+            "--out",
+        ],
+        &first,
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains("capture.json to stay within the storage budget"), "{err}");
+    assert!(!first.exists(), "segment 1 was discarded");
+    let mut kept: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().path()).collect();
+    kept.sort();
+    assert!(!kept.is_empty(), "{kept:?}");
+    let held: u64 = kept.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
+    assert!(held <= 1 << 20, "{held} bytes kept");
+    let (code, out, err) = sol_files(&["recording", "validate"], &kept);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("discarded by rolling retention, to stay within a 1 MiB storage budget"), "{out}");
+    let (code, out, err) = sol_files(&["recording", "inspect"], &kept);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Rolling retention: kept within a 1 MiB storage budget"), "{out}");
+}

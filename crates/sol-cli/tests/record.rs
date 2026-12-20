@@ -169,8 +169,9 @@ fn rotation_never_replaces_a_later_segment_that_already_exists() {
     fs::write(&later, "keep").unwrap();
     let (code, stderr) = rotating(&out);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("publishing") && stderr.contains("capture.3.json"), "{stderr}");
-    assert!(stderr.contains("the segments before it are kept"), "{stderr}");
+    assert!(stderr.contains("storage failed while writing") && stderr.contains("capture.3.json"), "{stderr}");
+    assert!(stderr.contains("already exists"), "{stderr}");
+    assert!(stderr.contains("the completed segments are kept"), "{stderr}");
     assert_eq!(fs::read_to_string(&later).unwrap(), "keep");
     for kept in [&out, &dir.path().join("capture.2.json")] {
         sol_core::recording::Recording::from_json(&fs::read(kept).unwrap()).unwrap();
