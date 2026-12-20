@@ -7,7 +7,9 @@ mod machine;
 use sha2::{Digest, Sha256};
 use sol_core::{
     Backend, GpuDevice, Vendor,
-    recording::{Context, Due, Recording, Retention, SEGMENT_LIMIT, Sequence, Stop, TimedCapture},
+    recording::{
+        Context, Due, Recording, Retention, SEGMENT_LIMIT, Sequence, Stop, Summarizer, TimedCapture,
+    },
     sim::{SimBackend, SimConfig, SimulatedGpu},
 };
 use std::time::Duration;
@@ -606,7 +608,9 @@ fn every_segment_of_a_retained_recording_has_the_same_budget_and_never_forgets_a
     let texts = retained(10, two_samples(), 2);
     // The writer's text for a segment's retention, in its field order.
     let block = |budget: u64, discarded: u64| {
-        format!("\"retention\": {{\n    \"max_storage_bytes\": {budget},\n    \"discarded\": {discarded}\n  }}")
+        format!(
+            "\"retention\": {{\n    \"max_storage_bytes\": {budget},\n    \"discarded\": {discarded}\n  }}"
+        )
     };
     let rewritten = |text: &str, budget: u64, discarded: u64| {
         let doc = json(text);
@@ -631,4 +635,46 @@ fn every_segment_of_a_retained_recording_has_the_same_budget_and_never_forgets_a
         mentions(&found, "c5 (segment 5) says fewer segments were discarded than c4 (segment 4) did"),
         "{found:?}"
     );
+}
+
+/// Check segments as `sol recording` does with a long run of them: each one's link first, then
+/// each segment again in order for the summary, one segment held at a time.
+fn streamed(parts: &[(&str, &String)]) -> Result<sol_core::recording::Summary, Vec<String>> {
+    let links = parts.iter().map(|(name, text)| (name.to_string(), read(text).link())).collect();
+    let order = Sequence::order(links).map_err(|invalid| invalid.problems)?;
+    let mut summarizer = Summarizer::default();
+    for i in order {
+        summarizer.add(&read(parts[i].1));
+    }
+    Ok(summarizer.finish().unwrap())
+}
+
+#[test]
+fn a_run_of_segments_is_checked_holding_one_segment_at_a_time() {
+    let a = segments(sim(1), 8, two_samples());
+    // Given in any order, as one recording.
+    let parts = [("a3", &a[2]), ("a1", &a[0]), ("a4", &a[3]), ("a2", &a[1])];
+    let whole = sequence(&parts).unwrap().summary();
+    assert_eq!(streamed(&parts).unwrap(), whole);
+    assert_eq!((whole.segments.clone(), whole.samples), (1..=4, 8));
+    // A suffix, with its inherited context, and a retained suffix.
+    let suffix = [("a3", &a[2]), ("a4", &a[3])];
+    assert_eq!(streamed(&suffix).unwrap(), sequence(&suffix).unwrap().summary());
+    let kept = retained(10, two_samples(), 2);
+    let parts = [("c5", &kept[4]), ("c3", &kept[2]), ("c4", &kept[3])];
+    let summary = streamed(&parts).unwrap();
+    assert!(summary.discarded_prefix());
+    assert_eq!(summary, sequence(&parts).unwrap().summary());
+    // The same problems as checking them all at once.
+    for parts in [
+        vec![("a1", &a[0]), ("a3", &a[2])],
+        vec![("a1", &a[0]), ("a1 again", &a[0])],
+        vec![("a1", &a[0]), ("c4", &kept[3])],
+    ] {
+        assert_eq!(streamed(&parts).unwrap_err(), sequence(&parts).unwrap_err());
+    }
+    // A link knows its segment and its checksum, so a segment read again can be matched.
+    let link = read(&a[1]).link();
+    assert_eq!(link.segment(), 2);
+    assert_eq!(link.sha256(), json(&a[1])["sha256"].as_str().unwrap());
 }

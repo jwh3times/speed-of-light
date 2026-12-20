@@ -17,9 +17,10 @@ mod summary;
 use check::*;
 pub use script::BackendScript;
 use script::*;
+pub use sequence::Link;
 pub use sequence::Sequence;
 use summary::*;
-pub use summary::{BackendSummary, GpuSummary, Polls, ReadSummary, SlowCall, Summary};
+pub use summary::{BackendSummary, GpuSummary, Polls, ReadSummary, SlowCall, Summarizer, Summary};
 
 /// The most a single recording segment may hold, in MiB and in bytes.
 pub const SEGMENT_LIMIT_MIB: usize = 32;
@@ -183,8 +184,15 @@ impl Recording {
         if problems.is_empty() { Ok(Self(doc)) } else { Err(Invalid { problems }) }
     }
 
+    /// What this segment says about its place in its recording, for [`Sequence::order`].
+    pub fn link(&self) -> Link {
+        Link::of(&self.0)
+    }
+
     pub fn summary(&self) -> Summary {
-        summarize(&self.0, &[])
+        let mut partial = Partial::new(&self.0);
+        partial.add(&self.0);
+        partial.finish()
     }
 
     /// Replay this segment: one script for each backend that discovered, so each can stand in

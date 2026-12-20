@@ -89,123 +89,194 @@ impl Summary {
     }
 }
 
-/// Summarise consecutive segments of one recording, already checked.
-pub(super) fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
-    let last = later.last().copied().unwrap_or(first);
-    let docs = || std::iter::once(first).chain(later.iter().copied());
-    let observed = first.context == v1::Context::Observed;
-    let mut calls: Vec<(String, u64)> = Vec::new();
-    let mut gpus = Vec::new();
-    let mut backends = Vec::new();
-    for backend in &first.backends {
-        // An inherited call was made in segment 1, not in what's held here.
-        if observed {
-            calls.push((format!("{} initialization", backend.name), backend.initialization.duration_ns));
-            if let Some(d) = &backend.discovery {
-                calls.push((format!("{} discovery", backend.name), d.duration_ns));
-            }
-        }
-        backends.push(BackendSummary {
-            name: backend.name.clone(),
-            initialization: backend.initialization.value.map_err(RuntimeFailure::describe),
-            discovery: backend.discovery.as_ref().map(|d| d.value.map_err(RuntimeFailure::describe)),
-            rediscoveries: Vec::new(),
-        });
-        for card in &backend.devices {
-            let info = &card.info.value;
-            let n = gpus.len() + 1;
-            if observed {
-                calls.push((format!("GPU {n} info"), card.info.duration_ns));
-                calls.push((format!("GPU {n} capabilities"), card.capabilities.duration_ns));
-            }
-            gpus.push(GpuSummary {
-                id: info.id.clone(),
-                backend: backend.name.clone(),
-                vendor: info.vendor,
-                name: info.name.clone(),
-                architecture: info.architecture.clone(),
-                driver_version: info.driver_version.clone(),
-                vbios_version: info.vbios_version.clone(),
-                capabilities: card.capabilities.value.as_ref().map(|_| ()).map_err(|f| f.describe()),
-                reads: Vec::new(),
-            });
-        }
+/// Summarise checked segments of one recording, given one at a time in segment order, so a long
+/// run of them needn't all be held: it keeps counts, not samples. Check their order first with
+/// [`Sequence::order`].
+#[derive(Debug, Default)]
+pub struct Summarizer(Option<Partial>);
+
+impl Summarizer {
+    pub fn add(&mut self, segment: &Recording) {
+        self.0.get_or_insert_with(|| Partial::new(&segment.0)).add(&segment.0);
     }
-    let samples = || docs().flat_map(|doc| &doc.samples);
-    let frames = || samples().map(|poll| &poll.readings);
-    for retry in samples().flat_map(|poll| &poll.rediscoveries) {
-        // Validation names a backend that discovered, so it's summarised.
-        let Some(backend) = backends.iter_mut().find(|b| b.name == retry.backend) else { continue };
-        let d = &retry.discovery;
-        backend.rediscoveries.push(d.value.as_ref().map(Vec::len).map_err(|f| f.describe()));
-        calls.push((format!("{} discovery run again", retry.backend), d.duration_ns));
-        for card in &retry.refreshed {
-            calls.push((format!("{} refreshed GPU info", retry.backend), card.info.duration_ns));
-            calls.push((
-                format!("{} refreshed GPU capabilities", retry.backend),
-                card.capabilities.duration_ns,
-            ));
-        }
-    }
-    let mut tallies = vec![[Tally::default(), Tally::default(), Tally::default()]; gpus.len()];
-    for frame in frames() {
-        for reading in frame {
-            let Some(n) = gpus.iter().position(|g| g.id == reading.id) else { continue };
-            let label = |op: &str| format!("GPU {} {op}", n + 1);
-            tallies[n][0].add(&reading.telemetry.value);
-            tallies[n][1].add(&reading.tuning_state.value);
-            tallies[n][2].add(&reading.fan_targets.value);
-            calls.push((label("telemetry"), reading.telemetry.duration_ns));
-            calls.push((label("tuning state"), reading.tuning_state.duration_ns));
-            calls.push((label("fan targets"), reading.fan_targets.duration_ns));
-        }
-    }
-    for (gpu, tally) in gpus.iter_mut().zip(tallies) {
-        gpu.reads = ["telemetry", "tuning state", "fan targets"]
-            .into_iter()
-            .zip(tally)
-            .map(|(operation, t)| t.summary(operation))
-            .collect();
-    }
-    // Validation put every call after the one before it, within a segment and across a
-    // sequence, so these differences can't underflow.
-    let starts: Vec<u64> = samples().filter_map(poll_start).collect();
-    let polls = (starts.len() >= 2).then(|| {
-        let gaps = starts.windows(2).map(|w| w[1] - w[0]);
-        Polls {
-            mean: Duration::from_nanos((starts[starts.len() - 1] - starts[0]) / (starts.len() as u64 - 1)),
-            longest: Duration::from_nanos(gaps.max().unwrap_or_default()),
-        }
-    });
-    let slowest = calls
-        .into_iter()
-        .max_by_key(|(_, ns)| *ns)
-        .map(|(call, ns)| SlowCall { call, duration: Duration::from_nanos(ns) });
-    let starts_at = if observed { 0 } else { starts.first().copied().unwrap_or_else(|| last_end(first)) };
-    Summary {
-        schema: first.recording_schema,
-        recording_id: RecordingId::checked(first.recording_id.clone()),
-        segments: first.segment..=last.segment,
-        context: first.context.into(),
-        // Validation refuses a file with no backends.
-        origin: if first.backends.iter().all(|b| b.name == SIMULATED) {
-            Origin::Simulated
-        } else {
-            Origin::Hardware
-        },
-        stop: last.stop.into(),
-        samples: samples().count(),
-        starts_at: Duration::from_nanos(starts_at),
-        span: Duration::from_nanos(last_end(last).saturating_sub(starts_at)),
-        polls,
-        slowest,
-        backends,
-        gpus,
-        retention: last.retention.map(Into::into),
+
+    /// The summary of every segment added, if there was one.
+    pub fn finish(self) -> Option<Summary> {
+        self.0.map(Partial::finish)
     }
 }
 
-#[derive(Clone, Default)]
+/// A summary under way, from its first segment on.
+#[derive(Debug)]
+pub(super) struct Partial {
+    first: Summary,
+    observed: bool,
+    /// When its first segment ended, for one with no samples.
+    first_end: u64,
+    tallies: Vec<[Tally; 3]>,
+    slowest: Option<(String, u64)>,
+    first_start: Option<u64>,
+    last_start: Option<u64>,
+    starts: u64,
+    longest_gap: u64,
+    last_end: u64,
+}
+
+impl Partial {
+    /// Begin with the first segment held, which says what discovery found.
+    pub(super) fn new(first: &v1::Timed) -> Self {
+        let observed = first.context == v1::Context::Observed;
+        let mut partial = Self {
+            first: Summary {
+                schema: first.recording_schema,
+                recording_id: RecordingId::checked(first.recording_id.clone()),
+                segments: first.segment..=first.segment,
+                context: first.context.into(),
+                // Validation refuses a file with no backends.
+                origin: if first.backends.iter().all(|b| b.name == SIMULATED) {
+                    Origin::Simulated
+                } else {
+                    Origin::Hardware
+                },
+                stop: first.stop.into(),
+                samples: 0,
+                starts_at: Duration::ZERO,
+                span: Duration::ZERO,
+                polls: None,
+                slowest: None,
+                backends: Vec::new(),
+                gpus: Vec::new(),
+                retention: first.retention.map(Into::into),
+            },
+            observed,
+            first_end: last_end(first),
+            tallies: Vec::new(),
+            slowest: None,
+            first_start: None,
+            last_start: None,
+            starts: 0,
+            longest_gap: 0,
+            last_end: 0,
+        };
+        for backend in &first.backends {
+            // An inherited call was made in segment 1, not in what's held here.
+            if observed {
+                partial.call(format!("{} initialization", backend.name), backend.initialization.duration_ns);
+                if let Some(d) = &backend.discovery {
+                    partial.call(format!("{} discovery", backend.name), d.duration_ns);
+                }
+            }
+            partial.first.backends.push(BackendSummary {
+                name: backend.name.clone(),
+                initialization: backend.initialization.value.map_err(RuntimeFailure::describe),
+                discovery: backend.discovery.as_ref().map(|d| d.value.map_err(RuntimeFailure::describe)),
+                rediscoveries: Vec::new(),
+            });
+            for card in &backend.devices {
+                let info = &card.info.value;
+                let n = partial.first.gpus.len() + 1;
+                if observed {
+                    partial.call(format!("GPU {n} info"), card.info.duration_ns);
+                    partial.call(format!("GPU {n} capabilities"), card.capabilities.duration_ns);
+                }
+                partial.first.gpus.push(GpuSummary {
+                    id: info.id.clone(),
+                    backend: backend.name.clone(),
+                    vendor: info.vendor,
+                    name: info.name.clone(),
+                    architecture: info.architecture.clone(),
+                    driver_version: info.driver_version.clone(),
+                    vbios_version: info.vbios_version.clone(),
+                    capabilities: card.capabilities.value.as_ref().map(|_| ()).map_err(|f| f.describe()),
+                    reads: Vec::new(),
+                });
+            }
+        }
+        partial.tallies =
+            vec![[Tally::default(), Tally::default(), Tally::default()]; partial.first.gpus.len()];
+        partial
+    }
+
+    /// A call that took `ns`. Of calls equally slow, the later one is named.
+    fn call(&mut self, call: String, ns: u64) {
+        if self.slowest.as_ref().is_none_or(|(_, slowest)| ns >= *slowest) {
+            self.slowest = Some((call, ns));
+        }
+    }
+
+    /// Add the next segment, in order: the first, then each one after it.
+    pub(super) fn add(&mut self, doc: &v1::Timed) {
+        self.first.segments = *self.first.segments.start()..=doc.segment;
+        self.first.stop = doc.stop.into();
+        self.first.retention = doc.retention.map(Into::into);
+        for poll in &doc.samples {
+            self.first.samples += 1;
+            for retry in &poll.rediscoveries {
+                // Validation names a backend that discovered, so it's summarised.
+                let Some(backend) = self.first.backends.iter_mut().find(|b| b.name == retry.backend) else {
+                    continue;
+                };
+                let d = &retry.discovery;
+                backend.rediscoveries.push(d.value.as_ref().map(Vec::len).map_err(|f| f.describe()));
+                self.call(format!("{} discovery run again", retry.backend), d.duration_ns);
+                for card in &retry.refreshed {
+                    self.call(format!("{} refreshed GPU info", retry.backend), card.info.duration_ns);
+                    self.call(
+                        format!("{} refreshed GPU capabilities", retry.backend),
+                        card.capabilities.duration_ns,
+                    );
+                }
+            }
+            for reading in &poll.readings {
+                let Some(n) = self.first.gpus.iter().position(|g| g.id == reading.id) else { continue };
+                let tally = &mut self.tallies[n];
+                tally[0].add(&reading.telemetry.value);
+                tally[1].add(&reading.tuning_state.value);
+                tally[2].add(&reading.fan_targets.value);
+                let label = |op: &str| format!("GPU {} {op}", n + 1);
+                self.call(label("telemetry"), reading.telemetry.duration_ns);
+                self.call(label("tuning state"), reading.tuning_state.duration_ns);
+                self.call(label("fan targets"), reading.fan_targets.duration_ns);
+            }
+            // Validation put every call after the one before it, within a segment and across a
+            // sequence, so this difference can't underflow.
+            if let Some(start) = poll_start(poll) {
+                if let Some(last) = self.last_start {
+                    self.longest_gap = self.longest_gap.max(start - last);
+                }
+                self.first_start.get_or_insert(start);
+                self.last_start = Some(start);
+                self.starts += 1;
+            }
+        }
+        self.last_end = last_end(doc);
+    }
+
+    pub(super) fn finish(self) -> Summary {
+        let mut summary = self.first;
+        for (gpu, tally) in summary.gpus.iter_mut().zip(self.tallies) {
+            gpu.reads = ["telemetry", "tuning state", "fan targets"]
+                .into_iter()
+                .zip(tally)
+                .map(|(operation, t)| t.summary(operation))
+                .collect();
+        }
+        if let (Some(first), Some(last), true) = (self.first_start, self.last_start, self.starts >= 2) {
+            summary.polls = Some(Polls {
+                mean: Duration::from_nanos((last - first) / (self.starts - 1)),
+                longest: Duration::from_nanos(self.longest_gap),
+            });
+        }
+        summary.slowest =
+            self.slowest.map(|(call, ns)| SlowCall { call, duration: Duration::from_nanos(ns) });
+        let starts_at = if self.observed { 0 } else { self.first_start.unwrap_or(self.first_end) };
+        summary.starts_at = Duration::from_nanos(starts_at);
+        summary.span = Duration::from_nanos(self.last_end.saturating_sub(starts_at));
+        summary
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub(super) struct Tally {
     ok: usize,
     failures: Vec<(Failure, usize)>,

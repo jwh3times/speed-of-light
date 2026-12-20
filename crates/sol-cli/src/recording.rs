@@ -1,7 +1,8 @@
 //! `sol recording`: check a recording before sharing it, or before trusting one.
 use anyhow::{Context as _, Result, anyhow, ensure};
 use sol_core::recording::{
-    Context, Origin, ReadSummary, Recording, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, Stop, Summary,
+    Context, Origin, ReadSummary, Recording, Retention, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, Stop,
+    Summarizer, Summary,
 };
 use std::{
     fmt::Write,
@@ -66,16 +67,30 @@ pub fn run(command: Command) -> Result<()> {
     Ok(())
 }
 
-/// One segment on its own, or several checked as consecutive segments of one recording.
+/// One segment on its own, or several checked as consecutive segments of one recording. A
+/// long run of segments is read twice, holding one at a time: each is checked and its link
+/// kept, then the links are checked together, and the segments are read again in order to
+/// summarise them.
 fn summary(files: &[PathBuf]) -> Result<Summary> {
     if let [file] = files {
         return Ok(read(file)?.summary());
     }
-    let segments = files.iter().map(|f| Ok((f.display().to_string(), read(f)?))).collect::<Result<_>>()?;
-    let sequence = Sequence::new(segments).map_err(|invalid| {
+    let links =
+        files.iter().map(|f| Ok((f.display().to_string(), read(f)?.link()))).collect::<Result<Vec<_>>>()?;
+    let order = Sequence::order(links.clone()).map_err(|invalid| {
         listing("these files aren't one recording's consecutive segments:", &invalid.problems)
     })?;
-    Ok(sequence.summary())
+    let mut summarizer = Summarizer::default();
+    for i in order {
+        let segment = read(&files[i])?;
+        ensure!(
+            segment.link().sha256() == links[i].1.sha256(),
+            "{} changed while it was being checked",
+            files[i].display()
+        );
+        summarizer.add(&segment);
+    }
+    summarizer.finish().ok_or_else(|| anyhow!("there are no segments to check"))
 }
 
 /// An error that lists each problem under its heading.
@@ -123,11 +138,19 @@ fn samples(n: usize) -> String {
 /// What a recording that isn't whole leaves out, so a part is never taken for the whole run.
 fn part(s: &Summary) -> String {
     let mut missing = Vec::new();
-    match *s.segments.start() {
-        1 => {}
-        2 => missing.push("segment 1 isn't here".to_owned()),
-        3 => missing.push("segments 1 and 2 aren't here".to_owned()),
-        n => missing.push(format!("segments 1 to {} aren't here", n - 1)),
+    let earlier = match *s.segments.start() {
+        1 => None,
+        2 => Some(("segment 1".to_owned(), "isn't", "was")),
+        3 => Some(("segments 1 and 2".to_owned(), "aren't", "were")),
+        n => Some((format!("segments 1 to {}", n - 1), "aren't", "were")),
+    };
+    if let Some((earlier, isnt, was)) = earlier {
+        missing.push(match &s.retention {
+            Some(r) if s.discarded_prefix() => {
+                format!("{earlier} {was} discarded by rolling retention, to stay within {}", budget(r))
+            }
+            _ => format!("{earlier} {isnt} here"),
+        });
     }
     if s.stop == Stop::Rotated {
         missing.push(format!(
@@ -136,6 +159,17 @@ fn part(s: &Summary) -> String {
         ));
     }
     format!("This is part of a recording, not all of it: {}.", missing.join(", and "))
+}
+
+/// A storage budget as given to `sol record --max-storage-mib`.
+fn budget(r: &Retention) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let bytes = r.max_storage_bytes;
+    if bytes % MIB == 0 {
+        format!("a {} MiB storage budget", bytes / MIB)
+    } else {
+        format!("a storage budget of {bytes} bytes")
+    }
 }
 
 fn stop(stop: Stop) -> String {
@@ -178,6 +212,14 @@ fn inspect(s: &Summary) -> String {
     let _ = writeln!(out, "Segments: {}{whole}", numbers(s));
     if !s.whole() {
         let _ = writeln!(out, "{}", part(s));
+    }
+    if let Some(r) = &s.retention {
+        let oldest = match r.discarded {
+            0 => "none of its segments discarded yet".to_owned(),
+            1 => "its oldest segment discarded".to_owned(),
+            n => format!("its {n} oldest segments discarded"),
+        };
+        let _ = writeln!(out, "Rolling retention: kept within {}, with {oldest}", budget(r));
     }
     let _ = write!(out, "Samples: {} over {}", s.samples, duration(s.span));
     if s.starts_at > Duration::ZERO {
