@@ -4,15 +4,17 @@
 
 mod capture;
 mod file;
+mod id;
 pub mod replay;
 mod timed;
 mod v1;
 
 pub use file::{
-    BackendScript, BackendSummary, Context, GpuSummary, Invalid, Origin, Polls, ReadSummary, Recording,
-    SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, SlowCall, Stop, Summary,
+    BackendScript, BackendSummary, Context, GpuSummary, Invalid, Link, Origin, Polls, ReadSummary, Recording,
+    SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, SlowCall, Stop, Summarizer, Summary,
 };
-pub use timed::TimedCapture;
+pub use id::RecordingId;
+pub use timed::{Due, Retention, TimedCapture};
 
 /// The backend labels `sol record` writes. A recording naming any other backend is rejected,
 /// since a free-form label could carry a hostname or a path.

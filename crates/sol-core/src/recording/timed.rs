@@ -1,7 +1,7 @@
 //! Read-only observations for timed capture. Runtime handles stay out of the wire types.
 
 use super::{
-    Stop,
+    RecordingId, Stop,
     capture::redact,
     v1::{
         self, Card, Checksum, Context, Failure, Header, Observation, Poll, Reading, Rediscovery, Runtime,
@@ -12,7 +12,6 @@ use crate::{Backend, BackendError, DeviceId, DeviceInfo, GpuDevice};
 use serde::Serialize;
 use std::{
     fmt,
-    hash::{BuildHasher, RandomState},
     io::{self, Write},
     time::{Duration, Instant},
 };
@@ -93,6 +92,37 @@ struct Unsampled {
 /// many segments as the samples need. Every segment shares one recording identifier and one
 /// timeline, and carries discovery so it can be read on its own.
 ///
+/// A capture that keeps to a storage budget by discarding its oldest segments, as each segment
+/// records it: the budget, and how many of the oldest segments were discarded when it began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retention {
+    pub max_storage_bytes: u64,
+    pub discarded: u32,
+}
+
+impl From<Retention> for v1::Retention {
+    fn from(Retention { max_storage_bytes, discarded }: Retention) -> Self {
+        Self { max_storage_bytes, discarded }
+    }
+}
+
+impl From<v1::Retention> for Retention {
+    fn from(v1::Retention { max_storage_bytes, discarded }: v1::Retention) -> Self {
+        Self { max_storage_bytes, discarded }
+    }
+}
+
+/// What a capture's schedule says at each poll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// Take a sample.
+    Sample,
+    /// Capture ran for as long as it was asked to.
+    Complete,
+    /// Capture was asked to stop before then, as by Ctrl+C.
+    Interrupted,
+}
+
 /// A GPU stays in every sample once discovered. When a reading finds it lost, discovery runs
 /// again on its backend, at the first poll 2, 4, 8 and 16 seconds and then every 30 seconds after
 /// the last try, until no GPU of that backend is lost; each new loss starts it again from 2
@@ -101,7 +131,7 @@ struct Unsampled {
 /// found when it began.
 pub struct TimedCapture {
     clock: Clock,
-    recording_id: String,
+    recording_id: RecordingId,
     backends: Vec<Runtime>,
     opened: Vec<Opened>,
     /// Each discovered GPU, in discovery order.
@@ -112,6 +142,7 @@ pub struct TimedCapture {
     previous_sha256: Option<String>,
     /// A sample that didn't fit in the last segment, which opens the next one.
     pending: Option<Poll>,
+    retention: Option<Retention>,
 }
 
 impl fmt::Debug for TimedCapture {
@@ -139,7 +170,7 @@ impl TimedCapture {
     pub fn with_clock(now: impl Fn() -> Duration + Send + 'static) -> Self {
         Self {
             clock: Box::new(now),
-            recording_id: format!("rec:{:016x}", RandomState::new().hash_one(())),
+            recording_id: RecordingId::new(),
             backends: Vec::new(),
             opened: Vec::new(),
             gpus: Vec::new(),
@@ -147,6 +178,7 @@ impl TimedCapture {
             written: 0,
             previous_sha256: None,
             pending: None,
+            retention: None,
         }
     }
 
@@ -288,43 +320,54 @@ impl TimedCapture {
     }
 
     /// Encode the next schema-1 segment, at most `limit` bytes, sealed with its checksum. The
-    /// caller schedules each poll and owns publication. A sample that would take the segment
-    /// past `limit` is kept for the next one, and the segment ends [`Stop::Rotated`]; one that
-    /// wouldn't fit even the next segment empty ends capture with [`Stop::SizeLimit`].
+    /// caller schedules each poll and owns publication: `poll` says whether a sample is due, or
+    /// that capture is over, as asked ([`Due::Complete`]) or stopped early
+    /// ([`Due::Interrupted`]). A sample
+    /// that would take the segment past `limit` is kept for the next one, and the segment ends
+    /// [`Stop::Rotated`]; one that wouldn't fit even the next segment empty ends capture with
+    /// [`Stop::SizeLimit`].
     pub fn write_segment(
         &mut self,
         out: &mut impl Write,
         limit: usize,
-        mut poll: impl FnMut() -> bool,
+        mut poll: impl FnMut() -> Due,
     ) -> io::Result<Stop> {
         let header = self.header();
         let segment = header.segment;
         let head = head(&header)?;
         let mut checksum = Checksum::new(&header)?;
-        let unpadded = |stop| Ok::<_, io::Error>(trailer(stop, &"0".repeat(64))?.len());
-        if head.len() + unpadded(v1::Stop::SizeLimit)? > limit {
+        // Room for the segment's ending, however it ends.
+        let mut ending = 0;
+        for stop in [v1::Stop::Complete, v1::Stop::Interrupted, v1::Stop::Rotated, v1::Stop::SizeLimit] {
+            ending = ending.max(trailer(stop, &"0".repeat(64))?.len());
+        }
+        if head.len() + ending > limit {
             return Err(io::Error::other("discovery exceeds the recording size limit"));
         }
-        // A segment with samples ends complete or rotated, and `complete` is the longer.
-        let mut remaining = limit - head.len() - unpadded(v1::Stop::Complete)?;
+        let mut remaining = limit - head.len() - ending;
         // The most one sample may take to open the next segment, whose header is longer by its
         // link and perhaps a digit. A sample that can't is never carried over to be lost there.
         let zeros = "0".repeat(64);
+        // By then, every segment before it may have been discarded.
         let next = Header {
             segment: segment.saturating_add(1),
             previous_sha256: Some(&zeros),
             context: Context::Inherited,
+            retention: header.retention.map(|r| v1::Retention { discarded: segment, ..r }),
             ..self.header()
         };
-        let alone = limit.saturating_sub(self::head(&next)?.len() + unpadded(v1::Stop::Complete)?);
+        let alone = limit.saturating_sub(self::head(&next)?.len() + ending);
         out.write_all(head.as_bytes())?;
         let mut separator = "\n    ";
         let mut samples = 0;
         let stop = loop {
             let frame = match self.pending.take() {
                 Some(frame) => frame,
-                None if poll() => self.frame(),
-                None => break v1::Stop::Complete,
+                None => match poll() {
+                    Due::Sample => self.frame(),
+                    Due::Complete => break v1::Stop::Complete,
+                    Due::Interrupted => break v1::Stop::Interrupted,
+                },
             };
             let text = sample_text(&frame)?;
             let needed = separator.len() + text.len();
@@ -354,12 +397,22 @@ impl TimedCapture {
         let segment = self.written + 1;
         Header {
             recording_schema: v1::SCHEMA,
-            recording_id: &self.recording_id,
+            recording_id: self.recording_id.as_str(),
             segment,
             previous_sha256: self.previous_sha256.as_deref(),
             context: if segment == 1 { Context::Observed } else { Context::Inherited },
+            retention: self.retention.map(Into::into),
             backends: &self.backends,
         }
+    }
+
+    /// Keep to a storage budget from the next segment on, having discarded the oldest
+    /// segments as `retention` says. The caller does the discarding, before each segment.
+    /// Set it before segment 1 and keep the same budget: each segment keeps room for the next
+    /// one's header as it is then, so a budget turned on or changed later can make a sample
+    /// carried over too large for the segment it was kept for.
+    pub fn set_retention(&mut self, retention: Option<Retention>) {
+        self.retention = retention;
     }
 }
 
@@ -413,7 +466,7 @@ mod tests {
     }
 
     /// Hold a sample whose size is known, and return the length of the next segment holding
-    /// only it and ending `complete`.
+    /// only it and ending `interrupted`, the longest ending, for which a segment keeps room.
     fn exactly_one(capture: &mut TimedCapture) -> usize {
         let frame = capture.frame();
         let text = sample_text(&frame).unwrap();
@@ -422,7 +475,7 @@ mod tests {
         head(&capture.header()).unwrap().len()
             + "\n    ".len()
             + text.len()
-            + trailer(v1::Stop::Complete, &zeros).unwrap().len()
+            + trailer(v1::Stop::Interrupted, &zeros).unwrap().len()
     }
 
     #[test]
@@ -430,8 +483,8 @@ mod tests {
         let mut capture = opened();
         let limit = exactly_one(&mut capture);
         let mut bytes = Vec::new();
-        let stop = capture.write_segment(&mut bytes, limit, || false).unwrap();
-        assert_eq!(stop, Stop::Complete);
+        let stop = capture.write_segment(&mut bytes, limit, || Due::Interrupted).unwrap();
+        assert_eq!(stop, Stop::Interrupted);
         assert_eq!(bytes.len(), limit);
     }
 
@@ -442,7 +495,7 @@ mod tests {
         for segment in 1..=2 {
             let limit = exactly_one(&mut capture) - 1;
             let mut bytes = Vec::new();
-            let stop = capture.write_segment(&mut bytes, limit, || false).unwrap();
+            let stop = capture.write_segment(&mut bytes, limit, || Due::Complete).unwrap();
             assert_eq!(stop, Stop::SizeLimit, "segment {segment}");
             assert!(bytes.len() <= limit, "segment {segment}: {} bytes over {limit}", bytes.len());
         }
@@ -457,7 +510,7 @@ mod tests {
         let stop = capture
             .write_segment(&mut bytes, limit, || {
                 polls += 1;
-                polls == 1
+                if polls == 1 { Due::Sample } else { Due::Complete }
             })
             .unwrap();
         (capture, stop, bytes)
@@ -478,18 +531,53 @@ mod tests {
         assert_eq!(stop, Stop::Rotated);
         let mut bytes = Vec::new();
         let limit = exactly_one_after_pending(&capture) + 200;
-        assert_eq!(capture.write_segment(&mut bytes, limit, || false).unwrap(), Stop::Complete);
+        assert_eq!(capture.write_segment(&mut bytes, limit, || Due::Complete).unwrap(), Stop::Complete);
         let summary = super::super::Recording::from_json(&bytes).unwrap().summary();
         assert_eq!((summary.segments, summary.samples), (2..=2, 1));
     }
 
-    /// The length of the next segment holding only the sample already carried over.
+    #[test]
+    fn a_sample_carried_over_fits_the_next_segment_whatever_retention_has_discarded_by_then() {
+        // At segment 10, having discarded none, a sample carried over must still fit segment 11
+        // once the caller has discarded all 10 before it, whose count is a digit longer.
+        let budget = Retention { max_storage_bytes: 1 << 20, discarded: 0 };
+        let mut rotated = 0;
+        for spare in 0..120 {
+            let mut capture = opened();
+            capture.written = 9;
+            capture.previous_sha256 = Some("0".repeat(64));
+            capture.set_retention(Some(budget));
+            let limit = exactly_one(&mut capture) + spare;
+            let mut bytes = Vec::new();
+            let mut polls = 0;
+            let stop = capture
+                .write_segment(&mut bytes, limit, || {
+                    polls += 1;
+                    if polls == 1 { Due::Sample } else { Due::Complete }
+                })
+                .unwrap();
+            if stop != Stop::Rotated {
+                continue;
+            }
+            rotated += 1;
+            capture.set_retention(Some(Retention { discarded: 10, ..budget }));
+            let mut bytes = Vec::new();
+            let stop = capture.write_segment(&mut bytes, limit, || Due::Complete).unwrap();
+            assert_eq!(stop, Stop::Complete, "{spare} bytes spare: the sample carried over is lost");
+            let summary = super::super::Recording::from_json(&bytes).unwrap().summary();
+            assert_eq!((summary.segments, summary.samples), (11..=11, 1), "{spare} bytes spare");
+        }
+        assert!(rotated > 0, "no limit tried made segment 10 rotate");
+    }
+
+    /// The length of the next segment holding only the sample already carried over, and
+    /// ending `interrupted`.
     fn exactly_one_after_pending(capture: &TimedCapture) -> usize {
         let text = sample_text(capture.pending.as_ref().unwrap()).unwrap();
         let zeros = "0".repeat(64);
         head(&capture.header()).unwrap().len()
             + "\n    ".len()
             + text.len()
-            + trailer(v1::Stop::Complete, &zeros).unwrap().len()
+            + trailer(v1::Stop::Interrupted, &zeros).unwrap().len()
     }
 }

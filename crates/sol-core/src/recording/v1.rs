@@ -34,6 +34,9 @@ pub(super) struct Timed {
     pub previous_sha256: Option<String>,
     /// Whether `backends` was observed in this segment or copied from segment 1.
     pub context: Context,
+    /// Present when capture kept to a storage budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention: Option<Retention>,
     pub backends: Vec<Runtime>,
     pub samples: Vec<Poll>,
     pub stop: Stop,
@@ -48,6 +51,7 @@ impl Timed {
             segment: self.segment,
             previous_sha256: self.previous_sha256.as_deref(),
             context: self.context,
+            retention: self.retention,
             backends: &self.backends,
         }
     }
@@ -61,7 +65,18 @@ pub(super) struct Header<'a> {
     pub segment: u32,
     pub previous_sha256: Option<&'a str>,
     pub context: Context,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retention: Option<Retention>,
     pub backends: &'a [Runtime],
+}
+
+/// Rolling retention, as of when a segment began: the storage budget the capture keeps to, and
+/// how many of its oldest segments it had discarded to stay within it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Retention {
+    pub max_storage_bytes: u64,
+    pub discarded: u32,
 }
 
 /// Segment 1 observes discovery. Each later segment carries a copy, so it can be read and
@@ -125,6 +140,8 @@ pub(super) struct Reading {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Stop {
     Complete,
+    /// Capture was asked to stop early, as by Ctrl+C.
+    Interrupted,
     /// The next sample didn't fit, so it opens the next segment.
     Rotated,
     /// A sample wouldn't fit even an empty segment, so capture couldn't go on.

@@ -162,20 +162,17 @@ fn rotation_never_replaces_a_later_segment_that_already_exists() {
     assert!(!out.exists());
     assert_eq!(dir.path().read_dir().unwrap().count(), 1, "no temporary file is left");
 
-    // A later one taken is found at rotation: capture stops, and the segments before it stay.
+    // So is any later one, as rolling retention leaves far past the second: else capture would
+    // stop on reaching it, losing the segment it was writing.
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("capture.json");
-    let later = dir.path().join("capture.3.json");
+    let later = dir.path().join("capture.38.json");
     fs::write(&later, "keep").unwrap();
     let (code, stderr) = rotating(&out);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("publishing") && stderr.contains("capture.3.json"), "{stderr}");
-    assert!(stderr.contains("the segments before it are kept"), "{stderr}");
+    assert!(stderr.contains("capture.38.json already exists"), "{stderr}");
     assert_eq!(fs::read_to_string(&later).unwrap(), "keep");
-    for kept in [&out, &dir.path().join("capture.2.json")] {
-        sol_core::recording::Recording::from_json(&fs::read(kept).unwrap()).unwrap();
-    }
-    assert_eq!(dir.path().read_dir().unwrap().count(), 3, "no temporary file is left");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1, "nothing is written");
 }
 
 #[test]

@@ -7,7 +7,7 @@ use machine::Machine;
 use sol_core::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceId, DeviceInfo, DeviceResult,
     GpuDevice, MhzOffset, Milliwatts, Percent, Telemetry, TuningState, Vendor,
-    recording::{Origin, Recording, SEGMENT_LIMIT, Stop, TimedCapture},
+    recording::{Due, Origin, Recording, SEGMENT_LIMIT, Stop, TimedCapture},
     sim::{SimBackend, SimConfig, SimulatedGpu},
 };
 
@@ -23,7 +23,7 @@ fn capture_from(label: &'static str, backend: Box<dyn Backend>, samples: usize) 
     let mut left = samples;
     let stop = capture
         .write_segment(&mut out, SEGMENT_LIMIT, || {
-            let due = left > 0;
+            let due = if left > 0 { Due::Sample } else { Due::Complete };
             left = left.saturating_sub(1);
             due
         })

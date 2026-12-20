@@ -11,7 +11,7 @@
 //! makes it on the GPU after a sample, as another tool would, and the recording holds only what
 //! the reads showed afterwards. A test that needs the write adds it as a synthetic response.
 
-use sol_core::recording::{SIMULATED, Stop, TimedCapture};
+use sol_core::recording::{Due, SIMULATED, Stop, TimedCapture};
 use sol_core::sim::{SimBackend, SimConfig, SimulatedGpu};
 use sol_core::{DeviceResult, GpuDevice, Milliwatts, Percent};
 use std::error::Error;
@@ -83,11 +83,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut failed = None;
     let stop = capture.write_segment(&mut file, FIXTURE_LIMIT, || {
         if taken == scenario.samples || failed.is_some() {
-            return false;
+            return Due::Complete;
         }
         if let Err(e) = (scenario.before)(&mut gpu, taken) {
             failed = Some(e);
-            return false;
+            return Due::Complete;
         }
         if taken > 0 {
             std::thread::sleep(INTERVAL);
@@ -95,7 +95,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         // The first step starts the simulator's clock, and its fans at the firmware's duty.
         gpu.step(if taken == 0 { Duration::ZERO } else { INTERVAL });
         taken += 1;
-        true
+        Due::Sample
     })?;
     if let Some(e) = failed {
         return Err(format!("{out} is incomplete: the scenario's write failed: {e}").into());

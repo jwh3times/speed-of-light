@@ -187,20 +187,31 @@ a virtual clock from the recorded starts and durations
 
 `sol record` opens the same runtimes as the service. `TimedCapture` in `sol-core` measures
 initialisation separately from discovery and gives each GPU a recording-local identity.
-The CLI schedules polls, and `TimedCapture::write_segment` writes complete samples into one
+The CLI schedules polls, answering each with `Due::Sample`, `Due::Complete` or
+`Due::Interrupted`, and `TimedCapture::write_segment` writes complete samples into one
 segment at a time, at most 32 MiB each. A sample that doesn't fit is kept for the next segment,
 and the segment ends `rotated`; one that wouldn't fit the next segment either stops capture with
-`size_limit`. The CLI writes each segment to a temporary file in the destination directory and
-publishes it, without replacing anything, as `x.json`, `x.2.json` and so on. A segment has a
-`recording_id` shared by the whole capture, its `segment` number, the `previous_sha256` of the
-segment before it, and `backends`, observed in segment 1 and copied into each later segment with
-`context` marked `inherited`. Then come the `samples` array, a `stop` reason and a `sha256`
-checksum. Each sample is one poll: its `readings` of every GPU discovered, and any
-`rediscoveries` run at that poll. Timings in every segment run from the capture's one origin,
-on the clock `TimedCapture` is given (`with_clock`; a monotonic one by default). The checksum
-covers the segment's compact JSON without that field, so it survives reformatting. The writer and
-`recording::Recording`, the reader, share the wire types in `v1` and compute the checksum in the
-same way.
+`size_limit`. A capture asked to stop early (`sol record` at Ctrl+C or Ctrl+Break) ends its
+segment `interrupted`, which nothing may follow. Every segment keeps room for its longest
+ending, so one that ends early never passes its limit. `sol record` samples for `--duration`
+seconds, or with `--continuous` until it is stopped. It writes each segment to a temporary file in
+the destination directory and publishes it, without replacing anything, as `x.json`, `x.2.json`
+and so on, and refuses to start while any file is named as one of the recording's segments. With
+`--max-storage-mib`, a storage budget that must hold two full segments, it deletes this capture's
+oldest completed segments before each new one until the rest and one full segment fit, and
+`TimedCapture::set_retention` records the budget and how many segments were discarded in that
+segment's header. A failed write, publish or delete is reported as a storage failure, apart from
+a capture failure, and keeps the completed segments. The CLI reaches the files through a
+`Storage` trait, so its loop is tested over memory. A segment has a `recording_id` shared by the
+whole capture (`RecordingId`, drawn afresh for each one), its `segment` number, the
+`previous_sha256` of the segment before it, `retention` when capture keeps to a storage budget,
+and `backends`, observed in segment 1 and copied into each later segment with `context` marked
+`inherited`. Then come the `samples` array, a `stop` reason and a `sha256` checksum. Each sample
+is one poll: its `readings` of every GPU discovered, and any `rediscoveries` run at that poll.
+Timings in every segment run from the capture's one origin, on the clock `TimedCapture` is given
+(`with_clock`; a monotonic one by default). The checksum covers the segment's compact JSON
+without that field, so it survives reformatting. The writer and `recording::Recording`, the
+reader, share the wire types in `v1` and compute the checksum in the same way.
 
 A GPU stays in every sample once discovered, its reads recording `lost` while it is gone. A loss
 starts a backoff on its backend: discovery runs again at the first poll 2, 4, 8 and 16 s and then
@@ -211,22 +222,36 @@ old pseudonym, with its info and capabilities read again (`refreshed`). A GPU it
 the backend opened is recorded the same way, under a pseudonym of its own, but never sampled.
 
 `Recording::from_json` treats the file as untrusted. It checks the size and schema before
-parsing everything, and refuses a form an earlier release wrote, then the checksum, what the
-segment says about its place, references, timings, and the redaction allowlists `TimedCapture`
-applies. A discovery run again must name a backend that discovered, list each GPU once, list only
-its own backend's GPUs or ones it reads again, and read again only what it lists, never a GPU
-another backend found; what it reads again passes the same redaction checks. Problems name a line
-and column, a sample or a GPU (one read again as `sample k, refreshed GPU j`), never the file's
-text. `recording::Sequence` checks several segments
-as one recording: one identifier and one discovery, consecutive numbers, each following one
-that rotated, linked to its checksum and starting after it ended. `Summary::whole` says whether
-it holds the whole run. `Recording::scripts` and `Sequence::scripts` turn either into a replay
-`Script` per backend that discovered; a later segment's inherited discovery and capabilities are
-replayed only as context. Each discovery run again replays as a discovery call listing its GPUs,
-followed by the capabilities read again, and a GPU it lists first joins the script; replayed info
-stays as first discovered. `sol recording inspect` and `validate` print a `Summary` or its
-problems, for one segment or several; the summary counts each backend's runs of discovery again
-and how many failed. The single-GPU `Snapshot` reader only accepts the single
+parsing everything, and refuses a form a release before v0.19 wrote (`retention` and
+`interrupted` are optional additions, so a v0.19 segment still validates), then the checksum,
+what the segment says about its place, references, timings, and the redaction allowlists
+`TimedCapture` applies. A segment's `retention` must name a budget above zero, and say no more
+segments were discarded than came before it. A discovery run again must name a backend that
+discovered, list each GPU once, list only its own backend's GPUs or ones it reads again, and read
+again only what it lists, never a GPU another backend found; what it reads again passes the same
+redaction checks. Problems name a line and column, a sample or a GPU (one read again as
+`sample k, refreshed GPU j`), never the file's text.
+
+`recording::Sequence` checks several segments as one recording: one identifier and one
+discovery, consecutive numbers, each following one that rotated, linked to its checksum and
+starting after it ended, and, under rolling retention, the same budget in every segment and a
+discard count that never goes back. `Summary::whole` says whether it holds the whole run, and
+`Summary::discarded_prefix` whether the segments missing before the first one held were discarded
+by rolling retention, as the last one held says, rather than simply not given. A `Sequence` holds
+every segment. For a long run, `Recording::link` keeps what a segment says about its place
+without its samples, `Sequence::order` checks the links together, with the same problems, and
+returns the segment order, and a `Summarizer` summarises the segments added one at a time in that
+order, keeping counts rather than samples. `Recording::scripts` and `Sequence::scripts` turn a
+segment or a sequence into a replay `Script` per backend that discovered; a later segment's
+inherited discovery and capabilities are replayed only as context. Each discovery run again
+replays as a discovery call listing its GPUs, followed by the capabilities read again, and a GPU
+it lists first joins the script; replayed info stays as first discovered. `sol recording
+inspect` and `validate` print a `Summary` or its problems, for one segment or several; the
+summary counts each backend's runs of discovery again and how many failed, and `inspect` prints
+the storage budget and how many segments it discarded.
+Given several files, they read them twice, holding one at a time: each is checked for its link,
+then they are read again in order to be summarised, and a file that changed between the reads is
+refused. The single-GPU `Snapshot` reader only accepts the single
 observation format above.
 
 ## Why Rust
