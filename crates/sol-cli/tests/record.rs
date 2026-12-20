@@ -90,9 +90,20 @@ fn late_destination_wins_the_publication_race() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     fs::File::create_new(&path).unwrap();
-    assert!(!child.wait().unwrap().success());
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
     assert_eq!(fs::metadata(&path).unwrap().len(), 0);
-    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    // The finished segment stays, whole, as its partial file, and the error says so.
+    let partial = dir.path().join("recording.json.partial");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    let doc: serde_json::Value = serde_json::from_slice(&fs::read(&partial).unwrap()).unwrap();
+    assert_eq!(doc["stop"], "complete");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("storage failed while publishing"), "{err}");
+    assert!(
+        err.contains("was finished, and is kept whole as") && err.contains("sol recording validate"),
+        "{err}"
+    );
 }
 
 /// The segments `sol record` wrote for `first`, a `.json` file, in order: it, then `.2`,

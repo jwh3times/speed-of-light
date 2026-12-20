@@ -42,6 +42,7 @@ fn segments(gpus: Vec<SimulatedGpu>, samples: usize, limit: usize) -> Vec<String
             Stop::Rotated => {}
             Stop::Complete | Stop::Interrupted => return out,
             Stop::SizeLimit => panic!("a sample didn't fit an empty segment"),
+            Stop::Recovered => panic!("the writer never ends a segment recovered"),
         }
     }
 }

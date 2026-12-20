@@ -255,6 +255,7 @@ pub fn capture_all(
             Stop::Rotated => {}
             Stop::Complete | Stop::Interrupted => return segments,
             Stop::SizeLimit => panic!("a sample didn't fit a {limit}-byte segment"),
+            Stop::Recovered => panic!("the writer never ends a segment recovered"),
         }
     }
 }

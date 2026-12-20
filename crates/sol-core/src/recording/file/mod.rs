@@ -10,11 +10,13 @@ use crate::{BackendError, Vendor};
 use std::{fmt, ops::RangeInclusive, time::Duration};
 
 mod check;
+mod recover;
 mod script;
 mod sequence;
 mod summary;
 
 use check::*;
+pub use recover::{Recovered, Rest};
 pub use script::BackendScript;
 use script::*;
 pub use sequence::Link;
@@ -36,6 +38,22 @@ const MOST_PROBLEMS: usize = 20;
 /// A timed recording that passed every check.
 #[derive(Debug)]
 pub struct Recording(v1::Timed);
+
+/// Every check a segment must pass, past this many problems counted rather than listed.
+fn problems(doc: &v1::Timed) -> Vec<String> {
+    let mut problems = Vec::new();
+    check_checksum(doc, &mut problems);
+    check_segment(doc, &mut problems);
+    check_references(doc, &mut problems);
+    check_timings(doc, &mut problems);
+    check_privacy(doc, &mut problems);
+    if problems.len() > MOST_PROBLEMS {
+        let more = problems.len() - MOST_PROBLEMS;
+        problems.truncate(MOST_PROBLEMS);
+        problems.push(format!("and {more} more problems"));
+    }
+    problems
+}
 
 /// Why a file is not a recording this build can read. Each problem names where it is (a line
 /// and column, a sample, a GPU) and never repeats text from the file.
@@ -64,6 +82,10 @@ pub enum Stop {
     /// A sample didn't fit, and wouldn't have fitted an empty segment either, so capture
     /// stopped.
     SizeLimit,
+    /// Capture stopped unexpectedly, before it finished this segment, and `sol recording recover`
+    /// copied the complete samples it had written into a new file. The rest of the recording,
+    /// and how it ended, are lost.
+    Recovered,
 }
 
 impl From<v1::Stop> for Stop {
@@ -73,6 +95,7 @@ impl From<v1::Stop> for Stop {
             v1::Stop::Interrupted => Self::Interrupted,
             v1::Stop::Rotated => Self::Rotated,
             v1::Stop::SizeLimit => Self::SizeLimit,
+            v1::Stop::Recovered => Self::Recovered,
         }
     }
 }
@@ -170,17 +193,7 @@ impl Recording {
         }
         let doc: v1::Timed =
             serde_json::from_slice(bytes).map_err(|e| Invalid { problems: vec![json_problem(&e)] })?;
-        let mut problems = Vec::new();
-        check_checksum(&doc, &mut problems);
-        check_segment(&doc, &mut problems);
-        check_references(&doc, &mut problems);
-        check_timings(&doc, &mut problems);
-        check_privacy(&doc, &mut problems);
-        if problems.len() > MOST_PROBLEMS {
-            let more = problems.len() - MOST_PROBLEMS;
-            problems.truncate(MOST_PROBLEMS);
-            problems.push(format!("and {more} more problems"));
-        }
+        let problems = problems(&doc);
         if problems.is_empty() { Ok(Self(doc)) } else { Err(Invalid { problems }) }
     }
 

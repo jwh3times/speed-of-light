@@ -327,3 +327,109 @@ fn rolling_retention_keeps_the_newest_segments_which_validate_as_a_discarded_pre
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Rolling retention: kept within a 1 MiB storage budget"), "{out}");
 }
+
+/// `sol` with these arguments, its exit code, stdout and stderr.
+fn sol_run(args: &[&std::ffi::OsStr]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_sol")).args(args).output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+fn recover(partial: &Path, out: &Path) -> (Option<i32>, String, String) {
+    sol_run(&[
+        "recording".as_ref(),
+        "recover".as_ref(),
+        partial.as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+    ])
+}
+
+#[test]
+fn a_killed_capture_leaves_a_partial_file_whose_samples_recover() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("capture.json");
+    let partial = dir.path().join("capture.json.partial");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sol"))
+        .args(["record", "--simulate", "2", "--continuous", "--interval-ms", "250", "--out"])
+        .arg(&first)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Wait for a few samples to be written, then end it as a crash would: no chance to finish.
+    let started = std::time::Instant::now();
+    loop {
+        let held = fs::read(&partial).ok().and_then(|b| sol_core::recording::Recording::recover(&b).ok());
+        if held.is_some_and(|r| r.samples >= 3) {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 30, "the capture never wrote three samples");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!first.exists(), "a killed capture published its segment");
+    let left = fs::read(&partial).unwrap();
+    assert!(!String::from_utf8_lossy(&left).contains("sim:"), "a raw ID reached the partial file");
+
+    // Capture refuses to start over it, and says how to recover it.
+    let (code, _, err) =
+        sol(&["record", "--simulate", "1", "--duration", "1", "--interval-ms", "250", "--out"], &first);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("capture.json.partial is left from an earlier capture"), "{err}");
+    assert!(err.contains("sol recording recover"), "{err}");
+
+    let recovered = dir.path().join("recovered.json");
+    let (code, out, err) = recover(&partial, &recovered);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("recovered.json: recovered"), "{out}");
+    assert!(out.contains("its end was lost"), "{out}");
+    assert!(out.contains("capture.json.partial is left as it was"), "{out}");
+    assert_eq!(fs::read(&partial).unwrap(), left, "recovery changed the partial file");
+    assert!(!fs::read_to_string(&recovered).unwrap().contains("sim:"));
+
+    let (code, out, err) = sol(&["recording", "validate"], &recovered);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("recovered: capture stopped before finishing this segment"), "{out}");
+    assert!(out.contains("This is part of a recording, not all of it"), "{out}");
+    let (code, out, err) = sol(&["recording", "inspect"], &recovered);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("recovered"), "{out}");
+}
+
+#[test]
+fn recovery_never_replaces_a_file_and_refuses_what_it_cant_recover() {
+    let dir = tempfile::tempdir().unwrap();
+    let finished = recorded(dir.path());
+    let text = fs::read_to_string(&finished).unwrap();
+    // The segment as it stood before its ending was written.
+    let partial = dir.path().join("cut.json.partial");
+    fs::write(&partial, &text[..text.find("\n  ],\n  \"stop\"").unwrap()]).unwrap();
+
+    let taken = dir.path().join("taken.json");
+    fs::write(&taken, "someone else's").unwrap();
+    let (code, _, err) = recover(&partial, &taken);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("taken.json already exists"), "{err}");
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "someone else's");
+
+    let out = dir.path().join("new.json");
+    let (code, stdout, err) = recover(&partial, &out);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(stdout.contains("nothing it wrote was left out"), "{stdout}");
+    let (code, _, err) = recover(&partial, &out);
+    assert_ne!(code, Some(0), "recovered twice into the same file");
+    assert!(err.contains("already exists"), "{err}");
+
+    // A finished segment, and a file that isn't one at all.
+    let (code, _, err) = recover(&finished, &dir.path().join("again.json"));
+    assert_ne!(code, Some(0));
+    assert!(err.contains("was finished"), "{err}");
+    let junk = dir.path().join("junk.partial");
+    fs::write(&junk, "not a recording").unwrap();
+    let (code, _, err) = recover(&junk, &dir.path().join("junk.json"));
+    assert_ne!(code, Some(0));
+    assert!(err.contains("nothing could be recovered from") && err.contains("nothing to recover"), "{err}");
+    assert!(!dir.path().join("junk.json").exists() && !dir.path().join("again.json").exists());
+}

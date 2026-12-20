@@ -146,6 +146,9 @@ pub(super) enum Stop {
     Rotated,
     /// A sample wouldn't fit even an empty segment, so capture couldn't go on.
     SizeLimit,
+    /// Copied from an unfinished segment after capture stopped unexpectedly: the samples
+    /// before the point it stopped, and nothing after.
+    Recovered,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
