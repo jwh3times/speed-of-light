@@ -157,6 +157,36 @@ fn an_observer_that_fails_every_call_changes_no_result() {
 }
 
 #[test]
+fn a_change_the_driver_refuses_is_still_followed_by_its_restore() {
+    let gpu = gpu();
+    gpu.with_faults(|f| f.permission_denied = true);
+    let seen = Arc::default();
+    let mut watcher = Watcher { seen: Arc::clone(&seen), ..Watcher::default() };
+    let (run, before) = selftest_on(&gpu, &mut watcher, &AtomicBool::new(false));
+    // Each step's change is refused, and its restore is still attempted, before the next step.
+    let writes = writes(&seen.lock().unwrap());
+    assert_eq!(
+        writes,
+        [
+            first_test(&gpu),
+            Call::SetPowerLimit(before.power_limit.unwrap()),
+            writes[2],
+            Call::SetClockOffset(ClockDomain::Core, before.core_offset.unwrap()),
+            writes[4],
+            Call::SetClockOffset(ClockDomain::Memory, before.memory_offset.unwrap()),
+            writes[6],
+            Call::SetFansAuto,
+        ]
+    );
+    assert_eq!(run.results.len(), 4);
+    for result in &run.results {
+        assert!(!result.passed(), "{result:?}");
+        assert!(matches!(result.restore, Some(ref o) if !o.is_success()), "{result:?}");
+    }
+    assert_eq!(exit_code(&run), Some(FAILED));
+}
+
+#[test]
 fn a_restore_that_fails_while_cancelling_and_observing_fail_is_attempted_and_reported() {
     let gpu = gpu();
     let (seen, cancel) = (Arc::default(), Arc::new(AtomicBool::new(false)));
