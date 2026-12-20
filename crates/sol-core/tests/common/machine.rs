@@ -76,6 +76,13 @@ impl Machine {
         slot.present = false;
     }
 
+    /// Lost, though discovery still lists it: every handle to it answers `Lost`.
+    pub fn fail(&self, id: &str) {
+        let bus = self.bus();
+        let slot = bus.slots.iter().find(|s| s.id == id).unwrap();
+        slot.gpu.with_faults(|f| f.device_lost = true);
+    }
+
     /// Back on the bus. The old handle stays lost; discovery hands out a new one.
     pub fn restore(&self, id: &str) {
         let mut bus = self.bus();

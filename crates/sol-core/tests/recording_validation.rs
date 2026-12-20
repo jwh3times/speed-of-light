@@ -588,27 +588,54 @@ fn discovery_run_again_needs_a_backend_that_discovered_and_reads_each_gpu_once()
 #[test]
 fn discovery_run_again_never_reads_another_backends_gpu() {
     let look = |label, vendor, name| machine::Look { label, vendor, name, architecture: "Ada" };
-    let nvidia =
-        Machine::hardware(look("nvidia-nvml", Vendor::Nvidia, "NVIDIA GeForce RTX 4090"), &["nvml:secret-0"]);
+    let nvidia = Machine::hardware(
+        look("nvidia-nvml", Vendor::Nvidia, "NVIDIA GeForce RTX 4090"),
+        &["nvml:secret-0", "nvml:secret-1"],
+    );
     let amd = Machine::hardware(look("amd-adlx", Vendor::Amd, "AMD Radeon RX 7900 XTX"), &["adlx:secret-0"]);
-    let [text] = machine::capture_all(&[nvidia, amd.clone()], 6, SEGMENT_LIMIT, |s| match s {
-        1 => amd.lose("adlx:secret-0"),
+    let [text] = machine::capture_all(&[nvidia.clone(), amd.clone()], 6, SEGMENT_LIMIT, |s| match s {
+        1 => {
+            amd.lose("adlx:secret-0");
+            nvidia.lose("nvml:secret-1");
+            nvidia.plug("nvml:secret-7");
+        }
         2 => amd.restore("adlx:secret-0"),
         _ => {}
     })
     .try_into()
     .unwrap();
     Recording::from_json(text.as_bytes()).unwrap();
-    // AMD's GPU, back at 3, read again as though it were NVIDIA's.
-    let found = edited(&text, |doc| {
-        let nvidia = doc["backends"][0]["devices"][0]["info"]["value"]["id"].clone();
-        let retry = &mut doc["samples"][3]["rediscoveries"][0];
+    // At 3, discovery runs again on both: NVIDIA's lists a newcomer, and AMD's finds its GPU back.
+    fn amd_retry(doc: &mut serde_json::Value) -> &mut serde_json::Value {
+        let retry = &mut doc["samples"][3]["rediscoveries"][1];
         assert_eq!(retry["backend"], "amd-adlx");
-        retry["discovery"]["value"]["Ok"][0] = nvidia.clone();
-        retry["refreshed"][0]["info"]["value"]["id"] = nvidia;
-    });
-    assert!(
-        mentions(&found, "sample 4: discovery run again on amd-adlx reads again a GPU another backend found"),
-        "{found:?}"
-    );
+        retry
+    }
+    let read_as = |id: serde_json::Value| {
+        edited(&text, |doc| {
+            let retry = amd_retry(doc);
+            retry["discovery"]["value"]["Ok"][0] = id.clone();
+            retry["refreshed"][0]["info"]["value"]["id"] = id;
+        })
+    };
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let message = "sample 4: discovery run again on amd-adlx reads again a GPU another backend found";
+    // AMD's GPU read again as though it were the one NVIDIA found when it opened...
+    let found = read_as(doc["backends"][0]["devices"][0]["info"]["value"]["id"].clone());
+    assert!(mentions(&found, message), "{found:?}");
+    // ...or the newcomer NVIDIA's discovery listed when it ran again.
+    let nvidia_retry = &doc["samples"][3]["rediscoveries"][0];
+    assert_eq!(nvidia_retry["backend"], "nvidia-nvml");
+    let found = read_as(nvidia_retry["refreshed"][0]["info"]["value"]["id"].clone());
+    assert!(mentions(&found, message), "{found:?}");
+}
+
+#[test]
+fn a_newer_schema_is_named_whatever_shape_its_samples_take() {
+    let text = capture(sim(1), 1);
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    doc["recording_schema"] = 2.into();
+    doc["samples"] = serde_json::json!({"chunks": []});
+    let found = problems(&serde_json::to_string_pretty(&doc).unwrap());
+    assert_eq!(found, ["unsupported recording schema 2: this build of sol reads schema 1"]);
 }

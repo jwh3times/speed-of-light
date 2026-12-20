@@ -105,8 +105,10 @@ pub(super) struct Rediscovery {
     pub backend: String,
     /// The pseudonym of each GPU the backend listed, in its order.
     pub discovery: Observation<Result<Vec<String>, RuntimeFailure>>,
-    /// Each GPU listed that was lost, under its pseudonym, or never seen before, under a new
-    /// one, with its info and capabilities read again. In the order the backend listed them.
+    /// Each GPU listed that capture doesn't read through a working handle, with its info and
+    /// capabilities read again, in the order the backend listed them: a lost GPU, under its
+    /// pseudonym, and one discovery didn't list when it opened, which isn't sampled, under the
+    /// pseudonym it got the first time discovery ran again listed it.
     pub refreshed: Vec<Card>,
 }
 

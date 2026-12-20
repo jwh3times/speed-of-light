@@ -175,20 +175,12 @@ impl Recording {
             recording_schema: Option<serde::de::IgnoredAny>,
             sha256: Option<serde::de::IgnoredAny>,
             recording_id: Option<serde::de::IgnoredAny>,
-            samples: Option<Vec<Shape>>,
-        }
-        /// What a sample is, without holding more than one at a time.
-        #[derive(serde::Deserialize)]
-        #[serde(untagged)]
-        enum Shape {
-            List(#[allow(dead_code)] Vec<serde::de::IgnoredAny>),
-            Other(#[allow(dead_code)] serde::de::IgnoredAny),
         }
         #[derive(serde::Deserialize)]
         struct Schema {
             recording_schema: u64,
         }
-        let (sealed, segmented, bare) = match serde_json::from_slice::<Probe>(bytes) {
+        let (sealed, segmented) = match serde_json::from_slice::<Probe>(bytes) {
             Err(e) => return refuse(json_problem(&e)),
             Ok(Probe { recording_schema: None, .. }) => {
                 return refuse(
@@ -196,10 +188,7 @@ impl Recording {
                         .into(),
                 );
             }
-            Ok(Probe { sha256, recording_id, samples, .. }) => {
-                let bare = matches!(samples.as_deref(), Some([Shape::List(_), ..]));
-                (sha256.is_some(), recording_id.is_some(), bare)
-            }
+            Ok(Probe { sha256, recording_id, .. }) => (sha256.is_some(), recording_id.is_some()),
         };
         match serde_json::from_slice::<Schema>(bytes) {
             Err(e) => return refuse(json_problem(&e)),
@@ -225,7 +214,7 @@ impl Recording {
                     .into(),
             );
         }
-        if bare {
+        if samples_are_bare_lists(bytes) {
             return refuse(
                 "each sample is a bare list of readings, so sol v0.18 wrote it, before recordings \
                  held discovery run again after a GPU is lost: record it again with this version"
@@ -383,6 +372,24 @@ fn first_own_start(doc: &v1::Timed) -> Option<u64> {
         v1::Context::Observed => doc.backends.first().map(|b| b.initialization.start_ns),
         v1::Context::Inherited => doc.samples.first().and_then(poll_start),
     }
+}
+
+/// Whether the first sample is a bare list of readings, as sol v0.18 wrote samples. A file whose
+/// samples can't be read even that far gets the full parse's account of why.
+fn samples_are_bare_lists(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Samples {
+        samples: Option<Vec<Shape>>,
+    }
+    /// What a sample is, without holding more than one at a time.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Shape {
+        List(#[allow(dead_code)] Vec<serde::de::IgnoredAny>),
+        Other(#[allow(dead_code)] serde::de::IgnoredAny),
+    }
+    let samples = serde_json::from_slice::<Samples>(bytes).ok().and_then(|s| s.samples);
+    matches!(samples.as_deref(), Some([Shape::List(_), ..]))
 }
 
 /// When a poll's first call started: its first discovery run again, else its first reading.
@@ -543,11 +550,12 @@ fn scripts(first: &v1::Timed, later: &[&v1::Timed]) -> Result<Vec<BackendScript>
             // A GPU first listed here joins the script, so replay can hand it out.
             for card in &retry.refreshed {
                 let id = card.info.value.id.as_str();
-                if !gpus.iter().any(|(known, ..)| *known == id) {
+                if !gpus.iter().any(|&(known, b, _)| known == id && b == i) {
                     gpus.push((id, i, script.add_device(card.info.value.clone().into())?));
                 }
             }
-            let gpu = |id: &str| gpus.iter().find(|(known, ..)| *known == id).map(|&(_, _, gpu)| gpu);
+            let gpu =
+                |id: &str| gpus.iter().find(|&&(known, b, _)| known == id && b == i).map(|&(_, _, gpu)| gpu);
             let d = &retry.discovery;
             let outcome = match &d.value {
                 Ok(listed) => Ok(listed.iter().filter_map(|id| gpu(id)).collect()),
@@ -699,10 +707,15 @@ fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
             ids.push(id);
         }
     }
+    // Each GPU with the backend that found it, as discovery finds more when it runs again.
+    let mut found: Vec<(usize, &str)> = Vec::new();
+    for (i, backend) in doc.backends.iter().enumerate() {
+        found.extend(backend.devices.iter().map(|c| (i, c.info.value.id.as_str())));
+    }
     for (k, frame) in doc.samples.iter().enumerate() {
         let k = k + 1;
         for retry in &frame.rediscoveries {
-            check_rediscovery(doc, k, retry, problems);
+            check_rediscovery(doc, k, retry, &mut found, problems);
         }
         let mut reads = vec![0usize; ids.len()];
         for reading in &frame.readings {
@@ -738,8 +751,15 @@ fn rediscovered_label(doc: &v1::Timed, retry: &v1::Rediscovery) -> Option<String
 }
 
 /// Discovery run again lists only its own backend's GPUs and the ones it read again, each once,
-/// and reads again only what it lists.
-fn check_rediscovery(doc: &v1::Timed, k: usize, retry: &v1::Rediscovery, problems: &mut Vec<String>) {
+/// and reads again only what it lists. `found` holds each GPU already found with its backend's
+/// place, and gains the ones this run finds first.
+fn check_rediscovery<'a>(
+    doc: &v1::Timed,
+    k: usize,
+    retry: &'a v1::Rediscovery,
+    found: &mut Vec<(usize, &'a str)>,
+    problems: &mut Vec<String>,
+) {
     let Some((i, backend)) = rediscovered(doc, retry) else {
         problems.push(match rediscovered_label(doc, retry) {
             Some(label) => format!("sample {k} runs discovery again on {label}, which didn't discover"),
@@ -768,9 +788,13 @@ fn check_rediscovery(doc: &v1::Timed, k: usize, retry: &v1::Rediscovery, problem
     if read.iter().any(|id| !listed.contains(id)) {
         problems.push(format!("{at} reads a GPU it doesn't list"));
     }
-    let others = doc.backends.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, b)| &b.devices);
-    if others.map(|c| c.info.value.id.as_str()).any(|id| read.contains(&id)) {
+    if found.iter().any(|&(j, id)| j != i && read.contains(&id)) {
         problems.push(format!("{at} reads again a GPU another backend found"));
+    }
+    for id in read {
+        if !found.contains(&(i, id)) {
+            found.push((i, id));
+        }
     }
 }
 

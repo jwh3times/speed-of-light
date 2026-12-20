@@ -53,17 +53,17 @@ fn retry_delay(attempts: u32) -> Duration {
 
 /// A backend that opened, kept so discovery can run on it again.
 #[derive(Debug)]
-struct Live {
+struct Opened {
     /// Its place in `backends`.
     index: usize,
     backend: Box<dyn Backend>,
-    /// Set while one of its GPUs is lost.
-    retry: Option<Retry>,
+    /// When to run discovery again, while one of its GPUs is lost.
+    backoff: Option<Backoff>,
 }
 
 #[derive(Debug)]
-struct Retry {
-    /// How many times discovery has run again since the loss.
+struct Backoff {
+    /// How many times discovery has run again since the last loss.
     attempts: u32,
     due: Duration,
 }
@@ -95,14 +95,15 @@ struct Unsampled {
 ///
 /// A GPU stays in every sample once discovered. When a reading finds it lost, discovery runs
 /// again on its backend, at the first poll 2, 4, 8 and 16 seconds and then every 30 seconds after
-/// the last try, until no GPU of that backend is lost. A GPU discovery lists again is read
-/// through the new handle, under its pseudonym. One it never listed before is recorded but not
-/// sampled: capture follows the GPUs found when it began.
+/// the last try, until no GPU of that backend is lost; each new loss starts it again from 2
+/// seconds. A GPU discovery lists again is read through the new handle, under its pseudonym.
+/// One it didn't list when it opened is recorded but not sampled: capture follows the GPUs
+/// found when it began.
 pub struct TimedCapture {
     clock: Clock,
     recording_id: String,
     backends: Vec<Runtime>,
-    live: Vec<Live>,
+    opened: Vec<Opened>,
     /// Each discovered GPU, in discovery order.
     gpus: Vec<Sampled>,
     unsampled: Vec<Unsampled>,
@@ -118,7 +119,7 @@ impl fmt::Debug for TimedCapture {
         f.debug_struct("TimedCapture")
             .field("recording_id", &self.recording_id)
             .field("backends", &self.backends)
-            .field("live", &self.live)
+            .field("opened", &self.opened)
             .field("gpus", &self.gpus)
             .field("unsampled", &self.unsampled)
             .field("written", &self.written)
@@ -140,7 +141,7 @@ impl TimedCapture {
             clock: Box::new(now),
             recording_id: format!("rec:{:016x}", RandomState::new().hash_one(())),
             backends: Vec::new(),
-            live: Vec::new(),
+            opened: Vec::new(),
             gpus: Vec::new(),
             unsampled: Vec::new(),
             written: 0,
@@ -174,7 +175,7 @@ impl TimedCapture {
                 });
                 runtime.devices.push(card);
             }
-            self.live.push(Live { index, backend, retry: None });
+            self.opened.push(Opened { index, backend, backoff: None });
         }
         self.backends.push(runtime);
     }
@@ -190,12 +191,14 @@ impl TimedCapture {
     fn frame(&mut self) -> Poll {
         let now = (self.clock)();
         let mut rediscoveries = Vec::new();
-        for i in 0..self.live.len() {
-            if self.live[i].retry.as_ref().is_some_and(|retry| retry.due <= now) {
+        for i in 0..self.opened.len() {
+            if self.opened[i].backoff.as_ref().is_some_and(|backoff| backoff.due <= now) {
                 rediscoveries.push(self.rediscover(i));
             }
         }
         let clock = &self.clock;
+        // The backends with a GPU this poll found lost that wasn't lost before.
+        let mut newly_lost = Vec::new();
         let readings = self
             .gpus
             .iter_mut()
@@ -216,37 +219,48 @@ impl TimedCapture {
                     fan_targets: observe(clock, || device.fan_targets(), |r| r.map_err(Into::into)),
                 };
                 let lost = |failure: Option<&Failure>| failure == Some(&Failure::Lost);
+                let was_lost = gpu.lost;
                 gpu.lost = lost(reading.telemetry.value.as_ref().err())
                     || lost(reading.tuning_state.value.as_ref().err())
                     || lost(reading.fan_targets.value.as_ref().err());
+                if gpu.lost && !was_lost {
+                    newly_lost.push(gpu.backend);
+                }
                 reading
             })
             .collect();
-        for live in &mut self.live {
-            let lost = self.gpus.iter().any(|gpu| gpu.backend == live.index && gpu.lost);
-            match (&live.retry, lost) {
-                (None, true) => live.retry = Some(Retry { attempts: 0, due: now + retry_delay(0) }),
-                (Some(_), false) => live.retry = None,
-                _ => {}
+        // Each loss starts the backoff from 2 seconds; it ends once none of the backend's GPUs
+        // is lost. One that discovery lists but that is still lost keeps it going.
+        for opened in &mut self.opened {
+            if newly_lost.contains(&opened.index) {
+                opened.backoff = Some(Backoff { attempts: 0, due: now + retry_delay(0) });
+            } else if !self.gpus.iter().any(|gpu| gpu.backend == opened.index && gpu.lost) {
+                opened.backoff = None;
             }
         }
         Poll { rediscoveries, readings }
     }
 
-    /// Run discovery again on `self.live[i]`, and take back each lost GPU it lists.
+    /// Run discovery again on `self.opened[i]`, and take back each lost GPU it lists.
     fn rediscover(&mut self, i: usize) -> Rediscovery {
-        let Self { clock, backends, live, gpus, unsampled, .. } = self;
-        let live = &mut live[i];
-        let b = live.index;
-        let (devices, discovery) = runtime_call(clock, || live.backend.devices(), |_| ());
-        if let Some(retry) = &mut live.retry {
-            retry.attempts += 1;
-            retry.due = Duration::from_nanos(discovery.start_ns) + retry_delay(retry.attempts);
+        let Self { clock, backends, opened, gpus, unsampled, .. } = self;
+        let opened = &mut opened[i];
+        let b = opened.index;
+        let (devices, discovery) = runtime_call(clock, || opened.backend.devices(), |_| ());
+        if let Some(backoff) = &mut opened.backoff {
+            backoff.attempts += 1;
+            backoff.due = Duration::from_nanos(discovery.start_ns) + retry_delay(backoff.attempts);
         }
         let mut listed = Vec::new();
         let mut refreshed = Vec::new();
+        // A GPU the driver lists twice is taken once.
+        let mut seen: Vec<DeviceId> = Vec::new();
         for device in devices.into_iter().flatten() {
             let raw = &device.info().id;
+            if seen.contains(raw) {
+                continue;
+            }
+            seen.push(raw.clone());
             if let Some(gpu) = gpus.iter_mut().find(|gpu| gpu.backend == b && gpu.raw == *raw) {
                 listed.push(gpu.pseudonym.clone());
                 if gpu.lost {

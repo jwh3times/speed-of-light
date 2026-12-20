@@ -282,3 +282,58 @@ fn a_gpu_is_known_again_only_on_its_own_backend() {
         assert_eq!(lost, (2..8).contains(&s), "second {s}");
     }
 }
+
+#[test]
+fn a_second_gpu_lost_while_the_first_is_sought_is_sought_again_after_2_seconds() {
+    let machine = Machine::with(&["sim:secret-0", "sim:secret-1", "sim:secret-2"]);
+    let doc = record(&machine, 60, |s, m| match s {
+        2 => m.lose("sim:secret-1"),
+        20 => m.lose("sim:secret-2"),
+        _ => {}
+    });
+    let seconds: Vec<u64> = rediscoveries(&doc).iter().map(|(s, _)| *s).collect();
+    // GPU 2's retries at 4, 8 and 16 would wait until 32; GPU 3's loss at 20 starts again at 2 s.
+    assert_eq!(seconds, [4, 8, 16, 22, 26, 34, 50]);
+}
+
+#[test]
+fn a_lost_gpu_discovery_still_lists_is_read_again_and_sought_with_backoff() {
+    let machine = Machine::with(&["sim:secret-0", "sim:secret-1"]);
+    let doc = record(&machine, 40, |s, m| {
+        if s == 2 {
+            m.fail("sim:secret-1");
+        }
+    });
+    let ids = pseudonyms(&doc);
+    let attempts = rediscoveries(&doc);
+    let seconds: Vec<u64> = attempts.iter().map(|(s, _)| *s).collect();
+    // Listed but still lost each time, so the backoff goes on rather than starting over.
+    assert_eq!(seconds, [4, 8, 16, 32]);
+    for (_, attempt) in &attempts {
+        assert_eq!(attempt["discovery"]["value"]["Ok"], serde_json::json!([ids[0], ids[1]]));
+        let refreshed = attempt["refreshed"].as_array().unwrap();
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0]["info"]["value"]["id"], ids[1]);
+        assert_eq!(refreshed[0]["capabilities"]["value"]["Err"], "lost");
+    }
+}
+
+#[test]
+fn a_gpu_a_backend_lists_twice_is_taken_once() {
+    let machine = Machine::with(&["sim:secret-0", "sim:secret-1"]);
+    let doc = record(&machine, 4, |s, m| match s {
+        1 => m.lose("sim:secret-1"),
+        2 => {
+            m.plug("sim:secret-9");
+            m.plug("sim:secret-9");
+        }
+        _ => {}
+    });
+    let ids = pseudonyms(&doc);
+    let attempts = rediscoveries(&doc);
+    assert_eq!(attempts.len(), 1);
+    let listed = attempts[0].1["discovery"]["value"]["Ok"].as_array().unwrap().clone();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(listed[0], ids[0]);
+    assert_eq!(attempts[0].1["refreshed"].as_array().unwrap().len(), 1);
+}
