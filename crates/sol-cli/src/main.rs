@@ -7,6 +7,8 @@ mod direct;
 mod format;
 mod record;
 mod recording;
+mod selftest;
+mod signals;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -248,7 +250,7 @@ async fn main() -> Result<()> {
         Command::Record(options) => return record::run(options),
         Command::Recording { command } => return recording::run(command),
         Command::Selftest { device, write, ignore_conflicts, simulate } => {
-            return direct::selftest(simulate, device, write, ignore_conflicts, json);
+            return selftest::selftest(simulate, device, write, ignore_conflicts, json);
         }
         Command::Profile { command: ProfileCommand::Check { file } } => {
             let p = read_profile(&file)?;

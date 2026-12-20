@@ -342,7 +342,9 @@ Hardware reports are the most valuable contribution, and they don't need any cod
 2. `sol doctor -o report.json` (read-only; GPU IDs are hashed).
 3. Optional, from an elevated terminal: `sol selftest --write`. It nudges each control for a
    few seconds (power −10 %, core +15 MHz, memory +50 MHz, fans 60 %, or 75 % when they
-   already run near 60 %), verifies it, and restores the original.
+   already run near 60 %), verifies it, and restores the original. Ctrl+C stops it early, once
+   the test under way has put its setting back; closing the window instead could leave a test
+   setting applied. Only a finished run prints the compatibility-matrix entries.
 4. [Open a hardware report](https://github.com/jwh3times/speed-of-light/issues/new?template=hardware-report.yml)
    with both outputs.
 
