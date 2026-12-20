@@ -9,13 +9,14 @@ use sol_service::backends;
 use std::{
     collections::VecDeque,
     ffi::OsString,
-    fs, io,
+    fs::{self, File, OpenOptions},
+    io,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
     time::{Duration, Instant},
 };
-use tempfile::NamedTempFile;
+use tempfile::TempPath;
 
 #[cfg(test)]
 mod tests;
@@ -61,6 +62,14 @@ pub fn run(options: Options) -> Result<()> {
     // Any segment's name: one left from an earlier capture would stop this one when reached,
     // and one a budget left would be reached however many segments it is past the first.
     if let Some(taken) = taken_segment(path)? {
+        if is_partial(&taken) {
+            bail!(
+                "{} is left from an earlier capture that stopped before finishing it: recover its \
+                 samples with `sol recording recover {} --out <new file>`, or move it away",
+                taken.display(),
+                shell_words(std::slice::from_ref(&taken))
+            );
+        }
         bail!("{} already exists", taken.display());
     }
     let mut storage = Files::new(path);
@@ -83,15 +92,19 @@ pub fn run(options: Options) -> Result<()> {
         |kept: &[usize]| shell_words(&kept.iter().map(|&n| segment_path(path, n)).collect::<Vec<_>>());
     let outcome = match record(&mut capture, &mut storage, limit, budget, poll) {
         Ok(outcome) => outcome,
-        Err(Failure { failed, error, kept }) => {
+        Err(Failure { failed, error, kept, partial }) => {
             let kept = if kept.is_empty() {
                 "no segment was completed".to_owned()
             } else {
                 format!("the completed segments are kept: {}", named(&kept))
             };
+            let finished = matches!(failed, Failed::Publishing(_));
             let failed = match failed {
                 Failed::Writing(n) => {
                     format!("storage failed while writing {}", segment_path(path, n).display())
+                }
+                Failed::Publishing(n) => {
+                    format!("storage failed while publishing {}", segment_path(path, n).display())
                 }
                 Failed::Discarding(n) => format!(
                     "storage failed while deleting {} to stay within the storage budget",
@@ -101,7 +114,24 @@ pub fn run(options: Options) -> Result<()> {
                     format!("capture failed while encoding {}", segment_path(path, n).display())
                 }
             };
-            bail!("recording stopped: {failed} ({error}); {kept}");
+            let partial = partial.map_or_else(String::new, |n| {
+                let partial = partial_path(&segment_path(path, n));
+                let named = shell_words(std::slice::from_ref(&partial));
+                if finished {
+                    format!(
+                        "; segment {n} was finished, and is kept whole as {}: check it with `sol \
+                         recording validate {named}`, then give it a name of its own",
+                        partial.display()
+                    )
+                } else {
+                    format!(
+                        "; what segment {n} held so far is in {}: recover its samples with `sol \
+                         recording recover {named} --out <new file>`",
+                        partial.display()
+                    )
+                }
+            });
+            bail!("recording stopped: {failed} ({error}); {kept}{partial}");
         }
     };
     let saved = named(&outcome.kept);
@@ -111,7 +141,8 @@ pub fn run(options: Options) -> Result<()> {
              complete samples saved in {saved}"
         ),
         Stop::Interrupted => eprintln!("recording interrupted; saved {saved}"),
-        Stop::Complete | Stop::Rotated => {}
+        // Only `sol recording recover` ends a segment recovered.
+        Stop::Complete | Stop::Rotated | Stop::Recovered => {}
     }
     if outcome.kept.len() > 1 {
         eprintln!(
@@ -163,10 +194,15 @@ fn taken_segment(first: &Path) -> io::Result<Option<PathBuf>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
+    let whole = first.file_name().and_then(|n| n.to_str());
     for entry in entries {
         let name = entry?.file_name();
-        let number = name
-            .to_str()
+        let unfinished = name.to_str().and_then(|name| name.strip_suffix(PARTIAL));
+        if unfinished.is_some() && unfinished == whole {
+            return Ok(Some(first.with_file_name(name)));
+        }
+        let number = unfinished
+            .or_else(|| name.to_str())
             .and_then(|name| name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(extension.as_str()));
         if number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
             return Ok(Some(first.with_file_name(name)));
@@ -206,20 +242,26 @@ fn listen_for_stop(stop: Sender<()>) -> Result<()> {
 fn asked(stop: &Sender<()>) -> bool {
     static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("stopped at once; the segment being written is lost");
+        eprintln!(
+            "stopped at once; the segment being written is left unfinished, as a `.partial` file \
+             beside it: recover its samples with `sol recording recover`"
+        );
         std::process::exit(130);
     }
-    eprintln!("stopping after this sample; press Ctrl+C again to stop at once and lose it");
+    eprintln!("stopping after this sample; press Ctrl+C again to stop at once, leaving it unfinished");
     stop.send(()).is_ok()
 }
 
 /// Where segments are kept: files beside the destination, or memory in tests.
 trait Storage {
-    type Segment: io::Write;
-    /// Begin a segment, not yet published.
-    fn create(&mut self) -> io::Result<Self::Segment>;
+    type Segment: io::Write + Durable;
+    /// Begin segment `n` as its partial file, never replacing anything.
+    fn create(&mut self, n: usize) -> io::Result<Self::Segment>;
     /// Publish segment `n` under its name, never replacing anything, and return its size.
     fn publish(&mut self, segment: Self::Segment, n: usize) -> io::Result<u64>;
+    /// Give up on segment `n`, unfinished: its partial file is kept for recovery when it holds
+    /// anything. Says whether it was kept.
+    fn abandon(&mut self, segment: Self::Segment, n: usize) -> bool;
     /// Delete published segment `n`.
     fn discard(&mut self, n: usize) -> io::Result<()>;
     /// What segment `n` is called.
@@ -239,17 +281,31 @@ impl Files {
 }
 
 impl Storage for Files {
-    type Segment = NamedTempFile;
+    type Segment = File;
 
-    fn create(&mut self) -> io::Result<NamedTempFile> {
-        NamedTempFile::new_in(&self.parent)
+    fn create(&mut self, n: usize) -> io::Result<File> {
+        OpenOptions::new().write(true).create_new(true).open(partial_path(&self.name(n)))
     }
 
-    fn publish(&mut self, segment: NamedTempFile, n: usize) -> io::Result<u64> {
-        segment.as_file().sync_all()?;
-        // A segment that can't be published is deleted with its temporary file.
-        let file = segment.persist_noclobber(self.name(n)).map_err(|e| e.error)?;
-        Ok(file.metadata()?.len())
+    fn publish(&mut self, segment: File, n: usize) -> io::Result<u64> {
+        segment.sync_all()?;
+        let size = segment.metadata()?.len();
+        drop(segment);
+        // Renamed without replacing anything. One that can't be is kept, for recovery: the
+        // guard the rename needs never deletes it, whatever happens.
+        let mut partial = TempPath::try_from_path(partial_path(&self.name(n)))?;
+        partial.disable_cleanup(true);
+        partial.persist_noclobber(self.name(n)).map_err(|e| e.error)?;
+        Ok(size)
+    }
+
+    fn abandon(&mut self, segment: File, n: usize) -> bool {
+        let empty = segment.metadata().is_ok_and(|m| m.len() == 0);
+        // What it holds is all there is to recover: get it to the disk, if the disk still takes it.
+        let _synced = segment.sync_data();
+        drop(segment);
+        // Nothing to recover from one that holds nothing, and it would stop the next capture.
+        !(empty && fs::remove_file(partial_path(&self.name(n))).is_ok())
     }
 
     fn discard(&mut self, n: usize) -> io::Result<()> {
@@ -268,19 +324,24 @@ struct Outcome {
     kept: Vec<usize>,
 }
 
-/// Capture stopped early. The segment being written is dropped; the completed ones are kept.
+/// Capture stopped early. The completed segments are kept, and so is the one being written,
+/// unfinished, when it holds anything.
 #[derive(Debug)]
 struct Failure {
     failed: Failed,
     error: io::Error,
     kept: Vec<usize>,
+    /// The segment whose partial file was kept.
+    partial: Option<usize>,
 }
 
 /// What failed, and on which segment.
 #[derive(Debug, PartialEq, Eq)]
 enum Failed {
-    /// Storage refused to create, write or publish it.
+    /// Storage refused to create or write it.
     Writing(usize),
+    /// Storage refused to publish it, finished, under its name.
+    Publishing(usize),
     /// Storage refused to delete it, to keep to the budget.
     Discarding(usize),
     /// Capture couldn't encode it.
@@ -293,12 +354,27 @@ struct Tracked<W> {
     refused: bool,
 }
 
-impl<W: io::Write> io::Write for Tracked<W> {
+impl<W: io::Write + Durable> io::Write for Tracked<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.inner.write(buf).inspect_err(|_| self.refused = true)
     }
+    /// Capture flushes after the header and after each sample: each is synced then, before the
+    /// next is read. A read that hangs, as one can just before a driver reset or a system crash,
+    /// leaves nothing written unsynced.
     fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush().inspect_err(|_| self.refused = true)
+        self.inner.flush().inspect_err(|_| self.refused = true)?;
+        self.inner.sync().inspect_err(|_| self.refused = true)
+    }
+}
+
+/// A segment that can be made to survive a system crash.
+trait Durable {
+    fn sync(&mut self) -> io::Result<()>;
+}
+
+impl Durable for File {
+    fn sync(&mut self) -> io::Result<()> {
+        self.sync_data()
     }
 }
 
@@ -319,6 +395,7 @@ fn record<S: Storage>(
             failed,
             error,
             kept: held.iter().map(|&(n, _)| n).collect(),
+            partial: None,
         };
         if let Some(budget) = budget {
             // Two full segments fit the budget, so the newest completed one is always kept.
@@ -341,14 +418,21 @@ fn record<S: Storage>(
             }
             capture.set_retention(Some(Retention { max_storage_bytes: budget, discarded }));
         }
-        let inner = storage.create().map_err(|error| failed(&held, Failed::Writing(n), error))?;
+        let inner = storage.create(n).map_err(|error| failed(&held, Failed::Writing(n), error))?;
         let mut segment = Tracked { inner, refused: false };
-        let stop = capture.write_segment(&mut segment, limit, &mut poll).map_err(|error| {
-            let what = if segment.refused { Failed::Writing(n) } else { Failed::Capturing(n) };
-            failed(&held, what, error)
+        let stop = match capture.write_segment(&mut segment, limit, &mut poll) {
+            Ok(stop) => stop,
+            Err(error) => {
+                let what = if segment.refused { Failed::Writing(n) } else { Failed::Capturing(n) };
+                let partial = storage.abandon(segment.inner, n).then_some(n);
+                return Err(Failure { partial, ..failed(&held, what, error) });
+            }
+        };
+        let size = storage.publish(segment.inner, n).map_err(|error| Failure {
+            // A segment written in full but not published stays, as its partial file.
+            partial: Some(n),
+            ..failed(&held, Failed::Publishing(n), error)
         })?;
-        let size =
-            storage.publish(segment.inner, n).map_err(|error| failed(&held, Failed::Writing(n), error))?;
         eprintln!("wrote {}", storage.name(n).display());
         held.push_back((n, size));
         if stop != Stop::Rotated {
@@ -365,6 +449,20 @@ fn shell_words(paths: &[PathBuf]) -> String {
         if p.contains(char::is_whitespace) { format!("\"{p}\"") } else { p }
     };
     paths.iter().map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// What an unfinished segment's file adds to the segment's name.
+const PARTIAL: &str = ".partial";
+
+/// Where segment `path` is written until it's finished.
+fn partial_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(PARTIAL);
+    PathBuf::from(name)
+}
+
+fn is_partial(path: &Path) -> bool {
+    path.to_str().is_some_and(|p| p.ends_with(PARTIAL))
 }
 
 /// Segment 1 is the destination given; segment `n` gets `.n` before its extension.

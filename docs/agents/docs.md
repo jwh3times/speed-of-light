@@ -5,7 +5,8 @@
 - `README.md`: what Speed of Light is, how to download and run a release, the CLI's main commands,
   building from source, and "Help verify your GPU"; for users and contributors. Update when a
   `sol` or `sol-service` command or flag changes (`crates/sol-cli/src/main.rs`,
-  `crates/sol-service/src/cli.rs`), what `install` sets up changes
+  `crates/sol-cli/src/recording.rs`, `crates/sol-service/src/cli.rs`), what `install` sets up
+  changes
   (`crates/sol-service/src/winsvc.rs`, `registration.rs`), when the release zip's contents change
   (`.github/workflows/release.yml`'s `package` job), when a build step or the toolchain pin
   (`rust-toolchain.toml`) changes, or when a GUI screen or feature is added or changes
@@ -108,8 +109,8 @@
 - The tag ruleset's rules and bypass actors: `gh api repos/jwh3times/speed-of-light/rulesets/<id>`,
   the id from `gh api repos/jwh3times/speed-of-light/rulesets`.
 - Crates in `AGENTS.md`'s layout and `docs/architecture.md`: the `members` of `Cargo.toml`.
-- CLI commands in `README.md` and `AGENTS.md`: the `Command` enums in `crates/sol-cli/src/main.rs`
-  and `crates/sol-service/src/cli.rs`.
+- CLI commands in `README.md` and `AGENTS.md`: the `Command` enums in `crates/sol-cli/src/main.rs`,
+  `crates/sol-cli/src/recording.rs` (`sol recording`) and `crates/sol-service/src/cli.rs`.
 - Guarding tests named in `docs/safety.md`: `fn <name>` under `crates/`.
 - Release zip contents in `README.md`: the `package` job in `.github/workflows/release.yml`.
 - The toolchain in `README.md` and `docs/agents/dependabot.md`: `rust-toolchain.toml`.

@@ -358,7 +358,10 @@ impl TimedCapture {
         };
         let alone = limit.saturating_sub(self::head(&next)?.len() + ending);
         out.write_all(head.as_bytes())?;
-        let mut separator = "\n    ";
+        // Each flush leaves a prefix that `Recording::recover` can read: the header, then each
+        // complete sample. The caller decides how durable a flush makes it.
+        out.flush()?;
+        let mut separator = FIRST_SEPARATOR;
         let mut samples = 0;
         let stop = loop {
             let frame = match self.pending.take() {
@@ -372,7 +375,7 @@ impl TimedCapture {
             let text = sample_text(&frame)?;
             let needed = separator.len() + text.len();
             if needed > remaining {
-                if samples == 0 || "\n    ".len() + text.len() > alone {
+                if samples == 0 || FIRST_SEPARATOR.len() + text.len() > alone {
                     break v1::Stop::SizeLimit;
                 }
                 self.pending = Some(frame);
@@ -381,9 +384,10 @@ impl TimedCapture {
             checksum.sample(&frame)?;
             out.write_all(separator.as_bytes())?;
             out.write_all(text.as_bytes())?;
+            out.flush()?;
             remaining -= needed;
             samples += 1;
-            separator = ",\n    ";
+            separator = SEPARATOR;
         };
         let sha256 = checksum.finish(stop)?;
         out.write_all(trailer(stop, &sha256)?.as_bytes())?;
@@ -433,21 +437,28 @@ fn card(clock: &Clock, device: &dyn GpuDevice, pseudonym: Option<&str>) -> Card 
     Card { info, capabilities }
 }
 
+/// What ends a segment's header and opens its samples. A string inside the header can't hold a
+/// raw line break, so this can only be the top-level key.
+pub(super) const SAMPLES_OPEN: &str = ",\n  \"samples\": [";
+/// What comes before the first sample, and before each one after it.
+pub(super) const FIRST_SEPARATOR: &str = "\n    ";
+pub(super) const SEPARATOR: &str = ",\n    ";
+
 /// A segment's text up to its first sample: the header, its closing brace giving way to the
 /// samples.
-fn head(header: &Header<'_>) -> io::Result<String> {
+pub(super) fn head(header: &Header<'_>) -> io::Result<String> {
     serde_json::to_string_pretty(header)?
         .strip_suffix("\n}")
-        .map(|fields| format!("{fields},\n  \"samples\": ["))
+        .map(|fields| format!("{fields}{SAMPLES_OPEN}"))
         .ok_or_else(|| io::Error::other("the segment header isn't a JSON object"))
 }
 
 /// A sample as it's written, indented inside the samples array.
-fn sample_text(frame: &Poll) -> serde_json::Result<String> {
+pub(super) fn sample_text(frame: &Poll) -> serde_json::Result<String> {
     Ok(serde_json::to_string_pretty(frame)?.replace('\n', "\n    "))
 }
 
-fn trailer(stop: v1::Stop, sha256: &str) -> serde_json::Result<String> {
+pub(super) fn trailer(stop: v1::Stop, sha256: &str) -> serde_json::Result<String> {
     let stop = serde_json::to_string(&stop)?;
     Ok(format!("\n  ],\n  \"stop\": {stop},\n  \"sha256\": \"{sha256}\"\n}}\n"))
 }

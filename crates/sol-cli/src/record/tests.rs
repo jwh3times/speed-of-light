@@ -4,7 +4,7 @@ use super::*;
 use crate::{Cli, Command};
 use clap::Parser;
 use sol_core::recording::{BACKEND_LABELS, Recording, Sequence, Stop};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -131,6 +131,8 @@ fn a_stop_request_ends_the_schedule_promptly_even_mid_wait() {
 #[derive(Default)]
 struct Memory {
     published: BTreeMap<usize, Vec<u8>>,
+    /// Each unfinished segment's partial file, written through as it's written.
+    partials: Rc<RefCell<BTreeMap<usize, Vec<u8>>>>,
     discarded: Vec<usize>,
     /// The most bytes held at once, counting the segment being written.
     peak: Rc<Cell<u64>>,
@@ -139,13 +141,26 @@ struct Memory {
     /// Segments moved away before they are discarded, and one whose delete is refused.
     moved: Vec<usize>,
     undeletable: Option<usize>,
+    /// When each write and sync happened, by the clock, with the segment's length then.
+    clock: Rc<TestClock>,
+    events: Rc<RefCell<Vec<(Duration, Event)>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Event {
+    Wrote(usize),
+    Synced(usize),
 }
 
 struct Sink {
+    n: usize,
     bytes: Vec<u8>,
     held: u64,
     peak: Rc<Cell<u64>>,
     fail_after: Option<usize>,
+    partials: Rc<RefCell<BTreeMap<usize, Vec<u8>>>>,
+    clock: Rc<TestClock>,
+    events: Rc<RefCell<Vec<(Duration, Event)>>>,
 }
 
 impl Write for Sink {
@@ -154,7 +169,9 @@ impl Write for Sink {
             return Err(io::Error::new(io::ErrorKind::StorageFull, "the disk is full"));
         }
         self.bytes.extend_from_slice(buf);
+        self.partials.borrow_mut().entry(self.n).or_default().extend_from_slice(buf);
         self.peak.set(self.peak.get().max(self.held + self.bytes.len() as u64));
+        self.events.borrow_mut().push((self.clock.elapsed(), Event::Wrote(self.bytes.len())));
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -162,18 +179,44 @@ impl Write for Sink {
     }
 }
 
+impl Durable for Sink {
+    fn sync(&mut self) -> io::Result<()> {
+        self.events.borrow_mut().push((self.clock.elapsed(), Event::Synced(self.bytes.len())));
+        Ok(())
+    }
+}
+
 impl Storage for Memory {
     type Segment = Sink;
-    fn create(&mut self) -> io::Result<Sink> {
+    fn create(&mut self, n: usize) -> io::Result<Sink> {
         self.created += 1;
+        assert!(self.partials.borrow_mut().insert(n, Vec::new()).is_none(), "partial {n} created twice");
         let fail_after = self.fail.filter(|&(n, _)| n == self.created).map(|(_, after)| after);
         let held = self.published.values().map(|s| s.len() as u64).sum();
-        Ok(Sink { bytes: Vec::new(), held, peak: self.peak.clone(), fail_after })
+        Ok(Sink {
+            n,
+            bytes: Vec::new(),
+            held,
+            peak: self.peak.clone(),
+            fail_after,
+            partials: self.partials.clone(),
+            clock: self.clock.clone(),
+            events: self.events.clone(),
+        })
     }
-    fn publish(&mut self, segment: Sink, n: usize) -> io::Result<u64> {
+    fn publish(&mut self, mut segment: Sink, n: usize) -> io::Result<u64> {
+        segment.sync()?;
         let size = segment.bytes.len() as u64;
+        self.partials.borrow_mut().remove(&n);
         assert!(self.published.insert(n, segment.bytes).is_none(), "segment {n} published twice");
         Ok(size)
+    }
+    fn abandon(&mut self, segment: Sink, n: usize) -> bool {
+        let mut partials = self.partials.borrow_mut();
+        if segment.bytes.is_empty() {
+            partials.remove(&n);
+        }
+        partials.contains_key(&n)
     }
     fn discard(&mut self, n: usize) -> io::Result<()> {
         if self.undeletable == Some(n) {
@@ -377,4 +420,106 @@ fn any_segment_left_from_an_earlier_capture_is_found_before_capture_starts() {
     assert_eq!(taken_segment(&bare).unwrap(), Some(dir.path().join("bare.3")));
     // A folder that doesn't exist holds nothing.
     assert_eq!(taken_segment(&dir.path().join("missing/capture.json")).unwrap(), None);
+}
+
+#[test]
+fn everything_written_is_synced_before_capture_waits_for_the_next_sample() {
+    let clock = Rc::new(TestClock::default());
+    let mut storage = Memory { clock: clock.clone(), ..Memory::default() };
+    let poll = polls(Some(Duration::from_secs(10)), Duration::from_secs(1), &*clock);
+    record(&mut simulated(), &mut storage, LIMIT, None, poll).unwrap();
+    let events = storage.events.borrow();
+    // The clock moves only while capture waits, so a sync at the moment of the write comes
+    // before the wait and before the next read, however long that read then takes.
+    for (i, &(written_at, event)) in events.iter().enumerate() {
+        let Event::Wrote(end) = event else { continue };
+        let synced = events[i..].iter().find(|(_, e)| matches!(e, Event::Synced(n) if *n >= end));
+        assert!(
+            matches!(synced, Some(&(t, _)) if t == written_at),
+            "byte {end}, written at {written_at:?}, synced: {synced:?}"
+        );
+    }
+    let samples =
+        storage.published[&1].windows(b"\"readings\"".len()).filter(|w| w == b"\"readings\"").count();
+    assert!(samples >= 10, "{samples} samples");
+}
+
+#[test]
+fn a_storage_failure_keeps_what_the_unfinished_segment_held() {
+    let mut storage = Memory { fail: Some((1, 6000)), ..Memory::default() };
+    let failure = record(&mut simulated(), &mut storage, LIMIT, None, samples(40)).unwrap_err();
+    assert_eq!((failure.failed, failure.partial), (Failed::Writing(1), Some(1)));
+    let partials = storage.partials.borrow();
+    let recovered = Recording::recover(&partials[&1]).unwrap();
+    assert!(recovered.samples >= 1, "{recovered:?}");
+    assert_eq!(recovered.recording.summary().stop, Stop::Recovered);
+}
+
+#[test]
+fn an_unfinished_segment_that_holds_nothing_is_not_kept() {
+    // Discovery of 64 GPUs doesn't fit a 4 KiB segment, so nothing is written.
+    let mut capture = TimedCapture::default();
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(64, 0.0, false)))));
+    let mut storage = Memory::default();
+    let failure = record(&mut capture, &mut storage, 4096, None, samples(1)).unwrap_err();
+    assert_eq!((failure.failed, failure.partial), (Failed::Capturing(1), None));
+    assert!(storage.partials.borrow().is_empty());
+}
+
+#[test]
+fn finished_segments_leave_no_partial_file() {
+    let mut storage = Memory::default();
+    let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(20)).unwrap();
+    assert!(outcome.kept.len() > 1);
+    assert!(storage.partials.borrow().is_empty());
+}
+
+#[test]
+fn on_disk_a_segment_is_its_partial_file_until_published_which_never_replaces_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("capture.json");
+    let mut files = Files::new(&first);
+    let mut segment = files.create(2).unwrap();
+    segment.write_all(b"held").unwrap();
+    segment.sync().unwrap();
+    let partial = dir.path().join("capture.2.json.partial");
+    assert_eq!(fs::read(&partial).unwrap(), b"held");
+    // A second capture can't take the same partial file.
+    assert_eq!(files.create(2).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(files.publish(segment, 2).unwrap(), 4);
+    assert!(!partial.exists());
+    assert_eq!(fs::read(dir.path().join("capture.2.json")).unwrap(), b"held");
+
+    // One whose name was taken meanwhile stays, as its partial file.
+    fs::write(&first, "someone else's").unwrap();
+    let segment = files.create(1).unwrap();
+    assert!(files.publish(segment, 1).is_err());
+    assert!(dir.path().join("capture.json.partial").exists());
+    assert_eq!(fs::read(&first).unwrap(), b"someone else's");
+
+    // Given up: kept when it holds anything, removed when it holds nothing.
+    let mut segment = files.create(3).unwrap();
+    segment.write_all(b"x").unwrap();
+    assert!(files.abandon(segment, 3));
+    assert!(dir.path().join("capture.3.json.partial").exists());
+    let segment = files.create(4).unwrap();
+    assert!(!files.abandon(segment, 4));
+    assert!(!dir.path().join("capture.4.json.partial").exists());
+}
+
+#[test]
+fn a_partial_file_left_by_an_earlier_capture_is_found_before_capture_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("capture.json");
+    for other in ["other.json.partial", "capture.json.partial.bak", "capture.x.json.partial"] {
+        fs::write(dir.path().join(other), "").unwrap();
+    }
+    assert_eq!(taken_segment(&first).unwrap(), None);
+    fs::write(dir.path().join("capture.7.json.partial"), "").unwrap();
+    let taken = taken_segment(&first).unwrap().unwrap();
+    assert_eq!(taken, dir.path().join("capture.7.json.partial"));
+    assert!(is_partial(&taken));
+    fs::remove_file(&taken).unwrap();
+    fs::write(dir.path().join("capture.json.partial"), "").unwrap();
+    assert_eq!(taken_segment(&first).unwrap(), Some(dir.path().join("capture.json.partial")));
 }

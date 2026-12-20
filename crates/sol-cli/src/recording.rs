@@ -1,13 +1,13 @@
 //! `sol recording`: check a recording before sharing it, or before trusting one.
 use anyhow::{Context as _, Result, anyhow, ensure};
 use sol_core::recording::{
-    Context, Origin, ReadSummary, Recording, Retention, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, Stop,
-    Summarizer, Summary,
+    Context, Origin, ReadSummary, Recording, Rest, Retention, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence,
+    Stop, Summarizer, Summary,
 };
 use std::{
     fmt::Write,
     fs::File,
-    io::Read,
+    io::{Read, Write as _},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -33,6 +33,15 @@ pub enum Command {
     Validate {
         #[arg(required = true)]
         files: Vec<PathBuf>,
+    },
+    /// Copy the complete samples of an unfinished segment, the `.partial` file `sol record`
+    /// leaves when it stops before finishing one, into a new segment marked recovered. The
+    /// partial file is left as it is.
+    Recover {
+        partial: PathBuf,
+        /// New file for the recovered segment. Existing files are never replaced.
+        #[arg(long, short)]
+        out: PathBuf,
     },
 }
 
@@ -63,7 +72,66 @@ pub fn run(command: Command) -> Result<()> {
             }
             println!("{INTEGRITY}");
         }
+        Command::Recover { partial, out } => recover(&partial, &out)?,
     }
+    Ok(())
+}
+
+/// Recover `partial` into a new file at `out`, saying what was kept and what was left out.
+fn recover(partial: &Path, out: &Path) -> Result<()> {
+    ensure!(!out.try_exists()?, "{} already exists", out.display());
+    let bytes = read_bytes(partial)?;
+    let recovered = Recording::recover(&bytes).map_err(|invalid| {
+        let refused =
+            listing(&format!("nothing could be recovered from {}:", partial.display()), &invalid.problems);
+        anyhow!(
+            "{refused}\n{} is left as it was. If nothing in it can be recovered, delete it or move it away \
+             before recording to that name again.",
+            partial.display()
+        )
+    })?;
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let write = || format!("writing {}", out.display());
+    let mut file = tempfile::NamedTempFile::new_in(parent).with_context(write)?;
+    file.write_all(recovered.json.as_bytes()).with_context(write)?;
+    file.as_file().sync_all().with_context(write)?;
+    file.persist_noclobber(out).map_err(|e| e.error).with_context(write)?;
+
+    let s = recovered.recording.summary();
+    println!(
+        "{}: recovered {} of recording {}, {}, from {}.",
+        out.display(),
+        samples(recovered.samples),
+        s.recording_id,
+        segments(&s),
+        partial.display()
+    );
+    match &recovered.rest {
+        Rest::Nothing => println!("Capture stopped between samples, so nothing it wrote was left out."),
+        Rest::Damaged { bytes } => println!(
+            "The {bytes} bytes after sample {} aren't a sample, and capture stopping couldn't have left them: \
+             the file is damaged there, and nothing from there on was copied.",
+            recovered.samples
+        ),
+        Rest::Torn { bytes } => {
+            println!(
+                "The last {bytes} bytes weren't a complete sample, as when capture stops while writing one, and were left out."
+            );
+        }
+        Rest::Refused { bytes, problems } => println!(
+            "{}",
+            listing(
+                &format!(
+                    "Sample {} and what follows it, {bytes} bytes, failed the checks every recording must pass, \
+                     and were left out:",
+                    recovered.samples + 1
+                ),
+                problems
+            )
+        ),
+    }
+    println!("{}", part(&s));
+    println!("{} is left as it was.", partial.display());
     Ok(())
 }
 
@@ -113,6 +181,14 @@ fn listing(heading: &str, problems: &[String]) -> anyhow::Error {
 
 /// Read at most one segment's worth: a larger file is refused before it is parsed.
 fn read(path: &Path) -> Result<Recording> {
+    let bytes = read_bytes(path)?;
+    Recording::from_json(&bytes).map_err(|invalid| {
+        listing(&format!("{} isn't a valid recording:", path.display()), &invalid.problems)
+    })
+}
+
+/// A file of at most one segment's size.
+fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     let open = || format!("reading {}", path.display());
     let file = File::open(path).with_context(open)?;
     let size = file.metadata().with_context(open)?.len();
@@ -123,9 +199,7 @@ fn read(path: &Path) -> Result<Recording> {
     );
     let mut bytes = Vec::new();
     file.take(SEGMENT_LIMIT as u64 + 1).read_to_end(&mut bytes).with_context(open)?;
-    Recording::from_json(&bytes).map_err(|invalid| {
-        listing(&format!("{} isn't a valid recording:", path.display()), &invalid.problems)
-    })
+    Ok(bytes)
 }
 
 /// The segment numbers held: `3`, or `2 to 5`.
@@ -163,6 +237,9 @@ fn part(s: &Summary) -> String {
             _ => format!("{earlier} {isnt} here"),
         });
     }
+    if s.stop == Stop::Recovered {
+        missing.push("its end was lost when capture stopped before finishing its last segment".into());
+    }
     if s.stop == Stop::Rotated {
         missing.push(format!(
             "it continues in segment {}, which isn't here",
@@ -191,6 +268,9 @@ fn stop(stop: Stop) -> String {
         Stop::SizeLimit => {
             "stopped because one sample didn't fit in a segment, so later samples are missing".into()
         }
+        Stop::Recovered => "recovered: capture stopped before finishing this segment, and these are the \
+                            complete samples it had written; what came after them is lost"
+            .into(),
     }
 }
 

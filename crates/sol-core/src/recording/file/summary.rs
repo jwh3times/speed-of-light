@@ -75,10 +75,10 @@ pub struct ReadSummary {
 }
 
 impl Summary {
-    /// Whether this is a whole recording: it starts at segment 1, and its last segment ended
-    /// rather than rotating into one that isn't here.
+    /// Whether this is a whole recording: it starts at segment 1, and its last segment ended,
+    /// rather than rotating into one that isn't here or being recovered after its end was lost.
     pub fn whole(&self) -> bool {
-        *self.segments.start() == 1 && self.stop != Stop::Rotated
+        *self.segments.start() == 1 && !matches!(self.stop, Stop::Rotated | Stop::Recovered)
     }
 
     /// Whether the segments missing before the first one held are ones rolling retention
