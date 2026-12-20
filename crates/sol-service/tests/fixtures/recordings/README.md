@@ -6,8 +6,9 @@ through the service. How to add one, and what a fixture can and can't prove, is 
 
 Every fixture here is schema 1, made by `cargo run -p sol-core --example record-fixture --
 <scenario> <out.json>`, which records a simulated GPU through the same capture `sol record`
-uses. None is evidence about a driver, so none can support a compatibility-matrix entry. A
-synthetic response is a result the test supplies for a call the recording never saw.
+uses. None is evidence about a driver, so none can support a compatibility-matrix entry. The
+synthetic responses column uses the [glossary](../../../../../GLOSSARY.md#hardware-diagnostics)'s
+term.
 
 | Fixture | Source | Schema | Hardware | Synthetic responses | Protects | Test |
 | --- | --- | --- | --- | --- | --- | --- |

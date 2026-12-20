@@ -38,7 +38,8 @@
   `crates/sol-cli/src/record.rs`, `recording.rs`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
   that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
-  `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, and the unit tests in
+  `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, each crate's
+  `tests/regressions.rs`, and the unit tests in
   `crates/sol-service/src/registration.rs`, `trust.rs`, `winsvc.rs`, `config.rs` and
   `startup_profile.rs`, `crates/sol-ipc/src/identity.rs` and `pipe.rs`, the tests in
   `crates/sol-cli/src/main.rs`, `crates/sol-gui/src/pipe.rs` and `apps.rs`, and
@@ -48,7 +49,7 @@
   command changes.
 - `crates/sol-core/tests/fixtures/recordings/README.md` and
   `crates/sol-service/tests/fixtures/recordings/README.md`: each committed recording fixture's
-  source, schema, hardware, synthetic additions, protected behaviour and test. Update in the same
+  source, schema, hardware, synthetic responses, protected behaviour and test. Update in the same
   change that adds, rebuilds or removes a fixture, or renames the test that replays it (the
   crate's `tests/regressions.rs`, whose index test fails on a missing row).
 - `docs/compat-matrix.md`: the matrix format, precedence and how an entry gets its evidence.

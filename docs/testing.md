@@ -10,8 +10,9 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
   the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics,
-  [single-GPU snapshot replay](#single-gpu-snapshot-replay), [timed capture](#timed-capture) and
-  [ordered replay](#ordered-replay).
+  [single-GPU snapshot replay](#single-gpu-snapshot-replay), [timed capture](#timed-capture),
+  [ordered replay](#ordered-replay) and the [regression fixtures](#regression-fixtures), which
+  `sol-service` replays through the service too.
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
@@ -148,11 +149,12 @@ say it's still loading: the service polls again only after its backoff, in virtu
 adopts the GPU, and the test never sleeps.
 
 Each fixture sits beside its tests in `tests/fixtures/recordings/`, with a README row giving its
-source issue, schema, hardware, the synthetic additions its test makes and the behaviour it
+source issue, schema, hardware, the synthetic responses its test adds and the behaviour it
 protects. A test in each file, from `crates/sol-core/tests/common/fixtures.rs`, fails when a
-fixture doesn't validate, has no row, leaves a column empty, gives another schema, is marked
-simulated where it isn't (or the other way round), or names a test that doesn't load it. To add
-a regression:
+fixture doesn't validate, has no row, leaves its source, hardware, synthetic responses or
+protected behaviour empty, gives another schema, is marked simulated where it isn't (or the other way
+round), or names a test that doesn't load it, and when a row names no fixture. To add a
+regression:
 
 1. Reduce the evidence to the few samples that show the fault. A recording a user shared is
    redacted by `sol record`; check it with `sol recording inspect` before committing it, and
@@ -162,7 +164,7 @@ a regression:
    `cargo run -p sol-core --example record-fixture -- <scenario> <out.json>`.
 2. Build the script with `Recording::scripts`, leave out the reads the code under test never
    makes, and add each write it makes that the recording didn't see with `Script::synthesize`,
-   placed where the code makes it. Recordings hold reads only until selftest capture (#154).
+   placed where the code makes it: `sol record` records reads only.
 3. Assert the behaviour the fix protects, not only that the replay was used up, and call
    `Replay::finish`.
 4. Add the fixture's README row.
