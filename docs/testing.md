@@ -56,10 +56,21 @@ design for multi-segment capture.
 files. It reads the JSON back and checks that an existing destination wins even if it appears
 during capture. A hidden `--segment-bytes` option, refused outside 4,096 bytes to 32 MiB,
 rotates a two-second capture into numbered segments, each within its limit and valid on its
-own. Segment 2's name already taken is refused before capture starts, and a later one taken
-stops capture at rotation without replacing it, keeping the segments before it. The CLI unit
-tests use a controlled clock for missed deadlines, check that rotation loses none of the
-scheduled samples, and that the suggested command quotes paths with spaces.
+own. A file already named as any of the recording's segments, segment 2 or one far past it, is
+refused before capture starts, and nothing is written. The CLI unit tests in
+`crates/sol-cli/src/record/tests.rs` use a controlled clock for missed deadlines, and show that a
+stop request ends the schedule promptly, even mid-wait, with or without a duration. They check
+that rotation loses none of the scheduled samples, that the suggested command quotes paths with
+spaces, that a storage budget must hold two full segments, and that leftover segment names are
+found. Over in-memory storage, rolling retention discards only the oldest segments and never
+passes its budget, counting the segment being written, and what it keeps checks as a suffix whose
+missing start was discarded; without a budget every segment is kept. A failed write keeps the
+completed segments and names the one that failed, an interrupted capture keeps its last segment,
+a segment already moved away counts as discarded, a refused delete names its segment, and a
+capture failure is told from a storage failure. Even under a budget too small for two segments,
+which the CLI refuses, the segment before the one being written is kept. The unit tests in
+`crates/sol-cli/src/recording/tests.rs` give `sol recording`'s two-pass check its reader, and
+show that a segment that changes between the two reads is refused.
 `cargo test --locked -p sol-core --test timed_capture` checks redaction and distinguishes
 initialisation, discovery and sensor failures.
 
@@ -69,13 +80,21 @@ initialisation, discovery and sensor failures.
 `TimedCapture::write_segment`. Segments share a recording identifier and the GPUs' pseudonyms,
 link each to the checksum of the one before, and mark discovery observed in segment 1 and
 inherited after it. Across a sweep of limits, no segment passes its limit and none rotates while
-the next sample would still have fit. The smallest limit that holds a segment's header and ending
-stops capture with `size_limit`, and anything smaller is refused before a byte is written. Unit
-tests in `timed.rs` fill a segment exactly with a known sample, and one byte short of it, and show
-that a sample too large to open the next segment, whose header is longer by its link, stops
-capture rather than being carried over and lost. Edits to a segment's identifier, number, link
-or context are refused, as is a v0.17 recording from before segments. `recording::Sequence`
-takes segments in any order and refuses a gap, a duplicate or a segment from another capture.
+the next sample would still have fit. The smallest limit that holds a segment's header and its
+longest ending, `interrupted`, stops capture with `size_limit`, and anything smaller is refused
+before a byte is written. A capture asked to stop ends its segment `interrupted`, which validates
+even with no samples and has no successor, and an interrupted segment never passes its limit.
+Unit tests in `timed.rs` fill a segment exactly with a known sample, and one byte short of it, and
+show that a sample too large to open the next segment, whose header is longer by its link, stops
+capture rather than being carried over and lost. A segment written under a storage budget records
+it, and one without says nothing about retention; a segment can only have discarded segments
+before it. `Summary::discarded_prefix` tells a start rolling retention discarded, as the last
+segment held says, from one that is simply missing, as it is when the segment that says so isn't
+held or the capture had no budget, and a gap in the middle is never retention's. Every segment of
+a retained recording must have the same budget and never forget a discard. Edits to a segment's
+identifier, number, link or context are refused, as is a v0.17 recording from before segments.
+`recording::Sequence` takes segments in any order and refuses a gap, a duplicate or a segment
+from another capture.
 Its `Summary::whole` is false for a run that misses segment 1 or ends in a rotation. The tests
 reseal edited text as the writer would to show that a forgery with a valid checksum still fails:
 another capture's segment claiming this recording, a link to the wrong checksum, a segment 1
@@ -83,7 +102,11 @@ that says it ended, and a later segment starting inside the one before. Segment 
 discovery, capabilities and its samples. A later segment replays alone with its inherited
 discovery and capabilities answered as optional context, so code that adopts its GPUs can run
 on it. A sequence replays across its boundaries, from segment 1 or from a later one, with
-virtual time ending where the last call did.
+virtual time ending where the last call did. A run of segments is also checked as `sol recording`
+checks a long one, holding one segment at a time: `Sequence::order` over their links, then a
+`Summarizer` over the segments in order, with the same problems as checking them all at once. It
+takes them in any order, takes a suffix and a retained suffix, and what retention kept replays on
+its own with discovery inherited.
 
 ### Discovery run again
 
@@ -129,7 +152,11 @@ go to separate streams. A matching checksum shows integrity only, since anyone c
 It also validates and inspects a rotated recording: all its segments in any order as the whole
 recording, one later segment alone, and a run from a later segment to the end, each said to be
 part of a recording. A gap, a segment from another recording and a damaged segment are refused,
-and a later segment replays on its own and on to the end through `sol_core`.
+and a later segment replays on its own and on to the end through `sol_core`. `--continuous` with
+`--duration`, and a `--max-storage-mib` that can't hold two full segments, are refused before
+anything is captured. A capture of small segments under a 1 MiB budget deletes segment 1, keeps
+no more than the budget, and the segments it kept validate with their missing start reported as
+discarded by rolling retention, which `inspect` reports too.
 
 ### Ordered replay
 

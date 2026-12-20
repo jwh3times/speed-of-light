@@ -76,9 +76,11 @@ and in the scheduled review. These facts apply to this repository only.
   `crates/sol-service/src/winsvc.rs` (windows-service, tracing-appender),
   `crates/sol-ipc/src/protocol.rs` (serde, the pinned wire format),
   `crates/sol-core/src/profile.rs` and `compat.rs` (toml), `crates/sol-core/src/recording/v1.rs`
-  (sha2, and the `serde_json` output a recording's checksum covers),
+  (sha2, and the `serde_json` output a recording's checksum covers) and `recording/file/sequence.rs`
+  (sha2, the digest of discovery a segment's link holds),
   `crates/sol-cli/src/main.rs` and `crates/sol-service/src/cli.rs` (clap),
-  `crates/sol-cli/src/main.rs` and `crates/sol-service/src/main.rs` and `host.rs` (tokio).
+  `crates/sol-cli/src/main.rs` and `crates/sol-service/src/main.rs` and `host.rs` (tokio), and
+  `crates/sol-cli/src/record.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the

@@ -59,7 +59,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `tests/timed_capture.rs`, and its discovery run again after a GPU is lost in
   `tests/rediscovery.rs`, `recording::Recording`, which checks a timed recording file before
   anything reads it, tested in `tests/recording_validation.rs`, `recording::Sequence`, rotated
-  segments checked as one recording and turned into replay scripts, tested in
+  segments checked as one recording (or, with `Sequence::order` and `recording::Summarizer`, a
+  long run of them one segment at a time) and turned into replay scripts, tested in
   `tests/segments.rs`, and `recording::replay`, ordered replay under virtual time, tested in
   `tests/replay.rs`). `tests/regressions.rs` replays the committed recordings in
   `tests/fixtures/recordings/` through the tuner; `examples/record-fixture.rs` makes such a
