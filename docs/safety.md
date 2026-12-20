@@ -61,6 +61,21 @@ it can't tell that from a PC crash, and skipping fails safe. Guarded by
 `service::guard_disarms_once_the_stability_window_passes`. An unreadable sentinel counts as
 tripped (`crashguard::tests::corrupt_sentinel_still_counts_as_armed`).
 
+## Selftest
+
+`sol selftest --write` writes through `tuner::write_and_verify` directly, because it produces
+the matrix's evidence (rule 1 in `AGENTS.md`). Each step changes one control and then restores
+it, whatever the change did.
+
+| Invariant | Where | Guarded by |
+| --- | --- | --- |
+| A step once begun always reaches its restore. Ctrl+C or Ctrl+Break is honoured only between steps, so no change starts after it; a second press only warns | `selftest::run`, `signals::on_stop_keys` | `selftest::tests::cancelling_during_a_step_finishes_its_restore_and_makes_no_other_change`, `selftest::tests::cancelled_before_the_first_step_it_changes_nothing` |
+| Whatever observes the run (the recorder, #154) can fail or panic without stopping a step or changing what it found; its failures are reported apart from the device's results | `selftest::Observed` | `selftest::tests::an_observer_that_fails_every_call_changes_no_result`, `selftest::tests::an_observer_that_panics_is_reported_and_restoring_goes_on` |
+| A restore that fails, even with a cancel and an observer failure at the same moment, is attempted and reported, and the run fails: a failure outranks a cancel | `selftest::run`, `selftest::report`, `selftest::exit_code` | `selftest::tests::a_restore_that_fails_while_cancelling_and_observing_fail_is_attempted_and_reported`, `selftest::tests::a_failed_restore_outranks_the_cancel_in_the_report_and_the_exit_code` |
+| A cancelled run prints no matrix entries, since its evidence is incomplete; settings that can't be read afterwards are reported unknown, never as restored | `selftest::report` | `selftest::tests::a_cancelled_run_reports_what_ran_and_no_matrix_entries`, `selftest::tests::settings_that_cant_be_read_afterwards_are_reported_unknown_and_fail` |
+
+These tests run on simulated GPUs. The real keypress is checked by hand (#179).
+
 ## Server identity
 
 An impostor on the pipe could report fans under control that nothing drives. Clients refuse it
@@ -100,6 +115,12 @@ These are tracked in ROADMAP.md, or in the issue named:
 - **A killed GUI during a switch.** If the tray GUI is killed or crashes while an app rule's
   profile is applied, that profile stays until something else changes it, as a profile applied by
   hand does. Quitting from the tray switches back first.
+- **A selftest ended by force.** Closing the console window, ending `sol` from Task Manager, a
+  crash or a power cut can stop a selftest between a change and its restore, leaving that test
+  setting (a power limit 5 or 10 % below default, a core offset 15 MHz or a memory offset 50 MHz
+  from where it was, or a fixed fan duty) applied until something changes it. `sol probe` shows
+  it, and `sol reset` through the service returns to stock. Only Ctrl+C and Ctrl+Break wait for
+  the restore.
 - **GPU lost while running.** A driver update or reset under a running service isn't recovered
   yet (#32).
 - **Sleep and resume.** Nobody has checked yet whether power and clock settings survive sleep

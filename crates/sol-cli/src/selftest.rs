@@ -1,0 +1,448 @@
+//! `sol selftest --write`: nudge each control, verify it took, and put it back. It produces the
+//! compatibility matrix's evidence, so it writes through `tuner::write_and_verify` directly, and
+//! it always restores.
+//!
+//! Restoring comes first. A step once begun runs to the end of its restore: a cancel is honoured
+//! only between steps, and something observing the run (a recording) can fail without stopping a
+//! step or changing what it found.
+
+use crate::signals;
+use anyhow::{Result, bail};
+use serde::Serialize;
+use sol_core::backend::{DeviceResult, GpuDevice};
+use sol_core::compat::Feature;
+use sol_core::device::{Capabilities, ClockDomain, DeviceInfo, Telemetry, TuningState, Vendor};
+use sol_core::recording::replay::Operation;
+use sol_core::tuner::{self, Action, Outcome};
+use sol_core::units::{MhzOffset, Milliwatts, Percent};
+use sol_service::backends;
+use sol_service::conflicts::{self, Conflict};
+use std::cell::RefCell;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// One control's test: the change, and the restore that puts it back.
+#[derive(Debug, Clone)]
+pub struct Step {
+    pub feature: Feature,
+    pub test: Action,
+    pub restore: Action,
+}
+
+/// The steps for this GPU, each nudging one control from where it is now.
+pub fn plan(dev: &dyn GpuDevice, caps: &Capabilities, before: &TuningState) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if let (Some(pl), Some(orig)) = (caps.power_limit, before.power_limit) {
+        let mut target = Milliwatts(((pl.default.0 as f64) * 0.90) as u32).clamp(pl.min, pl.max);
+        if target == orig {
+            target = Milliwatts(((pl.default.0 as f64) * 0.95) as u32).clamp(pl.min, pl.max);
+        }
+        steps.push(Step {
+            feature: Feature::PowerLimit,
+            test: Action::SetPowerLimit { limit: target },
+            restore: Action::SetPowerLimit { limit: orig },
+        });
+    }
+    for (domain, delta) in [(ClockDomain::Core, 15), (ClockDomain::Memory, 50)] {
+        if let (Some(range), Some(orig)) = (caps.offset(domain), before.offset(domain)) {
+            let up = MhzOffset(orig.0 + delta);
+            let target = if range.contains(up) { up } else { MhzOffset(orig.0 - delta) };
+            steps.push(Step {
+                feature: Feature::ClockOffset,
+                test: Action::SetClockOffset { domain, offset: target },
+                restore: Action::SetClockOffset { domain, offset: orig },
+            });
+        }
+    }
+    if let Some(fc) = caps.fans {
+        let current =
+            dev.telemetry().ok().and_then(|t| t.fans.first().and_then(|f| f.duty)).map_or(0.0, Percent::get);
+        let want = if (current - 60.0).abs() < 10.0 { 75.0 } else { 60.0 };
+        steps.push(Step {
+            feature: Feature::FanControl,
+            test: Action::SetFanDuty { duty: fc.clamp(Percent::clamped(want)) },
+            restore: Action::FansAuto,
+        });
+    }
+    steps
+}
+
+#[derive(Debug, Serialize)]
+pub struct StepResult {
+    pub feature: Feature,
+    test: String,
+    outcome: Outcome,
+    pub restore: Option<Outcome>,
+    /// For a fan test: the driver's targets and the fans' speed once the test settled, which
+    /// tell a fan still spinning up from one that never moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fans: Option<String>,
+}
+
+impl StepResult {
+    pub fn passed(&self) -> bool {
+        self.outcome.is_success() && self.restore.as_ref().is_none_or(Outcome::is_success)
+    }
+}
+
+/// What a selftest did.
+#[derive(Debug)]
+pub struct Run {
+    /// The steps that ran, each with its restore.
+    pub results: Vec<StepResult>,
+    /// The steps a cancel kept from starting.
+    pub not_run: usize,
+    /// The settings once the last step was restored.
+    pub after: DeviceResult<TuningState>,
+    /// What went wrong observing the run. None of it changed a step or its result.
+    pub observer_failures: Vec<String>,
+}
+
+impl Run {
+    pub fn cancelled(&self) -> bool {
+        self.not_run > 0
+    }
+}
+
+/// Run `steps` in order until `cancelled` says to stop. A cancel is honoured only between steps,
+/// so the step under way always reaches its restore and no change starts after it.
+pub fn run(dev: &mut Observed<'_>, steps: Vec<Step>, settle: Duration, cancelled: &dyn Fn() -> bool) -> Run {
+    let total = steps.len();
+    let mut results = Vec::new();
+    for step in steps {
+        if cancelled() {
+            break;
+        }
+        results.push(run_step(dev, step, settle));
+    }
+    let after = dev.tuning_state();
+    Run { not_run: total - results.len(), after, observer_failures: dev.take_failures(), results }
+}
+
+fn run_step(dev: &mut dyn GpuDevice, step: Step, settle: Duration) -> StepResult {
+    let Step { feature, test, restore } = step;
+    let label = test.to_string();
+    let mut fans = None;
+    // Fans take seconds to spin up, so give them a moment before reading what they report
+    // beside the result. The verdict compares the driver's target where there is one.
+    let outcome = if let Action::SetFanDuty { duty } = test {
+        match dev.set_fan_duty(duty) {
+            Err(e) => Outcome::Failed { error: e.to_string() },
+            Ok(()) => {
+                std::thread::sleep(settle);
+                let outcome = tuner::write_and_verify(dev, &test);
+                fans = Some(fan_readings(dev));
+                outcome
+            }
+        }
+    } else {
+        tuner::write_and_verify(dev, &test)
+    };
+    // Always restore, whatever the test did.
+    let restore = Some(tuner::write_and_verify(dev, &restore));
+    StepResult { feature, test: label, outcome, restore, fans }
+}
+
+fn fan_readings(dev: &dyn GpuDevice) -> String {
+    let list = |duties: Vec<Option<Percent>>| {
+        duties
+            .iter()
+            .map(|d| d.map_or_else(|| "?".to_string(), |d| d.to_string()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let target = match dev.fan_targets() {
+        Ok(t) if !t.is_empty() => list(t),
+        _ => "not reported".to_string(),
+    };
+    let now = match dev.telemetry() {
+        Ok(t) => list(t.fans.iter().map(|f| f.duty).collect()),
+        Err(e) => format!("unreadable ({e})"),
+    };
+    format!("driver's target {target}; speed now {now}")
+}
+
+/// Told of each call the selftest makes to the GPU, and what the driver returned.
+pub trait Observer: Send {
+    fn observe(&mut self, operation: &Operation) -> Result<(), String>;
+}
+
+/// No observer.
+pub struct Unobserved;
+
+impl Observer for Unobserved {
+    fn observe(&mut self, _: &Operation) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A GPU whose every call is made first, then told to an observer. What the observer does, a
+/// failure or a panic included, is kept apart: the call's result goes back unchanged.
+#[derive(Debug)]
+pub struct Observed<'a> {
+    inner: &'a mut dyn GpuDevice,
+    observer: RefCell<&'a mut dyn Observer>,
+    failures: RefCell<Vec<String>>,
+}
+
+impl<'a> Observed<'a> {
+    pub fn new(inner: &'a mut dyn GpuDevice, observer: &'a mut dyn Observer) -> Self {
+        Self { inner, observer: RefCell::new(observer), failures: RefCell::default() }
+    }
+
+    fn take_failures(&self) -> Vec<String> {
+        self.failures.take()
+    }
+
+    fn tell<T>(
+        &self,
+        result: DeviceResult<T>,
+        operation: impl FnOnce(&DeviceResult<T>) -> Operation,
+    ) -> DeviceResult<T> {
+        let operation = operation(&result);
+        let mut observer = self.observer.borrow_mut();
+        let told = panic::catch_unwind(AssertUnwindSafe(|| observer.observe(&operation)));
+        let failure = match told {
+            Ok(Ok(())) => None,
+            Ok(Err(failure)) => Some(failure),
+            Err(payload) => Some(format!(
+                "the observer panicked: {}",
+                payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("no message")
+            )),
+        };
+        self.failures.borrow_mut().extend(failure);
+        result
+    }
+}
+
+impl std::fmt::Debug for dyn Observer + '_ {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Observer")
+    }
+}
+
+impl GpuDevice for Observed<'_> {
+    fn info(&self) -> &DeviceInfo {
+        self.inner.info()
+    }
+    fn capabilities(&self) -> DeviceResult<Capabilities> {
+        self.tell(self.inner.capabilities(), |r| Operation::Capabilities(r.clone()))
+    }
+    fn telemetry(&self) -> DeviceResult<Telemetry> {
+        self.tell(self.inner.telemetry(), |r| Operation::Telemetry(r.clone()))
+    }
+    fn tuning_state(&self) -> DeviceResult<TuningState> {
+        self.tell(self.inner.tuning_state(), |r| Operation::TuningState(r.clone()))
+    }
+    fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
+        self.tell(self.inner.fan_targets(), |r| Operation::FanTargets(r.clone()))
+    }
+    fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()> {
+        let result = self.inner.set_power_limit(limit);
+        self.tell(result, |r| Operation::SetPowerLimit(limit, r.clone()))
+    }
+    fn set_clock_offset(&mut self, domain: ClockDomain, offset: MhzOffset) -> DeviceResult<()> {
+        let result = self.inner.set_clock_offset(domain, offset);
+        self.tell(result, |r| Operation::SetClockOffset(domain, offset, r.clone()))
+    }
+    fn set_fan_duty(&mut self, duty: Percent) -> DeviceResult<()> {
+        let result = self.inner.set_fan_duty(duty);
+        self.tell(result, |r| Operation::SetFanDuty(duty, r.clone()))
+    }
+    fn set_fans_auto(&mut self) -> DeviceResult<()> {
+        let result = self.inner.set_fans_auto();
+        self.tell(result, |r| Operation::SetFansAuto(r.clone()))
+    }
+}
+
+/// Exit codes beyond success: something failed or wasn't put back, or a cancel kept steps from
+/// running.
+const FAILED: i32 = 2;
+const CANCELLED: i32 = 130;
+
+pub fn selftest(
+    simulate: Option<u32>,
+    device: Option<String>,
+    write: bool,
+    ignore_conflicts: bool,
+    json: bool,
+) -> Result<()> {
+    if !write {
+        bail!(
+            "selftest changes GPU settings (power limit -10 %, core +15 MHz, memory +50 MHz, fans 60 %, \
+             or 75 % when they already run near 60 %) for a few seconds each and restores them. \
+             Re-run with --write to confirm."
+        );
+    }
+    if simulate.is_none() {
+        let blocking: Vec<_> = conflicts::detect().into_iter().filter(Conflict::blocks_writes).collect();
+        if !blocking.is_empty() && !ignore_conflicts {
+            let names: Vec<_> = blocking.iter().map(|c| c.tool).collect();
+            bail!(
+                "close {} first: it would fight the test over the same settings and the results would be \
+                 meaningless (or pass --ignore-conflicts)",
+                names.join(", ")
+            );
+        }
+    }
+    let mut opened = backends::open_all(simulate, 0.0);
+    let idx = match &device {
+        Some(id) => opened.devices.iter().position(|d| d.info().id.0 == *id),
+        None if opened.devices.len() == 1 => Some(0),
+        None => bail!("several GPUs found; pick one with --device (see `sol probe`)"),
+    };
+    let Some(idx) = idx else { bail!("no such device; see `sol probe`") };
+    let cancel = Arc::new(AtomicBool::new(false));
+    signals::on_stop_keys({
+        let cancel = Arc::clone(&cancel);
+        move || {
+            if cancel.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "still finishing the step under way and putting its setting back: wait for it. \
+                     Closing this window or ending sol now could leave a test setting applied; if \
+                     you do, check with `sol probe`"
+                );
+            } else {
+                eprintln!("stopping after the step under way, once its setting is put back");
+            }
+            true
+        }
+    })?;
+
+    let mut observer = Unobserved;
+    let mut dev = Observed::new(opened.devices[idx].as_mut(), &mut observer);
+    let info = dev.info().clone();
+    let caps = dev.capabilities()?;
+    let before = dev.tuning_state()?;
+    let settle = if info.vendor == Vendor::Simulated { Duration::ZERO } else { Duration::from_secs(3) };
+    let steps = plan(&dev, &caps, &before);
+    let run = run(&mut dev, steps, settle, &|| cancel.load(Ordering::Relaxed));
+    let restored = run.after.as_ref().ok().map(|after| *after == before);
+
+    if json {
+        #[derive(Serialize)]
+        struct Out<'a> {
+            device: &'a DeviceInfo,
+            results: &'a [StepResult],
+            /// `None` when the settings couldn't be read afterwards.
+            restored_to_original: Option<bool>,
+            cancelled: bool,
+            not_run: usize,
+            #[serde(skip_serializing_if = "<[String]>::is_empty")]
+            observer_failures: &'a [String],
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&Out {
+                device: &info,
+                results: &run.results,
+                restored_to_original: restored,
+                cancelled: run.cancelled(),
+                not_run: run.not_run,
+                observer_failures: &run.observer_failures,
+            })?
+        );
+    } else {
+        report(&mut std::io::stdout().lock(), &info, &run, restored)?;
+    }
+    if let Some(code) = exit_code(&run, restored) {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
+/// How the selftest ends, beyond success: a failure, or settings not known to be back, outranks a
+/// cancel.
+fn exit_code(run: &Run, restored: Option<bool>) -> Option<i32> {
+    if restored != Some(true) || run.results.iter().any(|r| !r.passed()) {
+        Some(FAILED)
+    } else if run.cancelled() {
+        Some(CANCELLED)
+    } else {
+        None
+    }
+}
+
+fn report(out: &mut dyn std::io::Write, info: &DeviceInfo, run: &Run, restored: Option<bool>) -> Result<()> {
+    writeln!(
+        out,
+        "{} ({}, driver {})",
+        info.name,
+        info.architecture.as_deref().unwrap_or("?"),
+        info.driver_version.as_deref().unwrap_or("?")
+    )?;
+    for r in &run.results {
+        writeln!(
+            out,
+            "  {:<4} {:<13} {:<28} {:?}",
+            if r.passed() { "PASS" } else { "FAIL" },
+            r.feature.to_string(),
+            r.test,
+            r.outcome
+        )?;
+        if let Some(fans) = &r.fans {
+            writeln!(out, "       fans: {fans}")?;
+        }
+        if let Some(rest) = r.restore.as_ref().filter(|o| !o.is_success()) {
+            writeln!(out, "       restore failed: {rest:?}")?;
+        }
+    }
+    if run.cancelled() {
+        writeln!(out, "  cancelled: {} of {} tests not run", run.not_run, run.results.len() + run.not_run)?;
+    }
+    if let [first, ..] = run.observer_failures.as_slice() {
+        writeln!(
+            out,
+            "  observing the run failed {} times, which changed no result: {first}",
+            run.observer_failures.len()
+        )?;
+    }
+    match (&run.after, restored) {
+        (Err(e), _) => writeln!(
+            out,
+            "  settings restored to original: UNKNOWN (couldn't read them: {e}) - check with `sol probe`"
+        )?,
+        (Ok(_), Some(true)) => writeln!(out, "  settings restored to original: yes")?,
+        (Ok(_), _) => writeln!(out, "  settings restored to original: NO - check with `sol probe`")?,
+    }
+    if run.cancelled() {
+        writeln!(
+            out,
+            "\nNo compatibility matrix entries: the selftest was cancelled before it finished. Run it to the end for them."
+        )?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "\nCompatibility matrix entries for these results (add the hardware report link as evidence):\n"
+    )?;
+    let mut features: Vec<Feature> = run.results.iter().map(|r| r.feature).collect();
+    features.dedup();
+    for feature in features {
+        let rows: Vec<&StepResult> = run.results.iter().filter(|r| r.feature == feature).collect();
+        let status = if rows.iter().all(|r| r.passed()) { "verified" } else { "broken" };
+        let detail: Vec<String> = rows.iter().map(|r| format!("{}: {:?}", r.test, r.outcome)).collect();
+        writeln!(out, "[[entry]]")?;
+        writeln!(out, "vendor = \"{}\"", serde_json::to_value(info.vendor)?.as_str().unwrap_or("?"))?;
+        writeln!(out, "feature = \"{feature}\"")?;
+        writeln!(out, "status = \"{status}\"")?;
+        if let Some(d) = &info.driver_version {
+            writeln!(out, "min_driver = \"{d}\"\nmax_driver = \"{d}\"")?;
+        }
+        if let Some(a) = &info.architecture {
+            writeln!(out, "architecture = \"{a}\"")?;
+        }
+        writeln!(out, "note = \"sol selftest on {}: {}\"", info.name, detail.join("; ").replace('"', "'"))?;
+        writeln!(out, "evidence = \"<link to your hardware report issue>\"\n")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
