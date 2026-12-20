@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One control's test: the change, and the restore that puts it back.
 #[derive(Debug, Clone)]
@@ -94,6 +94,8 @@ pub struct Run {
     pub results: Vec<StepResult>,
     /// The steps a cancel kept from starting.
     pub not_run: usize,
+    /// The settings before the first step, which every restore puts back.
+    pub before: TuningState,
     /// The settings once the last step was restored.
     pub after: DeviceResult<TuningState>,
     /// What went wrong observing the run. None of it changed a step or its result.
@@ -104,11 +106,23 @@ impl Run {
     pub fn cancelled(&self) -> bool {
         self.not_run > 0
     }
+
+    /// Whether the settings are back where they started: `None` when they couldn't be read.
+    pub fn restored(&self) -> Option<bool> {
+        self.after.as_ref().ok().map(|after| *after == self.before)
+    }
 }
 
-/// Run `steps` in order until `cancelled` says to stop. A cancel is honoured only between steps,
-/// so the step under way always reaches its restore and no change starts after it.
-pub fn run(dev: &mut Observed<'_>, steps: Vec<Step>, settle: Duration, cancelled: &dyn Fn() -> bool) -> Run {
+/// Run `steps`, planned from `before`, in order until `cancelled` says to stop. A cancel is
+/// honoured only between steps, so the step under way always reaches its restore and no change
+/// starts after it.
+pub fn run_steps(
+    dev: &mut Observed<'_>,
+    before: TuningState,
+    steps: Vec<Step>,
+    settle: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Run {
     let total = steps.len();
     let mut results = Vec::new();
     for step in steps {
@@ -118,7 +132,7 @@ pub fn run(dev: &mut Observed<'_>, steps: Vec<Step>, settle: Duration, cancelled
         results.push(run_step(dev, step, settle));
     }
     let after = dev.tuning_state();
-    Run { not_run: total - results.len(), after, observer_failures: dev.take_failures(), results }
+    Run { not_run: total - results.len(), before, after, observer_failures: dev.take_failures(), results }
 }
 
 fn run_step(dev: &mut dyn GpuDevice, step: Step, settle: Duration) -> StepResult {
@@ -164,23 +178,23 @@ fn fan_readings(dev: &dyn GpuDevice) -> String {
     format!("driver's target {target}; speed now {now}")
 }
 
-/// Told of each call the selftest makes to the GPU, and what the driver returned.
+/// Told of each call the selftest makes to the GPU, once it has returned: what the driver
+/// returned, when the call started and how long it took.
 pub trait Observer: Send {
-    fn observe(&mut self, operation: &Operation) -> Result<(), String>;
+    fn observe(&mut self, operation: &Operation, started: Instant, took: Duration) -> Result<(), String>;
 }
 
 /// No observer.
 pub struct Unobserved;
 
 impl Observer for Unobserved {
-    fn observe(&mut self, _: &Operation) -> Result<(), String> {
+    fn observe(&mut self, _: &Operation, _: Instant, _: Duration) -> Result<(), String> {
         Ok(())
     }
 }
 
 /// A GPU whose every call is made first, then told to an observer. What the observer does, a
 /// failure or a panic included, is kept apart: the call's result goes back unchanged.
-#[derive(Debug)]
 pub struct Observed<'a> {
     inner: &'a mut dyn GpuDevice,
     observer: RefCell<&'a mut dyn Observer>,
@@ -196,14 +210,17 @@ impl<'a> Observed<'a> {
         self.failures.take()
     }
 
+    /// Tell the observer of a call that started at `started` and returned `result`.
     fn tell<T>(
         &self,
+        started: Instant,
         result: DeviceResult<T>,
         operation: impl FnOnce(&DeviceResult<T>) -> Operation,
     ) -> DeviceResult<T> {
+        let took = started.elapsed();
         let operation = operation(&result);
         let mut observer = self.observer.borrow_mut();
-        let told = panic::catch_unwind(AssertUnwindSafe(|| observer.observe(&operation)));
+        let told = panic::catch_unwind(AssertUnwindSafe(|| observer.observe(&operation, started, took)));
         let failure = match told {
             Ok(Ok(())) => None,
             Ok(Err(failure)) => Some(failure),
@@ -221,9 +238,9 @@ impl<'a> Observed<'a> {
     }
 }
 
-impl std::fmt::Debug for dyn Observer + '_ {
+impl std::fmt::Debug for Observed<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Observer")
+        f.debug_struct("Observed").field("inner", &self.inner).finish_non_exhaustive()
     }
 }
 
@@ -232,32 +249,44 @@ impl GpuDevice for Observed<'_> {
         self.inner.info()
     }
     fn capabilities(&self) -> DeviceResult<Capabilities> {
-        self.tell(self.inner.capabilities(), |r| Operation::Capabilities(r.clone()))
+        let started = Instant::now();
+        let result = self.inner.capabilities();
+        self.tell(started, result, |r| Operation::Capabilities(r.clone()))
     }
     fn telemetry(&self) -> DeviceResult<Telemetry> {
-        self.tell(self.inner.telemetry(), |r| Operation::Telemetry(r.clone()))
+        let started = Instant::now();
+        let result = self.inner.telemetry();
+        self.tell(started, result, |r| Operation::Telemetry(r.clone()))
     }
     fn tuning_state(&self) -> DeviceResult<TuningState> {
-        self.tell(self.inner.tuning_state(), |r| Operation::TuningState(r.clone()))
+        let started = Instant::now();
+        let result = self.inner.tuning_state();
+        self.tell(started, result, |r| Operation::TuningState(r.clone()))
     }
     fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
-        self.tell(self.inner.fan_targets(), |r| Operation::FanTargets(r.clone()))
+        let started = Instant::now();
+        let result = self.inner.fan_targets();
+        self.tell(started, result, |r| Operation::FanTargets(r.clone()))
     }
     fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()> {
+        let started = Instant::now();
         let result = self.inner.set_power_limit(limit);
-        self.tell(result, |r| Operation::SetPowerLimit(limit, r.clone()))
+        self.tell(started, result, |r| Operation::SetPowerLimit(limit, r.clone()))
     }
     fn set_clock_offset(&mut self, domain: ClockDomain, offset: MhzOffset) -> DeviceResult<()> {
+        let started = Instant::now();
         let result = self.inner.set_clock_offset(domain, offset);
-        self.tell(result, |r| Operation::SetClockOffset(domain, offset, r.clone()))
+        self.tell(started, result, |r| Operation::SetClockOffset(domain, offset, r.clone()))
     }
     fn set_fan_duty(&mut self, duty: Percent) -> DeviceResult<()> {
+        let started = Instant::now();
         let result = self.inner.set_fan_duty(duty);
-        self.tell(result, |r| Operation::SetFanDuty(duty, r.clone()))
+        self.tell(started, result, |r| Operation::SetFanDuty(duty, r.clone()))
     }
     fn set_fans_auto(&mut self) -> DeviceResult<()> {
+        let started = Instant::now();
         let result = self.inner.set_fans_auto();
-        self.tell(result, |r| Operation::SetFansAuto(r.clone()))
+        self.tell(started, result, |r| Operation::SetFansAuto(r.clone()))
     }
 }
 
@@ -302,15 +331,7 @@ pub fn selftest(
     signals::on_stop_keys({
         let cancel = Arc::clone(&cancel);
         move || {
-            if cancel.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "still finishing the step under way and putting its setting back: wait for it. \
-                     Closing this window or ending sol now could leave a test setting applied; if \
-                     you do, check with `sol probe`"
-                );
-            } else {
-                eprintln!("stopping after the step under way, once its setting is put back");
-            }
+            eprintln!("{}", stop_key_pressed(&cancel));
             true
         }
     })?;
@@ -322,8 +343,7 @@ pub fn selftest(
     let before = dev.tuning_state()?;
     let settle = if info.vendor == Vendor::Simulated { Duration::ZERO } else { Duration::from_secs(3) };
     let steps = plan(&dev, &caps, &before);
-    let run = run(&mut dev, steps, settle, &|| cancel.load(Ordering::Relaxed));
-    let restored = run.after.as_ref().ok().map(|after| *after == before);
+    let run = run_steps(&mut dev, before, steps, settle, &|| cancel.load(Ordering::Relaxed));
 
     if json {
         #[derive(Serialize)]
@@ -342,25 +362,36 @@ pub fn selftest(
             serde_json::to_string_pretty(&Out {
                 device: &info,
                 results: &run.results,
-                restored_to_original: restored,
+                restored_to_original: run.restored(),
                 cancelled: run.cancelled(),
                 not_run: run.not_run,
                 observer_failures: &run.observer_failures,
             })?
         );
     } else {
-        report(&mut std::io::stdout().lock(), &info, &run, restored)?;
+        report(&mut std::io::stdout().lock(), &info, &run)?;
     }
-    if let Some(code) = exit_code(&run, restored) {
+    if let Some(code) = exit_code(&run) {
         std::process::exit(code);
     }
     Ok(())
 }
 
+/// Ask the selftest to stop after the step under way, and say what happens now. Every press keeps
+/// the step going to its restore: only closing the console or ending sol stops it sooner.
+fn stop_key_pressed(cancel: &AtomicBool) -> &'static str {
+    if cancel.swap(true, Ordering::Relaxed) {
+        "still finishing the step under way and putting its setting back: wait for it. Closing this \
+         window or ending sol now could leave a test setting applied; if you do, check with `sol probe`"
+    } else {
+        "stopping after the step under way, once its setting is put back"
+    }
+}
+
 /// How the selftest ends, beyond success: a failure, or settings not known to be back, outranks a
 /// cancel.
-fn exit_code(run: &Run, restored: Option<bool>) -> Option<i32> {
-    if restored != Some(true) || run.results.iter().any(|r| !r.passed()) {
+fn exit_code(run: &Run) -> Option<i32> {
+    if run.restored() != Some(true) || run.results.iter().any(|r| !r.passed()) {
         Some(FAILED)
     } else if run.cancelled() {
         Some(CANCELLED)
@@ -369,7 +400,7 @@ fn exit_code(run: &Run, restored: Option<bool>) -> Option<i32> {
     }
 }
 
-fn report(out: &mut dyn std::io::Write, info: &DeviceInfo, run: &Run, restored: Option<bool>) -> Result<()> {
+fn report(out: &mut dyn std::io::Write, info: &DeviceInfo, run: &Run) -> Result<()> {
     writeln!(
         out,
         "{} ({}, driver {})",
@@ -403,13 +434,13 @@ fn report(out: &mut dyn std::io::Write, info: &DeviceInfo, run: &Run, restored: 
             run.observer_failures.len()
         )?;
     }
-    match (&run.after, restored) {
-        (Err(e), _) => writeln!(
+    match &run.after {
+        Err(e) => writeln!(
             out,
             "  settings restored to original: UNKNOWN (couldn't read them: {e}) - check with `sol probe`"
         )?,
-        (Ok(_), Some(true)) => writeln!(out, "  settings restored to original: yes")?,
-        (Ok(_), _) => writeln!(out, "  settings restored to original: NO - check with `sol probe`")?,
+        Ok(after) if *after == run.before => writeln!(out, "  settings restored to original: yes")?,
+        Ok(_) => writeln!(out, "  settings restored to original: NO - check with `sol probe`")?,
     }
     if run.cancelled() {
         writeln!(

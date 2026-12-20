@@ -3,8 +3,9 @@
 use anyhow::{Context, Result};
 
 /// Call `pressed` at each Ctrl+C or Ctrl+Break, which no longer end the process, until it
-/// returns `false`. Listening starts before this returns, so a key pressed after it is never
-/// missed. Closing the console or ending the process still stops it at once.
+/// returns `false`. On Windows, listening starts before this returns, so a key pressed after it
+/// is never missed; elsewhere it starts once the listener first runs. Closing the console or
+/// ending the process still stops it at once.
 pub fn on_stop_keys(mut pressed: impl FnMut() -> bool + Send + 'static) -> Result<()> {
     #[cfg(windows)]
     {

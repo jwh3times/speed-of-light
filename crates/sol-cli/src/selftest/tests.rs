@@ -5,12 +5,14 @@ use sol_core::recording::replay::{Call, Operation};
 use sol_core::sim::{SimConfig, SimulatedGpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// What the observer saw, and how it behaves: it fails or panics on the calls it's told to, and
 /// can ask the selftest to stop, or make the GPU refuse writes, the moment it sees a call.
 #[derive(Default)]
 struct Watcher {
     seen: Arc<Mutex<Vec<Operation>>>,
+    timings: Arc<Mutex<Vec<(Instant, Duration)>>>,
     fail: bool,
     panic_on: Option<Call>,
     cancel_on: Option<(Call, Arc<AtomicBool>)>,
@@ -18,9 +20,10 @@ struct Watcher {
 }
 
 impl Observer for Watcher {
-    fn observe(&mut self, operation: &Operation) -> Result<(), String> {
+    fn observe(&mut self, operation: &Operation, started: Instant, took: Duration) -> Result<(), String> {
         let call = operation.call();
         self.seen.lock().unwrap().push(operation.clone());
+        self.timings.lock().unwrap().push((started, took));
         if let Some((on, cancel)) = &self.cancel_on
             && *on == call
         {
@@ -44,12 +47,20 @@ fn gpu() -> SimulatedGpu {
 
 /// A whole selftest on `gpu`: planned and run through `observer`, stopping when `cancel` is set.
 fn selftest_on(gpu: &SimulatedGpu, observer: &mut dyn Observer, cancel: &AtomicBool) -> (Run, TuningState) {
-    let mut dev = gpu.clone();
-    let mut observed = Observed::new(&mut dev, observer);
+    selftest_on_device(&mut gpu.clone(), observer, cancel)
+}
+
+fn selftest_on_device(
+    dev: &mut dyn GpuDevice,
+    observer: &mut dyn Observer,
+    cancel: &AtomicBool,
+) -> (Run, TuningState) {
+    let mut observed = Observed::new(dev, observer);
     let before = observed.tuning_state().unwrap();
     let caps = observed.capabilities().unwrap();
     let steps = plan(&observed, &caps, &before);
-    let run = run(&mut observed, steps, Duration::ZERO, &|| cancel.load(Ordering::Relaxed));
+    let run =
+        run_steps(&mut observed, before.clone(), steps, Duration::ZERO, &|| cancel.load(Ordering::Relaxed));
     (run, before)
 }
 
@@ -175,36 +186,125 @@ fn a_restore_that_fails_while_cancelling_and_observing_fail_is_attempted_and_rep
 }
 
 #[test]
-fn an_observer_that_panics_is_reported_and_restoring_goes_on() {
+fn an_observer_that_panics_on_a_change_or_its_restore_is_reported_and_restoring_goes_on() {
     let gpu = gpu();
-    let seen = Arc::default();
+    let restore = Call::SetPowerLimit(gpu.clone().tuning_state().unwrap().power_limit.unwrap());
+    for panic_on in [first_test(&gpu), restore] {
+        let gpu = self::gpu();
+        let seen = Arc::default();
+        let mut watcher = Watcher { seen: Arc::clone(&seen), panic_on: Some(panic_on), ..Watcher::default() };
+        let (run, before) = selftest_on(&gpu, &mut watcher, &AtomicBool::new(false));
+        assert!(run.results.iter().all(StepResult::passed), "{panic_on}: {:#?}", run.results);
+        assert_eq!(run.after.unwrap(), before, "{panic_on}");
+        let writes = writes(&seen.lock().unwrap());
+        assert_eq!(writes.len(), 9, "{panic_on}: {writes:?}");
+        assert_eq!(writes.iter().filter(|w| **w == panic_on).count(), 1, "{panic_on}: {writes:?}");
+        assert_eq!(run.observer_failures.len(), 1, "{panic_on}");
+        assert!(
+            run.observer_failures[0].contains(&format!("the observer broke on {panic_on}")),
+            "{:?}",
+            run.observer_failures
+        );
+    }
+}
+
+/// A simulated GPU whose writes take a while, as a real driver's can.
+#[derive(Debug)]
+struct Slow(SimulatedGpu);
+
+const WRITE_TAKES: Duration = Duration::from_millis(5);
+
+impl GpuDevice for Slow {
+    fn info(&self) -> &sol_core::device::DeviceInfo {
+        self.0.info()
+    }
+    fn capabilities(&self) -> sol_core::backend::DeviceResult<sol_core::device::Capabilities> {
+        self.0.capabilities()
+    }
+    fn telemetry(&self) -> sol_core::backend::DeviceResult<sol_core::device::Telemetry> {
+        self.0.telemetry()
+    }
+    fn tuning_state(&self) -> sol_core::backend::DeviceResult<TuningState> {
+        self.0.tuning_state()
+    }
+    fn fan_targets(&self) -> sol_core::backend::DeviceResult<Vec<Option<Percent>>> {
+        self.0.fan_targets()
+    }
+    fn set_power_limit(&mut self, limit: Milliwatts) -> sol_core::backend::DeviceResult<()> {
+        std::thread::sleep(WRITE_TAKES);
+        self.0.set_power_limit(limit)
+    }
+    fn set_clock_offset(
+        &mut self,
+        domain: ClockDomain,
+        offset: MhzOffset,
+    ) -> sol_core::backend::DeviceResult<()> {
+        std::thread::sleep(WRITE_TAKES);
+        self.0.set_clock_offset(domain, offset)
+    }
+    fn set_fan_duty(&mut self, duty: Percent) -> sol_core::backend::DeviceResult<()> {
+        std::thread::sleep(WRITE_TAKES);
+        self.0.set_fan_duty(duty)
+    }
+    fn set_fans_auto(&mut self) -> sol_core::backend::DeviceResult<()> {
+        std::thread::sleep(WRITE_TAKES);
+        self.0.set_fans_auto()
+    }
+}
+
+#[test]
+fn the_observer_learns_when_each_call_started_and_how_long_it_took() {
+    let (seen, timings) = (Arc::default(), Arc::default());
     let mut watcher =
-        Watcher { seen: Arc::clone(&seen), panic_on: Some(first_test(&gpu)), ..Watcher::default() };
-    let (run, before) = selftest_on(&gpu, &mut watcher, &AtomicBool::new(false));
-    assert!(run.results.iter().all(StepResult::passed), "{:#?}", run.results);
-    assert_eq!(run.after.unwrap(), before);
-    assert_eq!(writes(&seen.lock().unwrap()).len(), 9);
-    assert_eq!(run.observer_failures.len(), 1);
-    assert!(run.observer_failures[0].contains("the observer broke on"), "{:?}", run.observer_failures);
+        Watcher { seen: Arc::clone(&seen), timings: Arc::clone(&timings), ..Watcher::default() };
+    selftest_on_device(&mut Slow(gpu()), &mut watcher, &AtomicBool::new(false));
+    let (seen, timings) = (seen.lock().unwrap(), timings.lock().unwrap());
+    assert_eq!(seen.len(), timings.len());
+    assert!(writes(&seen).len() == 9);
+    for (i, (operation, (started, took))) in seen.iter().zip(timings.iter()).enumerate() {
+        // A write's time is the driver's: it starts before the call, not when the call returns.
+        if !writes(std::slice::from_ref(operation)).is_empty() {
+            assert!(*took >= WRITE_TAKES, "{operation:?} took {took:?}");
+        }
+        // Calls follow each other: each starts once the one before has returned.
+        if let Some((next, _)) = timings.get(i + 1) {
+            assert!(*next >= *started + *took, "{operation:?}");
+        }
+    }
+}
+
+#[test]
+fn every_stop_key_lets_the_step_finish_and_the_later_ones_say_to_wait() {
+    let cancel = AtomicBool::new(false);
+    let first = stop_key_pressed(&cancel);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(first.contains("stopping after the step under way"), "{first}");
+    for _ in 0..2 {
+        let later = stop_key_pressed(&cancel);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(
+            later.contains("wait for it") && later.contains("could leave a test setting applied"),
+            "{later}"
+        );
+    }
 }
 
 /// The report `sol selftest` prints for `run`.
-fn printed(gpu: &SimulatedGpu, run: &Run, restored: Option<bool>) -> String {
+fn printed(gpu: &SimulatedGpu, run: &Run) -> String {
     let mut out = Vec::new();
-    report(&mut out, gpu.info(), run, restored).unwrap();
+    report(&mut out, gpu.info(), run).unwrap();
     String::from_utf8(out).unwrap()
 }
 
 #[test]
 fn a_finished_run_reports_its_matrix_entries_and_succeeds() {
     let gpu = gpu();
-    let (run, before) = selftest_on(&gpu, &mut Unobserved, &AtomicBool::new(false));
-    let restored = Some(run.after.as_ref().unwrap() == &before);
-    let report = printed(&gpu, &run, restored);
+    let (run, _) = selftest_on(&gpu, &mut Unobserved, &AtomicBool::new(false));
+    let report = printed(&gpu, &run);
     assert!(report.contains("settings restored to original: yes"), "{report}");
     assert_eq!(report.matches("[[entry]]").count(), 3, "{report}");
     assert!(!report.contains("cancelled"), "{report}");
-    assert_eq!(exit_code(&run, restored), None);
+    assert_eq!(exit_code(&run), None);
 }
 
 #[test]
@@ -216,9 +316,8 @@ fn a_cancelled_run_reports_what_ran_and_no_matrix_entries() {
         cancel_on: Some((first_test(&gpu), Arc::clone(&cancel))),
         ..Watcher::default()
     };
-    let (run, before) = selftest_on(&gpu, &mut watcher, &cancel);
-    let restored = Some(run.after.as_ref().unwrap() == &before);
-    let report = printed(&gpu, &run, restored);
+    let (run, _) = selftest_on(&gpu, &mut watcher, &cancel);
+    let report = printed(&gpu, &run);
     for line in [
         "PASS power_limit",
         "cancelled: 3 of 4 tests not run",
@@ -229,7 +328,7 @@ fn a_cancelled_run_reports_what_ran_and_no_matrix_entries() {
         assert!(report.contains(line), "missing {line:?} in:\n{report}");
     }
     assert!(!report.contains("[[entry]]") && !report.contains("clock_offset"), "{report}");
-    assert_eq!(exit_code(&run, restored), Some(CANCELLED));
+    assert_eq!(exit_code(&run), Some(CANCELLED));
 }
 
 #[test]
@@ -242,15 +341,14 @@ fn a_failed_restore_outranks_the_cancel_in_the_report_and_the_exit_code() {
         refuse_writes_on: Some((test, gpu.clone())),
         ..Watcher::default()
     };
-    let (run, before) = selftest_on(&gpu, &mut watcher, &cancel);
-    let restored = Some(run.after.as_ref().unwrap() == &before);
-    let report = printed(&gpu, &run, restored);
+    let (run, _) = selftest_on(&gpu, &mut watcher, &cancel);
+    let report = printed(&gpu, &run);
     for line in
         ["FAIL power_limit", "restore failed:", "cancelled: 3 of 4", "settings restored to original: NO"]
     {
         assert!(report.contains(line), "missing {line:?} in:\n{report}");
     }
-    assert_eq!(exit_code(&run, restored), Some(FAILED));
+    assert_eq!(exit_code(&run), Some(FAILED));
 }
 
 #[test]
@@ -258,10 +356,10 @@ fn settings_that_cant_be_read_afterwards_are_reported_unknown_and_fail() {
     let gpu = gpu();
     let (mut run, _) = selftest_on(&gpu, &mut Unobserved, &AtomicBool::new(false));
     run.after = Err(DeviceError::Lost);
-    let report = printed(&gpu, &run, None);
+    let report = printed(&gpu, &run);
     assert!(
         report.contains("settings restored to original: UNKNOWN (couldn't read them: device lost"),
         "{report}"
     );
-    assert_eq!(exit_code(&run, None), Some(FAILED));
+    assert_eq!(exit_code(&run), Some(FAILED));
 }
