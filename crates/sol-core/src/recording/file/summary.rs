@@ -109,7 +109,7 @@ impl Summarizer {
 /// A summary under way, from its first segment on.
 #[derive(Debug)]
 pub(super) struct Partial {
-    first: Summary,
+    summary: Summary,
     observed: bool,
     /// When its first segment ended, for one with no samples.
     first_end: u64,
@@ -127,7 +127,7 @@ impl Partial {
     pub(super) fn new(first: &v1::Timed) -> Self {
         let observed = first.context == v1::Context::Observed;
         let mut partial = Self {
-            first: Summary {
+            summary: Summary {
                 schema: first.recording_schema,
                 recording_id: RecordingId::checked(first.recording_id.clone()),
                 segments: first.segment..=first.segment,
@@ -166,7 +166,7 @@ impl Partial {
                     partial.call(format!("{} discovery", backend.name), d.duration_ns);
                 }
             }
-            partial.first.backends.push(BackendSummary {
+            partial.summary.backends.push(BackendSummary {
                 name: backend.name.clone(),
                 initialization: backend.initialization.value.map_err(RuntimeFailure::describe),
                 discovery: backend.discovery.as_ref().map(|d| d.value.map_err(RuntimeFailure::describe)),
@@ -174,12 +174,12 @@ impl Partial {
             });
             for card in &backend.devices {
                 let info = &card.info.value;
-                let n = partial.first.gpus.len() + 1;
+                let n = partial.summary.gpus.len() + 1;
                 if observed {
                     partial.call(format!("GPU {n} info"), card.info.duration_ns);
                     partial.call(format!("GPU {n} capabilities"), card.capabilities.duration_ns);
                 }
-                partial.first.gpus.push(GpuSummary {
+                partial.summary.gpus.push(GpuSummary {
                     id: info.id.clone(),
                     backend: backend.name.clone(),
                     vendor: info.vendor,
@@ -193,7 +193,7 @@ impl Partial {
             }
         }
         partial.tallies =
-            vec![[Tally::default(), Tally::default(), Tally::default()]; partial.first.gpus.len()];
+            vec![[Tally::default(), Tally::default(), Tally::default()]; partial.summary.gpus.len()];
         partial
     }
 
@@ -206,14 +206,14 @@ impl Partial {
 
     /// Add the next segment, in order: the first, then each one after it.
     pub(super) fn add(&mut self, doc: &v1::Timed) {
-        self.first.segments = *self.first.segments.start()..=doc.segment;
-        self.first.stop = doc.stop.into();
-        self.first.retention = doc.retention.map(Into::into);
+        self.summary.segments = *self.summary.segments.start()..=doc.segment;
+        self.summary.stop = doc.stop.into();
+        self.summary.retention = doc.retention.map(Into::into);
         for poll in &doc.samples {
-            self.first.samples += 1;
+            self.summary.samples += 1;
             for retry in &poll.rediscoveries {
                 // Validation names a backend that discovered, so it's summarised.
-                let Some(backend) = self.first.backends.iter_mut().find(|b| b.name == retry.backend) else {
+                let Some(backend) = self.summary.backends.iter_mut().find(|b| b.name == retry.backend) else {
                     continue;
                 };
                 let d = &retry.discovery;
@@ -228,7 +228,7 @@ impl Partial {
                 }
             }
             for reading in &poll.readings {
-                let Some(n) = self.first.gpus.iter().position(|g| g.id == reading.id) else { continue };
+                let Some(n) = self.summary.gpus.iter().position(|g| g.id == reading.id) else { continue };
                 let tally = &mut self.tallies[n];
                 tally[0].add(&reading.telemetry.value);
                 tally[1].add(&reading.tuning_state.value);
@@ -253,7 +253,7 @@ impl Partial {
     }
 
     pub(super) fn finish(self) -> Summary {
-        let mut summary = self.first;
+        let mut summary = self.summary;
         for (gpu, tally) in summary.gpus.iter_mut().zip(self.tallies) {
             gpu.reads = ["telemetry", "tuning state", "fan targets"]
                 .into_iter()

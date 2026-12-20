@@ -1,6 +1,7 @@
 //! Segments checked together as one recording.
 
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// Segments of one recording, each checked as a [`Recording`], that follow one another with no
 /// segment missing between them. It needn't start at segment 1 or reach the last segment:
@@ -26,8 +27,9 @@ pub struct Link {
     stop: v1::Stop,
     first_own_start: Option<u64>,
     last_end: u64,
-    /// What discovery found, as written. One that can't be written matches nothing.
-    discovery: Option<String>,
+    /// A digest of what discovery found, as written. One that can't be written matches
+    /// nothing.
+    discovery: Option<[u8; 32]>,
     retention: Option<v1::Retention>,
 }
 
@@ -41,7 +43,7 @@ impl Link {
             stop: doc.stop,
             first_own_start: first_own_start(doc),
             last_end: last_end(doc),
-            discovery: serde_json::to_string(&doc.backends).ok(),
+            discovery: serde_json::to_vec(&doc.backends).ok().map(|json| Sha256::digest(json).into()),
             retention: doc.retention,
         }
     }
@@ -60,8 +62,8 @@ impl Sequence {
     /// Check that segments, given in any order, are consecutive segments of one recording.
     /// Each comes with the name problems call it by, such as its path.
     pub fn new(segments: Vec<(String, Recording)>) -> Result<Self, Invalid> {
-        let links = segments.iter().map(|(name, r)| (name.clone(), r.link())).collect();
-        let order = Self::order(links)?;
+        let links: Vec<_> = segments.iter().map(|(name, r)| (name.clone(), r.link())).collect();
+        let order = Self::order(&links)?;
         let mut segments: Vec<Option<Recording>> = segments.into_iter().map(|(_, r)| Some(r)).collect();
         let mut ordered = order.into_iter().filter_map(|i| segments.get_mut(i).and_then(Option::take));
         match ordered.next() {
@@ -73,7 +75,7 @@ impl Sequence {
     /// Check that segments, given in any order by their links, are consecutive segments of one
     /// recording, as [`Sequence::new`] does. Each comes with the name problems call it by.
     /// Returns where each was given, in segment order.
-    pub fn order(links: Vec<(String, Link)>) -> Result<Vec<usize>, Invalid> {
+    pub fn order(links: &[(String, Link)]) -> Result<Vec<usize>, Invalid> {
         let mut problems = Vec::new();
         let Some((first_name, first)) = links.first() else {
             return Err(Invalid { problems: vec!["there are no segments to check".into()] });

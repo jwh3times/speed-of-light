@@ -77,7 +77,7 @@ fn summary(files: &[PathBuf]) -> Result<Summary> {
     }
     let links =
         files.iter().map(|f| Ok((f.display().to_string(), read(f)?.link()))).collect::<Result<Vec<_>>>()?;
-    let order = Sequence::order(links.clone()).map_err(|invalid| {
+    let order = Sequence::order(&links).map_err(|invalid| {
         listing("these files aren't one recording's consecutive segments:", &invalid.problems)
     })?;
     let mut summarizer = Summarizer::default();
@@ -147,7 +147,10 @@ fn part(s: &Summary) -> String {
     if let Some((earlier, isnt, was)) = earlier {
         missing.push(match &s.retention {
             Some(r) if s.discarded_prefix() => {
-                format!("{earlier} {was} discarded by rolling retention, to stay within {}", budget(r))
+                format!(
+                    "{earlier} {was} discarded by rolling retention, to stay within {}",
+                    storage_budget(r)
+                )
             }
             _ => format!("{earlier} {isnt} here"),
         });
@@ -162,7 +165,7 @@ fn part(s: &Summary) -> String {
 }
 
 /// A storage budget as given to `sol record --max-storage-mib`.
-fn budget(r: &Retention) -> String {
+fn storage_budget(r: &Retention) -> String {
     const MIB: u64 = 1024 * 1024;
     let bytes = r.max_storage_bytes;
     if bytes % MIB == 0 {
@@ -175,7 +178,7 @@ fn budget(r: &Retention) -> String {
 fn stop(stop: Stop) -> String {
     match stop {
         Stop::Complete => "complete".into(),
-        Stop::Interrupted => "interrupted: stopped early, and everything recorded until then is kept".into(),
+        Stop::Interrupted => "interrupted: stopped early, as by Ctrl+C".into(),
         Stop::Rotated => "rotated into the next segment".into(),
         Stop::SizeLimit => {
             "stopped because one sample didn't fit in a segment, so later samples are missing".into()
@@ -219,7 +222,7 @@ fn inspect(s: &Summary) -> String {
             1 => "its oldest segment discarded".to_owned(),
             n => format!("its {n} oldest segments discarded"),
         };
-        let _ = writeln!(out, "Rolling retention: kept within {}, with {oldest}", budget(r));
+        let _ = writeln!(out, "Rolling retention: kept within {}, with {oldest}", storage_budget(r));
     }
     let _ = write!(out, "Samples: {} over {}", s.samples, duration(s.span));
     if s.starts_at > Duration::ZERO {

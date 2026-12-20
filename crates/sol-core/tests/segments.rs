@@ -29,7 +29,7 @@ fn segments(gpus: Vec<SimulatedGpu>, samples: usize, limit: usize) -> Vec<String
     let mut capture = opened(gpus);
     let mut left = samples;
     let mut poll = || {
-        let due = left > 0;
+        let due = if left > 0 { Due::Sample } else { Due::Complete };
         left = left.saturating_sub(1);
         due
     };
@@ -141,7 +141,7 @@ fn a_sample_too_large_for_an_empty_segment_stops_capture() {
         let mut bytes = Vec::new();
         match capture.write_segment(&mut bytes, limit, || {
             polled += 1;
-            true
+            Due::Sample
         }) {
             Ok(stop) => break (stop, bytes),
             Err(e) => {
@@ -640,8 +640,8 @@ fn every_segment_of_a_retained_recording_has_the_same_budget_and_never_forgets_a
 /// Check segments as `sol recording` does with a long run of them: each one's link first, then
 /// each segment again in order for the summary, one segment held at a time.
 fn streamed(parts: &[(&str, &String)]) -> Result<sol_core::recording::Summary, Vec<String>> {
-    let links = parts.iter().map(|(name, text)| (name.to_string(), read(text).link())).collect();
-    let order = Sequence::order(links).map_err(|invalid| invalid.problems)?;
+    let links: Vec<_> = parts.iter().map(|(name, text)| (name.to_string(), read(text).link())).collect();
+    let order = Sequence::order(&links).map_err(|invalid| invalid.problems)?;
     let mut summarizer = Summarizer::default();
     for i in order {
         summarizer.add(&read(parts[i].1));
@@ -665,6 +665,12 @@ fn a_run_of_segments_is_checked_holding_one_segment_at_a_time() {
     let summary = streamed(&parts).unwrap();
     assert!(summary.discarded_prefix());
     assert_eq!(summary, sequence(&parts).unwrap().summary());
+    // What retention kept replays on its own, with discovery inherited.
+    let suffix = sequence(&parts).unwrap();
+    let replay = sol_core::recording::replay::Replay::new(suffix.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    assert_eq!(read_every_sample(devices[0].as_ref(), summary.samples), vec![Some(320_000); summary.samples]);
+    replay.finish().unwrap();
     // The same problems as checking them all at once.
     for parts in [
         vec![("a1", &a[0]), ("a3", &a[2])],

@@ -123,12 +123,6 @@ pub enum Due {
     Interrupted,
 }
 
-impl From<bool> for Due {
-    fn from(due: bool) -> Self {
-        if due { Self::Sample } else { Self::Complete }
-    }
-}
-
 /// A GPU stays in every sample once discovered. When a reading finds it lost, discovery runs
 /// again on its backend, at the first poll 2, 4, 8 and 16 seconds and then every 30 seconds after
 /// the last try, until no GPU of that backend is lost; each new loss starts it again from 2
@@ -328,15 +322,15 @@ impl TimedCapture {
     /// Encode the next schema-1 segment, at most `limit` bytes, sealed with its checksum. The
     /// caller schedules each poll and owns publication: `poll` says whether a sample is due, or
     /// that capture is over, as asked ([`Due::Complete`]) or stopped early
-    /// ([`Due::Interrupted`]); `true` and `false` are a sample and the end as asked. A sample
+    /// ([`Due::Interrupted`]). A sample
     /// that would take the segment past `limit` is kept for the next one, and the segment ends
     /// [`Stop::Rotated`]; one that wouldn't fit even the next segment empty ends capture with
     /// [`Stop::SizeLimit`].
-    pub fn write_segment<D: Into<Due>>(
+    pub fn write_segment(
         &mut self,
         out: &mut impl Write,
         limit: usize,
-        mut poll: impl FnMut() -> D,
+        mut poll: impl FnMut() -> Due,
     ) -> io::Result<Stop> {
         let header = self.header();
         let segment = header.segment;
@@ -369,7 +363,7 @@ impl TimedCapture {
         let stop = loop {
             let frame = match self.pending.take() {
                 Some(frame) => frame,
-                None => match poll().into() {
+                None => match poll() {
                     Due::Sample => self.frame(),
                     Due::Complete => break v1::Stop::Complete,
                     Due::Interrupted => break v1::Stop::Interrupted,
@@ -414,6 +408,9 @@ impl TimedCapture {
 
     /// Keep to a storage budget from the next segment on, having discarded the oldest
     /// segments as `retention` says. The caller does the discarding, before each segment.
+    /// Set it before segment 1 and keep the same budget: each segment keeps room for the next
+    /// one's header as it is then, so a budget turned on or changed later can make a sample
+    /// carried over too large for the segment it was kept for.
     pub fn set_retention(&mut self, retention: Option<Retention>) {
         self.retention = retention;
     }
@@ -498,7 +495,7 @@ mod tests {
         for segment in 1..=2 {
             let limit = exactly_one(&mut capture) - 1;
             let mut bytes = Vec::new();
-            let stop = capture.write_segment(&mut bytes, limit, || false).unwrap();
+            let stop = capture.write_segment(&mut bytes, limit, || Due::Complete).unwrap();
             assert_eq!(stop, Stop::SizeLimit, "segment {segment}");
             assert!(bytes.len() <= limit, "segment {segment}: {} bytes over {limit}", bytes.len());
         }
@@ -513,7 +510,7 @@ mod tests {
         let stop = capture
             .write_segment(&mut bytes, limit, || {
                 polls += 1;
-                polls == 1
+                if polls == 1 { Due::Sample } else { Due::Complete }
             })
             .unwrap();
         (capture, stop, bytes)
@@ -534,7 +531,7 @@ mod tests {
         assert_eq!(stop, Stop::Rotated);
         let mut bytes = Vec::new();
         let limit = exactly_one_after_pending(&capture) + 200;
-        assert_eq!(capture.write_segment(&mut bytes, limit, || false).unwrap(), Stop::Complete);
+        assert_eq!(capture.write_segment(&mut bytes, limit, || Due::Complete).unwrap(), Stop::Complete);
         let summary = super::super::Recording::from_json(&bytes).unwrap().summary();
         assert_eq!((summary.segments, summary.samples), (2..=2, 1));
     }

@@ -138,10 +138,12 @@ segments, it prints the command that checks them. Name each file: `sol` doesn't 
 wildcards, and neither do PowerShell and Command Prompt.
 
 Ctrl+C (or Ctrl+Break) ends a recording early: the segment being written is saved, marked as
-interrupted, and `sol record` prints what it saved. It publishes each segment once it's full, and
-the last one at the end, and never overwrites an existing file. It refuses to start if the first
-or second segment's name is taken. If a later segment's name is taken, or the disk fills, it stops
-with a storage error that names the segments it kept; the one being written is lost.
+interrupted, and `sol record` prints what it saved. A second Ctrl+C stops it at once, for a
+capture stuck waiting on the driver, and loses the segment being written. It publishes each
+segment once it's full, and the last one at the end, and never overwrites an existing file. It
+refuses to start if any file is already named as one of the recording's segments, such as one
+left from an earlier run. If the disk fills, it stops with a storage error that names the segments
+it kept; the one being written is lost.
 
 To catch a problem that turns up overnight, record until you stop it, and cap the disk it may
 use: `sol record --out readings.json --continuous --max-storage-mib 2048`. Every segment is kept

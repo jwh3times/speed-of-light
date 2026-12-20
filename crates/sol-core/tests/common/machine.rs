@@ -3,7 +3,7 @@
 use sol_core::{
     Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceInfo, DeviceResult, GpuDevice,
     MhzOffset, Milliwatts, Percent, Telemetry, TuningState, Vendor,
-    recording::{Stop, TimedCapture},
+    recording::{Due, Stop, TimedCapture},
     sim::{SimConfig, SimulatedGpu},
 };
 use std::{
@@ -245,7 +245,7 @@ pub fn capture_all(
                 second = Some(s);
                 clock.set(Duration::from_secs(s));
                 events(s);
-                s <= last
+                if s <= last { Due::Sample } else { Due::Complete }
             })
             .unwrap();
         let text = String::from_utf8(out).unwrap();

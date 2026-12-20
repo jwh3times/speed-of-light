@@ -57,10 +57,11 @@ pub struct Options {
 pub fn run(options: Options) -> Result<()> {
     let path = &options.out;
     let limit = usize::try_from(options.segment_bytes)?;
-    let budget = options.max_storage_mib.map(|mib| budget(mib, limit)).transpose()?;
-    // Segment 2's name too: one left from an earlier capture would stop this one at rotation.
-    for taken in [path.to_owned(), segment_path(path, 2)] {
-        ensure!(!taken.try_exists()?, "{} already exists", taken.display());
+    let budget = options.max_storage_mib.map(|mib| budget_bytes(mib, limit)).transpose()?;
+    // Any segment's name: one left from an earlier capture would stop this one when reached,
+    // and one a budget left would be reached however many segments it is past the first.
+    if let Some(taken) = taken_segment(path)? {
+        bail!("{} already exists", taken.display());
     }
     let mut storage = Files::new(path);
     let mut capture = TimedCapture::default();
@@ -82,16 +83,25 @@ pub fn run(options: Options) -> Result<()> {
         |kept: &[usize]| shell_words(&kept.iter().map(|&n| segment_path(path, n)).collect::<Vec<_>>());
     let outcome = match record(&mut capture, &mut storage, limit, budget, poll) {
         Ok(outcome) => outcome,
-        Err(Failure { segment, error, kept }) => {
+        Err(Failure { failed, error, kept }) => {
             let kept = if kept.is_empty() {
                 "no segment was completed".to_owned()
             } else {
                 format!("the completed segments are kept: {}", named(&kept))
             };
-            bail!(
-                "recording stopped: storage failed while writing {} ({error}); {kept}",
-                segment_path(path, segment).display()
-            );
+            let failed = match failed {
+                Failed::Writing(n) => {
+                    format!("storage failed while writing {}", segment_path(path, n).display())
+                }
+                Failed::Discarding(n) => format!(
+                    "storage failed while deleting {} to stay within the storage budget",
+                    segment_path(path, n).display()
+                ),
+                Failed::Capturing(n) => {
+                    format!("capture failed while encoding {}", segment_path(path, n).display())
+                }
+            };
+            bail!("recording stopped: {failed} ({error}); {kept}");
         }
     };
     let saved = named(&outcome.kept);
@@ -114,19 +124,59 @@ pub fn run(options: Options) -> Result<()> {
 
 /// A storage budget in bytes, refused unless it holds two full segments: then a completed
 /// segment is always kept while the next one is written.
-fn budget(mib: u64, limit: usize) -> Result<u64> {
+fn budget_bytes(mib: u64, limit: usize) -> Result<u64> {
     let least = 2 * limit as u64;
-    let bytes = mib.checked_mul(MIB).filter(|&bytes| bytes >= least).ok_or_else(|| {
-        anyhow!(
-            "--max-storage-mib {mib} can't be used: it must hold two full {limit}-byte segments, so \
-             at least {} MiB",
-            least.div_ceil(MIB)
-        )
-    })?;
+    let bytes = mib.checked_mul(MIB).ok_or_else(|| anyhow!("--max-storage-mib {mib} is too large"))?;
+    let segment = if limit as u64 % MIB == 0 {
+        format!("{} MiB", limit as u64 / MIB)
+    } else {
+        format!("{limit} bytes")
+    };
+    ensure!(
+        bytes >= least,
+        "--max-storage-mib {mib} can't be used: it must hold two full segments of {segment}, so at \
+         least {} MiB",
+        least.div_ceil(MIB)
+    );
     Ok(bytes)
 }
 
-/// Send on `stop` at Ctrl+C or Ctrl+Break, which no longer end the process.
+/// The first file named as a segment of the recording `first` begins, if any: left from an
+/// earlier capture, it would stop this one.
+fn taken_segment(first: &Path) -> io::Result<Option<PathBuf>> {
+    if first.try_exists()? {
+        return Ok(Some(first.to_owned()));
+    }
+    let (Some(stem), extension) = (first.file_stem().and_then(|s| s.to_str()), first.extension()) else {
+        return Ok(None);
+    };
+    let extension = match extension {
+        Some(extension) => match extension.to_str() {
+            Some(extension) => format!(".{extension}"),
+            None => return Ok(None),
+        },
+        None => String::new(),
+    };
+    let entries = match fs::read_dir(Files::new(first).parent) {
+        Ok(entries) => entries,
+        // Then nothing is there, and creating the first segment says why it can't be.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let name = entry?.file_name();
+        let number = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(extension.as_str()));
+        if number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            return Ok(Some(first.with_file_name(name)));
+        }
+    }
+    Ok(None)
+}
+
+/// Send on `stop` at Ctrl+C or Ctrl+Break, which no longer end the process. A second one ends
+/// it at once, so a capture stuck in a driver call can still be stopped.
 fn listen_for_stop(stop: Sender<()>) -> Result<()> {
     #[cfg(windows)]
     {
@@ -140,15 +190,27 @@ fn listen_for_stop(stop: Sender<()>) -> Result<()> {
                     _ = c.recv() => {}
                     _ = b.recv() => {}
                 }
-                if stop.send(()).is_err() {
+                if !asked(&stop) {
                     break;
                 }
             }
         });
     }
     #[cfg(not(windows))]
-    tokio::spawn(async move { while tokio::signal::ctrl_c().await.is_ok() && stop.send(()).is_ok() {} });
+    tokio::spawn(async move { while tokio::signal::ctrl_c().await.is_ok() && asked(&stop) {} });
     Ok(())
+}
+
+/// Ask capture to stop, the first time; the second time, stop at once. Says whether capture is
+/// still listening.
+fn asked(stop: &Sender<()>) -> bool {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("stopped at once; the segment being written is lost");
+        std::process::exit(130);
+    }
+    eprintln!("stopping after this sample; press Ctrl+C again to stop at once and lose it");
+    stop.send(()).is_ok()
 }
 
 /// Where segments are kept: files beside the destination, or memory in tests.
@@ -206,13 +268,38 @@ struct Outcome {
     kept: Vec<usize>,
 }
 
-/// Storage refused a write, a publish or a delete. The segment being written is dropped; the
-/// completed ones are kept.
+/// Capture stopped early. The segment being written is dropped; the completed ones are kept.
 #[derive(Debug)]
 struct Failure {
-    segment: usize,
+    failed: Failed,
     error: io::Error,
     kept: Vec<usize>,
+}
+
+/// What failed, and on which segment.
+#[derive(Debug, PartialEq, Eq)]
+enum Failed {
+    /// Storage refused to create, write or publish it.
+    Writing(usize),
+    /// Storage refused to delete it, to keep to the budget.
+    Discarding(usize),
+    /// Capture couldn't encode it.
+    Capturing(usize),
+}
+
+/// Notes whether storage refused a write, to tell its failure from capture's own.
+struct Tracked<W> {
+    inner: W,
+    refused: bool,
+}
+
+impl<W: io::Write> io::Write for Tracked<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf).inspect_err(|_| self.refused = true)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush().inspect_err(|_| self.refused = true)
+    }
 }
 
 /// Capture segment after segment until the schedule ends it. With a budget, before each
@@ -228,8 +315,8 @@ fn record<S: Storage>(
     let mut held: VecDeque<(usize, u64)> = VecDeque::new();
     let mut discarded = 0;
     for n in 1.. {
-        let failed = |held: &VecDeque<(usize, u64)>, error| Failure {
-            segment: n,
+        let failed = |held: &VecDeque<(usize, u64)>, failed, error| Failure {
+            failed,
             error,
             kept: held.iter().map(|&(n, _)| n).collect(),
         };
@@ -237,17 +324,31 @@ fn record<S: Storage>(
             // Two full segments fit the budget, so the newest completed one is always kept.
             while held.len() > 1 && held.iter().map(|&(_, size)| size).sum::<u64>() + limit as u64 > budget {
                 let (oldest, _) = held[0];
-                storage.discard(oldest).map_err(|error| failed(&held, error))?;
-                eprintln!("discarded {} to stay within the storage budget", storage.name(oldest).display());
+                let name = storage.name(oldest);
+                match storage.discard(oldest) {
+                    Ok(()) => eprintln!("discarded {} to stay within the storage budget", name.display()),
+                    // Moved away, as to be shared: it no longer counts against the budget.
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        eprintln!(
+                            "{} was already gone, so it no longer counts against the budget",
+                            name.display()
+                        )
+                    }
+                    Err(error) => return Err(failed(&held, Failed::Discarding(oldest), error)),
+                }
                 held.pop_front();
                 discarded += 1;
             }
             capture.set_retention(Some(Retention { max_storage_bytes: budget, discarded }));
         }
-        let mut segment = storage.create().map_err(|error| failed(&held, error))?;
-        let stop =
-            capture.write_segment(&mut segment, limit, &mut poll).map_err(|error| failed(&held, error))?;
-        let size = storage.publish(segment, n).map_err(|error| failed(&held, error))?;
+        let inner = storage.create().map_err(|error| failed(&held, Failed::Writing(n), error))?;
+        let mut segment = Tracked { inner, refused: false };
+        let stop = capture.write_segment(&mut segment, limit, &mut poll).map_err(|error| {
+            let what = if segment.refused { Failed::Writing(n) } else { Failed::Capturing(n) };
+            failed(&held, what, error)
+        })?;
+        let size =
+            storage.publish(segment.inner, n).map_err(|error| failed(&held, Failed::Writing(n), error))?;
         eprintln!("wrote {}", storage.name(n).display());
         held.push_back((n, size));
         if stop != Stop::Rotated {

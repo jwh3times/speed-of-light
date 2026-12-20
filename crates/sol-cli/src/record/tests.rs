@@ -6,6 +6,7 @@ use clap::Parser;
 use sol_core::recording::{BACKEND_LABELS, Recording, Sequence, Stop};
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -38,17 +39,20 @@ fn record_defaults_and_long_durations() {
 
 #[test]
 fn a_storage_budget_must_hold_two_full_segments() {
-    assert_eq!(budget(64, LIMIT).unwrap(), 64 << 20);
-    let refused = budget(63, LIMIT).unwrap_err().to_string();
+    assert_eq!(budget_bytes(64, LIMIT).unwrap(), 64 << 20);
+    let refused = budget_bytes(63, LIMIT).unwrap_err().to_string();
+    assert!(refused.contains("two full segments of 32 MiB"), "{refused}");
     assert!(
         refused.contains("--max-storage-mib 63 can't be used") && refused.contains("at least 64 MiB"),
         "{refused}"
     );
     // Smaller segments need a smaller budget, rounded up to whole MiB.
-    assert_eq!(budget(1, 4096).unwrap(), 1 << 20);
-    assert!(budget(2, 1536 << 10).unwrap_err().to_string().contains("at least 3 MiB"));
+    assert_eq!(budget_bytes(1, 4096).unwrap(), 1 << 20);
+    let refused = budget_bytes(2, 1536 << 10).unwrap_err().to_string();
+    assert!(refused.contains("two full segments of 1572864 bytes, so at least 3 MiB"), "{refused}");
     // A budget too large to count in bytes is refused, not wrapped round.
-    assert!(budget(u64::MAX, LIMIT).is_err());
+    let refused = budget_bytes(u64::MAX, LIMIT).unwrap_err().to_string();
+    assert!(refused.contains("is too large"), "{refused}");
 }
 
 /// Virtual time, and when capture is asked to stop, if it is.
@@ -132,6 +136,9 @@ struct Memory {
     peak: Rc<Cell<u64>>,
     created: usize,
     fail: Option<(usize, usize)>,
+    /// Segments moved away before they are discarded, and one whose delete is refused.
+    moved: Vec<usize>,
+    undeletable: Option<usize>,
 }
 
 struct Sink {
@@ -169,6 +176,13 @@ impl Storage for Memory {
         Ok(size)
     }
     fn discard(&mut self, n: usize) -> io::Result<()> {
+        if self.undeletable == Some(n) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        if self.moved.contains(&n) {
+            self.published.remove(&n);
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
         self.published.remove(&n).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         self.discarded.push(n);
         Ok(())
@@ -232,7 +246,7 @@ fn without_a_budget_every_segment_is_kept() {
 fn a_storage_failure_keeps_the_completed_segments_and_says_which() {
     let mut storage = Memory { fail: Some((3, 1000)), ..Memory::default() };
     let failure = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap_err();
-    assert_eq!(failure.segment, 3);
+    assert_eq!(failure.failed, Failed::Writing(3));
     assert_eq!(failure.error.kind(), io::ErrorKind::StorageFull);
     assert_eq!(failure.kept, [1, 2]);
     // The unfinished segment isn't published; the completed ones are whole.
@@ -301,4 +315,55 @@ fn every_hardware_backend_label_is_one_a_recording_may_carry() {
     for (name, _) in backends::HARDWARE {
         assert!(BACKEND_LABELS.contains(name), "{name}");
     }
+}
+
+#[test]
+fn a_segment_moved_away_counts_as_discarded_and_a_refused_delete_says_which() {
+    const SEGMENT: usize = 4096;
+    let budget = Some(3 * SEGMENT as u64);
+    // Segment 1 moved away, as to be shared: capture goes on, and segment 2 says it's gone.
+    let mut storage = Memory { moved: vec![1], ..Memory::default() };
+    let outcome = record(&mut simulated(), &mut storage, SEGMENT, budget, samples(40)).unwrap();
+    assert_eq!(outcome.stop, Stop::Complete);
+    assert!(!outcome.kept.contains(&1));
+    assert_eq!(storage.discarded.first(), Some(&2));
+    // A delete refused stops capture, naming the segment it couldn't delete, which is kept.
+    let mut storage = Memory { undeletable: Some(1), ..Memory::default() };
+    let failure = record(&mut simulated(), &mut storage, SEGMENT, budget, samples(40)).unwrap_err();
+    assert_eq!(failure.failed, Failed::Discarding(1));
+    assert_eq!(failure.error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(failure.kept.first(), Some(&1));
+}
+
+#[test]
+fn a_capture_failure_is_told_from_a_storage_failure() {
+    // Discovery of 64 GPUs doesn't fit a 4 KiB segment: capture's problem, not storage's.
+    let mut capture = TimedCapture::default();
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(64, 0.0, false)))));
+    let failure = record(&mut capture, &mut Memory::default(), 4096, None, samples(1)).unwrap_err();
+    assert_eq!(failure.failed, Failed::Capturing(1));
+    assert!(failure.kept.is_empty());
+}
+
+#[test]
+fn any_segment_left_from_an_earlier_capture_is_found_before_capture_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("capture.json");
+    // Not segments of this recording.
+    for other in ["capture.json.bak", "capture.x.json", "capture..json", "other.2.json", "capture.2.txt"] {
+        fs::write(dir.path().join(other), "").unwrap();
+    }
+    assert_eq!(taken_segment(&first).unwrap(), None);
+    // A budget's run leaves its newest segments, far past the second.
+    fs::write(dir.path().join("capture.38.json"), "").unwrap();
+    assert_eq!(taken_segment(&first).unwrap(), Some(dir.path().join("capture.38.json")));
+    fs::write(&first, "").unwrap();
+    assert_eq!(taken_segment(&first).unwrap(), Some(first.clone()));
+    // Without an extension, as `segment_path` names them.
+    let bare = dir.path().join("bare");
+    assert_eq!(taken_segment(&bare).unwrap(), None);
+    fs::write(dir.path().join("bare.3"), "").unwrap();
+    assert_eq!(taken_segment(&bare).unwrap(), Some(dir.path().join("bare.3")));
+    // A folder that doesn't exist holds nothing.
+    assert_eq!(taken_segment(&dir.path().join("missing/capture.json")).unwrap(), None);
 }
