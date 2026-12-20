@@ -42,7 +42,12 @@ pub fn check_index(dir: &Path, tests: &str) {
         let [_, source, schema, hardware, synthetic, protects, test] = cells[..] else {
             panic!("{name}: its README row doesn't have the seven columns: {row}");
         };
-        let described = [("Source", source), ("Synthetic responses", synthetic), ("Protects", protects)];
+        let described = [
+            ("Source", source),
+            ("Hardware", hardware),
+            ("Synthetic responses", synthetic),
+            ("Protects", protects),
+        ];
         for (column, cell) in described {
             assert!(!cell.is_empty(), "{name}: the README's {column} column is empty");
         }

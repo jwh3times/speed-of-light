@@ -665,6 +665,20 @@ fn reads_the_code_under_test_never_makes_can_be_left_out_but_writes_cannot() {
     replay.finish().unwrap();
     assert_eq!(replay.now(), ms(1011));
 
+    // Capabilities, read once at discovery, can be left out by code that never asks for them.
+    let (mut script, gpu) = sampled_twice();
+    script
+        .observe(gpu, ms(2000), ms(1), Operation::Capabilities(Ok(sol_core::Capabilities::default())))
+        .unwrap();
+    for read in [Call::Capabilities, Call::TuningState, Call::FanTargets] {
+        script.leave_out(read).unwrap();
+    }
+    let replay = Replay::new(script);
+    let device = replay.backend().devices().unwrap().remove(0);
+    device.telemetry().unwrap();
+    device.telemetry().unwrap();
+    replay.finish().unwrap();
+
     // A left-out read is not answered: the call diverges, numbered as the recording numbers it.
     let (mut script, _) = sampled_twice();
     script.leave_out(Call::TuningState).unwrap();
