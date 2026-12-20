@@ -34,14 +34,14 @@ fn publishes_read_only_samples_for_each_simulated_gpu() {
         assert_eq!(info["vendor"], "simulated");
         assert_eq!(dev["capabilities"]["value"]["Ok"]["fans"]["count"], 2);
         for sample in samples {
-            let card = &sample[i];
+            let card = &sample["readings"][i];
             assert_eq!(card["id"], info["id"]);
             assert!(card["telemetry"]["value"]["Ok"]["gpu_temp"].is_number());
             assert_eq!(card["tuning_state"]["value"]["Ok"]["power_limit"], 320_000);
             assert_eq!(card["fan_targets"]["value"]["Ok"].as_array().unwrap().len(), 2);
         }
     }
-    assert_ne!(samples[0][0]["id"], samples[0][1]["id"]);
+    assert_ne!(samples[0]["readings"][0]["id"], samples[0]["readings"][1]["id"]);
 }
 
 #[test]

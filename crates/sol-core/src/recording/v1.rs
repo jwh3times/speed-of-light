@@ -35,7 +35,7 @@ pub(super) struct Timed {
     /// Whether `backends` was observed in this segment or copied from segment 1.
     pub context: Context,
     pub backends: Vec<Runtime>,
-    pub samples: Vec<Vec<Reading>>,
+    pub samples: Vec<Poll>,
     pub stop: Stop,
     pub sha256: String,
 }
@@ -87,6 +87,27 @@ pub(super) struct Runtime {
 pub(super) struct Card {
     pub info: Observation<Info>,
     pub capabilities: Observation<Result<Limits, Failure>>,
+}
+
+/// One poll: discovery run again where it was due, then a reading of every GPU sampled.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Poll {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rediscoveries: Vec<Rediscovery>,
+    pub readings: Vec<Reading>,
+}
+
+/// Discovery run again on a backend while one of its GPUs is lost.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Rediscovery {
+    pub backend: String,
+    /// The pseudonym of each GPU the backend listed, in its order.
+    pub discovery: Observation<Result<Vec<String>, RuntimeFailure>>,
+    /// Each GPU listed that was lost, under its pseudonym, or never seen before, under a new
+    /// one, with its info and capabilities read again. In the order the backend listed them.
+    pub refreshed: Vec<Card>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -171,12 +192,12 @@ impl Checksum {
         Ok(Self { hash, samples: 0 })
     }
 
-    pub fn sample(&mut self, frame: &[Reading]) -> serde_json::Result<()> {
+    pub fn sample(&mut self, poll: &Poll) -> serde_json::Result<()> {
         if self.samples > 0 {
             self.hash.update(b",");
         }
         self.samples += 1;
-        serde_json::to_writer(&mut self.hash, frame)
+        serde_json::to_writer(&mut self.hash, poll)
     }
 
     pub fn finish(mut self, stop: Stop) -> serde_json::Result<String> {

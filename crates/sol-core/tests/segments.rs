@@ -308,9 +308,9 @@ fn a_resealed_forgery_still_breaks_the_sequence() {
     assert!(mentions(&found, "a1 (segment 1) ended without rotating"), "{found:?}");
 
     // Segment 2's first sample moved back into segment 1's last.
-    let last = &json(&a[0])["samples"][1][0]["telemetry"];
+    let last = &json(&a[0])["samples"][1]["readings"][0]["telemetry"];
     let inside = last["start_ns"].as_u64().unwrap() + 1;
-    let first = json(&a[1])["samples"][0][0]["telemetry"]["start_ns"].as_u64().unwrap();
+    let first = json(&a[1])["samples"][0]["readings"][0]["telemetry"]["start_ns"].as_u64().unwrap();
     let moved =
         reseal(&a[1].replacen(&format!("\"start_ns\": {first},"), &format!("\"start_ns\": {inside},"), 1));
     read(&moved);
@@ -318,7 +318,7 @@ fn a_resealed_forgery_still_breaks_the_sequence() {
     assert_eq!(found, ["a2 (segment 2) starts before a1 (segment 1) ended"]);
 
     // Starting the moment segment 1's last call ended is in order.
-    let fans = &json(&a[0])["samples"][1][0]["fan_targets"];
+    let fans = &json(&a[0])["samples"][1]["readings"][0]["fan_targets"];
     let ended = fans["start_ns"].as_u64().unwrap() + fans["duration_ns"].as_u64().unwrap();
     let adjoining =
         reseal(&a[1].replacen(&format!("\"start_ns\": {first},"), &format!("\"start_ns\": {ended},"), 1));
@@ -361,7 +361,7 @@ fn a_later_segment_replays_on_its_own() {
     // Discovery is inherited: answered so the test finds its GPU, then the samples.
     let devices = replay.backend().devices().unwrap();
     assert_eq!(devices[0].info().id.0, recording.summary().gpus[0].id);
-    let first = &json(&texts[1])["samples"][0][0]["telemetry"];
+    let first = &json(&texts[1])["samples"][0]["readings"][0]["telemetry"];
     assert_eq!(replay.now(), Duration::from_nanos(first["start_ns"].as_u64().unwrap()));
     assert_eq!(read_every_sample(devices[0].as_ref(), 2), [Some(320_000); 2]);
     replay.finish().unwrap();

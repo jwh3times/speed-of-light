@@ -32,13 +32,13 @@ fn timed_capture_distinguishes_runtime_discovery_and_sensor_failures() {
     assert!(discovery[0]["discovery"].is_null());
     assert_eq!(discovery[1]["discovery"]["value"]["Err"], "not_ready");
     let card = &discovery[2]["devices"][0];
-    let before = serde_json::to_value(capture.sample()).unwrap();
+    let before = serde_json::to_value(capture.sample()).unwrap()["readings"].take();
     assert_eq!(before[0]["id"], card["info"]["value"]["id"]);
     assert!(before[0]["telemetry"]["value"]["Ok"]["gpu_temp"].is_null());
     assert!(before[0]["telemetry"]["value"]["Ok"]["power_limit"].is_number());
     assert_eq!(before[0]["fan_targets"]["value"]["Err"], "not_supported");
     gpu.with_faults(|f| f.device_lost = true);
-    let after = serde_json::to_value(capture.sample()).unwrap();
+    let after = serde_json::to_value(capture.sample()).unwrap()["readings"].take();
     assert_eq!(after[0]["id"], before[0]["id"]);
     let mut end = 0;
     for call in [

@@ -206,7 +206,15 @@ fn inspect(s: &Summary) -> String {
             (Ok(()), Some(Err(why))) => format!("started, discovery failed ({why})"),
             (Ok(()), None) => "started".into(),
         };
-        let _ = writeln!(out, "  {}: {state}", b.name);
+        let again = match b.rediscoveries.len() {
+            0 => String::new(),
+            n => {
+                let failed = b.rediscoveries.iter().filter(|r| r.is_err()).count();
+                let times = if n == 1 { "once".to_owned() } else { format!("{n} times") };
+                format!("; after a GPU was lost, discovery ran again {times}, {failed} failed")
+            }
+        };
+        let _ = writeln!(out, "  {}: {state}{again}", b.name);
     }
     if !s.gpus.is_empty() {
         out.push_str("GPUs:\n");
