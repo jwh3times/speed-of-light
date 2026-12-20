@@ -337,3 +337,52 @@ fn a_gpu_a_backend_lists_twice_is_taken_once() {
     assert_eq!(listed[0], ids[0]);
     assert_eq!(attempts[0].1["refreshed"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_gpu_lost_to_any_one_read_is_sought_again() {
+    use machine::Read;
+    for (read, key) in [
+        (Read::Telemetry, "telemetry"),
+        (Read::TuningState, "tuning_state"),
+        (Read::FanTargets, "fan_targets"),
+    ] {
+        let machine = Machine::with(&["sim:secret-0", "sim:secret-1"]);
+        let doc = record(&machine, 5, |s, m| {
+            if s == 2 {
+                m.lose_read("sim:secret-1", read);
+            }
+        });
+        let reading = &doc["samples"][2]["readings"][1];
+        for other in ["telemetry", "tuning_state", "fan_targets"] {
+            let lost = reading[other]["value"]["Err"] == "lost";
+            assert_eq!(lost, other == key, "{key}: {other} in {reading}");
+        }
+        let seconds: Vec<u64> = rediscoveries(&doc).iter().map(|(s, _)| *s).collect();
+        assert_eq!(seconds, [4], "lost to {key}");
+    }
+}
+
+#[test]
+fn a_backend_stops_seeking_once_its_own_gpus_are_back_while_another_still_seeks() {
+    let nvidia = Machine::hardware(NVIDIA, &["nvml:secret-0"]);
+    let amd = Machine::hardware(AMD, &["adlx:secret-0"]);
+    let [text] = machine::capture_all(&[nvidia.clone(), amd.clone()], 12, SEGMENT_LIMIT, |s| match s {
+        1 => {
+            nvidia.lose("nvml:secret-0");
+            amd.lose("adlx:secret-0");
+        }
+        2 => amd.restore("adlx:secret-0"),
+        _ => {}
+    })
+    .try_into()
+    .unwrap();
+    Recording::from_json(text.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    let attempts: Vec<(u64, String)> = rediscoveries(&doc)
+        .into_iter()
+        .map(|(s, retry)| (s, retry["backend"].as_str().unwrap().to_owned()))
+        .collect();
+    // AMD's GPU is back at 3, so AMD stops; NVIDIA's is still lost, so NVIDIA tries again at 7.
+    let expected = [(3, "nvidia-nvml"), (3, "amd-adlx"), (7, "nvidia-nvml")];
+    assert_eq!(attempts, expected.map(|(s, b)| (s, b.to_owned())));
+}

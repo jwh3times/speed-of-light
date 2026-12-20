@@ -632,10 +632,16 @@ fn discovery_run_again_never_reads_another_backends_gpu() {
 
 #[test]
 fn a_newer_schema_is_named_whatever_shape_its_samples_take() {
-    let text = capture(sim(1), 1);
-    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
-    doc["recording_schema"] = 2.into();
-    doc["samples"] = serde_json::json!({"chunks": []});
-    let found = problems(&serde_json::to_string_pretty(&doc).unwrap());
-    assert_eq!(found, ["unsupported recording schema 2: this build of sol reads schema 1"]);
+    let text = capture(sim(1), 2);
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let bare: Vec<serde_json::Value> =
+        doc["samples"].as_array().unwrap().iter().map(|poll| poll["readings"].clone()).collect();
+    // Samples no schema 1 file holds, and samples shaped as sol v0.18 wrote them.
+    for samples in [serde_json::json!({"chunks": []}), serde_json::Value::Array(bare)] {
+        let mut doc = doc.clone();
+        doc["recording_schema"] = 2.into();
+        doc["samples"] = samples;
+        let found = problems(&serde_json::to_string_pretty(&doc).unwrap());
+        assert_eq!(found, ["unsupported recording schema 2: this build of sol reads schema 1"]);
+    }
 }

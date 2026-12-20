@@ -252,4 +252,20 @@ fn inspect_says_when_discovery_ran_again_after_a_gpu_was_lost() {
     assert_eq!(code, Some(0), "{err}");
     let line = "simulated: started, discovered 2 GPUs; after a GPU was lost, discovery ran again 3 times, 1 failed\n";
     assert!(out.contains(line), "{out}");
+
+    // Lost at 5 and back at 6, so one run of discovery at 7 finds it.
+    let machine = machine::Machine::with(&["sim:secret-0", "sim:secret-1"]);
+    let [text] = machine::capture(&machine, 9, sol_core::recording::SEGMENT_LIMIT, |s, m| match s {
+        5 => m.lose("sim:secret-1"),
+        6 => m.restore("sim:secret-1"),
+        _ => {}
+    })
+    .try_into()
+    .unwrap();
+    fs::write(&path, text).unwrap();
+    let (code, out, err) = sol(&["recording", "inspect"], &path);
+    assert_eq!(code, Some(0), "{err}");
+    let line =
+        "simulated: started, discovered 2 GPUs; after a GPU was lost, discovery ran again once, 0 failed\n";
+    assert!(out.contains(line), "{out}");
 }

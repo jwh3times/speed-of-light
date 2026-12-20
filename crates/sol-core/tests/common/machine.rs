@@ -1,8 +1,8 @@
 //! A machine whose GPUs drop off the bus and come back, captured on virtual time.
 #![allow(dead_code, clippy::unwrap_used)]
 use sol_core::{
-    Backend, BackendError, Capabilities, ClockDomain, DeviceInfo, DeviceResult, GpuDevice, MhzOffset,
-    Milliwatts, Percent, Telemetry, TuningState, Vendor,
+    Backend, BackendError, Capabilities, ClockDomain, DeviceError, DeviceInfo, DeviceResult, GpuDevice,
+    MhzOffset, Milliwatts, Percent, Telemetry, TuningState, Vendor,
     recording::{Stop, TimedCapture},
     sim::{SimConfig, SimulatedGpu},
 };
@@ -31,6 +31,16 @@ struct Slot {
     id: String,
     gpu: SimulatedGpu,
     present: bool,
+    /// The one read every handle to it answers `Lost`, shared with the handles handed out.
+    lost_read: Arc<Mutex<Option<Read>>>,
+}
+
+/// One of the reads capture makes each poll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    Telemetry,
+    TuningState,
+    FanTargets,
 }
 
 /// How a hardware backend presents its cards, for a machine that stands in for one.
@@ -65,7 +75,8 @@ impl Machine {
 
     pub fn plug(&self, id: &str) {
         let gpu = SimulatedGpu::with_id(SimConfig::default(), id);
-        self.bus().slots.push(Slot { id: id.into(), gpu, present: true });
+        let lost_read = Arc::default();
+        self.bus().slots.push(Slot { id: id.into(), gpu, present: true, lost_read });
     }
 
     /// Off the bus: its handle answers `Lost`, and discovery no longer lists it.
@@ -83,12 +94,20 @@ impl Machine {
         slot.gpu.with_faults(|f| f.device_lost = true);
     }
 
+    /// Lost to one read only: every handle to it answers `Lost` to `read`, and the rest as usual.
+    pub fn lose_read(&self, id: &str, read: Read) {
+        let bus = self.bus();
+        let slot = bus.slots.iter().find(|s| s.id == id).unwrap();
+        *slot.lost_read.lock().unwrap() = Some(read);
+    }
+
     /// Back on the bus. The old handle stays lost; discovery hands out a new one.
     pub fn restore(&self, id: &str) {
         let mut bus = self.bus();
         let slot = bus.slots.iter_mut().find(|s| s.id == id).unwrap();
         slot.gpu = SimulatedGpu::with_id(SimConfig::default(), id);
         slot.present = true;
+        slot.lost_read = Arc::default();
     }
 
     pub fn fail_discovery(&self, fails: bool) {
@@ -110,35 +129,40 @@ impl Backend for Machine {
             return Err(BackendError::NotReady("private driver text".into()));
         }
         let present = bus.slots.iter().filter(|s| s.present);
-        Ok(present
-            .map(|s| match bus.look {
-                None => Box::new(s.gpu.clone()) as Box<dyn GpuDevice>,
-                Some(look) => Box::new(Dressed::new(look, s.gpu.clone())),
-            })
-            .collect())
+        Ok(present.map(|s| Box::new(Card::new(bus.look, s)) as Box<dyn GpuDevice>).collect())
     }
 }
 
-/// A simulated GPU presented as a hardware backend's card.
+/// A handle to a slot's simulated GPU, presented as a hardware backend's card when the machine
+/// has a look.
 #[derive(Debug)]
-struct Dressed {
+struct Card {
     info: DeviceInfo,
     gpu: SimulatedGpu,
+    lost_read: Arc<Mutex<Option<Read>>>,
 }
 
-impl Dressed {
-    fn new(look: Look, gpu: SimulatedGpu) -> Self {
-        let info = DeviceInfo {
-            vendor: look.vendor,
-            name: look.name.into(),
-            architecture: Some(look.architecture.into()),
-            ..gpu.info().clone()
+impl Card {
+    fn new(look: Option<Look>, slot: &Slot) -> Self {
+        let gpu = slot.gpu.clone();
+        let info = match look {
+            None => gpu.info().clone(),
+            Some(look) => DeviceInfo {
+                vendor: look.vendor,
+                name: look.name.into(),
+                architecture: Some(look.architecture.into()),
+                ..gpu.info().clone()
+            },
         };
-        Self { info, gpu }
+        Self { info, gpu, lost_read: slot.lost_read.clone() }
+    }
+
+    fn lost(&self, read: Read) -> DeviceResult<()> {
+        if *self.lost_read.lock().unwrap() == Some(read) { Err(DeviceError::Lost) } else { Ok(()) }
     }
 }
 
-impl GpuDevice for Dressed {
+impl GpuDevice for Card {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
@@ -146,12 +170,15 @@ impl GpuDevice for Dressed {
         self.gpu.capabilities()
     }
     fn telemetry(&self) -> DeviceResult<Telemetry> {
+        self.lost(Read::Telemetry)?;
         self.gpu.telemetry()
     }
     fn tuning_state(&self) -> DeviceResult<TuningState> {
+        self.lost(Read::TuningState)?;
         self.gpu.tuning_state()
     }
     fn fan_targets(&self) -> DeviceResult<Vec<Option<Percent>>> {
+        self.lost(Read::FanTargets)?;
         self.gpu.fan_targets()
     }
     fn set_power_limit(&mut self, limit: Milliwatts) -> DeviceResult<()> {
