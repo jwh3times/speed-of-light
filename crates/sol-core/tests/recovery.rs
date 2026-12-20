@@ -113,6 +113,18 @@ fn recovery_stops_at_damage_in_the_middle_and_copies_nothing_after_it() {
 }
 
 #[test]
+fn a_sample_followed_by_anything_but_a_comma_is_damage() {
+    let out = captured(sim(1), 3);
+    for stray in ["#", "\n    {"] {
+        let mut partial = out.bytes[..out.points[2]].to_vec();
+        partial.extend_from_slice(stray.as_bytes());
+        let recovered = Recording::recover(&partial).unwrap();
+        assert_eq!(recovered.samples, 2, "{stray:?}");
+        assert_eq!(recovered.rest, Rest::Damaged { bytes: stray.len() }, "{stray:?}");
+    }
+}
+
+#[test]
 fn a_finished_segment_that_fails_its_checks_is_not_sealed_again() {
     let out = captured(sim(1), 3);
     let text = String::from_utf8(out.bytes.clone()).unwrap();

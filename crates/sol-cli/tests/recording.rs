@@ -350,13 +350,24 @@ fn a_killed_capture_leaves_a_partial_file_whose_samples_recover() {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("capture.json");
     let partial = dir.path().join("capture.json.partial");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sol"))
-        .args(["record", "--simulate", "2", "--continuous", "--interval-ms", "250", "--out"])
-        .arg(&first)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    /// Ends the capture however the test ends, a failed assertion included: it never stops on
+    /// its own.
+    struct Killed(std::process::Child);
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            let _killed = self.0.kill();
+            let _waited = self.0.wait();
+        }
+    }
+    let child = Killed(
+        Command::new(env!("CARGO_BIN_EXE_sol"))
+            .args(["record", "--simulate", "2", "--continuous", "--interval-ms", "250", "--out"])
+            .arg(&first)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     // Wait for a few samples to be written, then end it as a crash would: no chance to finish.
     let started = std::time::Instant::now();
     loop {
@@ -367,8 +378,7 @@ fn a_killed_capture_leaves_a_partial_file_whose_samples_recover() {
         assert!(started.elapsed().as_secs() < 30, "the capture never wrote three samples");
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    child.kill().unwrap();
-    child.wait().unwrap();
+    drop(child);
     assert!(!first.exists(), "a killed capture published its segment");
     let left = fs::read(&partial).unwrap();
     assert!(!String::from_utf8_lossy(&left).contains("sim:"), "a raw ID reached the partial file");
