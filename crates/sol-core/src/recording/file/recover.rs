@@ -3,15 +3,14 @@
 //! header and the samples written by then, the last perhaps cut short. Recovery copies the
 //! complete samples that pass every check into a new segment, sealed with the stop `recovered`.
 
-use super::{Invalid, Recording, SEGMENT_LIMIT, json_problem, problems};
+use super::{Invalid, Recording, SEGMENT_LIMIT, all_problems, json_problem};
 use crate::recording::{
-    timed::{head, sample_text, trailer},
+    timed::{FIRST_SEPARATOR, SAMPLES_OPEN, SEPARATOR, head, sample_text, trailer},
     v1,
 };
+use serde::de::IgnoredAny;
 
-/// What ends the header and opens the samples, as `sol record` writes it. A string inside the
-/// header can't hold a raw line break, so this can only be the top-level key.
-const SAMPLES: &[u8] = b",\n  \"samples\": [";
+const SAMPLES: &[u8] = SAMPLES_OPEN.as_bytes();
 
 /// A partial segment, recovered.
 #[derive(Debug)]
@@ -32,8 +31,12 @@ pub struct Recovered {
 pub enum Rest {
     /// Nothing: capture stopped between samples.
     Nothing,
-    /// Bytes that aren't a complete sample, as when capture stopped while writing one.
+    /// Bytes that aren't a complete sample, as when capture stopped while writing one (or the
+    /// system stopped before they reached the disk, leaving zeros).
     Torn { bytes: usize },
+    /// Bytes that aren't a sample, where a sample cut short couldn't leave them: the file was
+    /// damaged there, and nothing from there on is copied.
+    Damaged { bytes: usize },
     /// A sample that fails the checks every segment must pass, and the bytes from it on.
     Refused { bytes: usize, problems: Vec<String> },
 }
@@ -41,7 +44,8 @@ pub enum Rest {
 impl Recording {
     /// Recover the complete, checked samples of a partial segment `sol record` left behind.
     /// Refused when the header itself is cut short or fails its checks, and when the segment
-    /// was finished after all, as it then needs no recovering.
+    /// was finished after all: one that passes its checks needs no recovering, and one that
+    /// fails them isn't sealed again.
     pub fn recover(bytes: &[u8]) -> Result<Recovered, Invalid> {
         let refuse = |problem: String| Err(Invalid { problems: vec![problem] });
         if bytes.len() > SEGMENT_LIMIT {
@@ -87,30 +91,43 @@ impl Recording {
             doc.samples.push(poll);
             ends.push(at);
         }
-        let after = &bytes[skip_whitespace(bytes, at)..];
-        if after.first() == Some(&b']') && Recording::from_json(bytes).is_ok() {
-            return refuse(
-                "this segment was finished, so nothing in it was lost: check it with `sol recording \
-                 validate`"
-                    .into(),
-            );
-        }
+        let after = match tail(bytes, at, doc.samples.is_empty()) {
+            Tail::Finished => {
+                return match Recording::from_json(bytes) {
+                    Ok(_) => refuse(
+                        "this segment was finished, so nothing in it was lost: check it with `sol \
+                         recording validate`"
+                            .into(),
+                    ),
+                    Err(invalid) => Err(Invalid {
+                        problems: std::iter::once(
+                            "this segment was finished, and fails the checks every recording must pass, \
+                             so it isn't recovered: recovery is for segments capture didn't finish"
+                                .to_owned(),
+                        )
+                        .chain(invalid.problems)
+                        .collect(),
+                    }),
+                };
+            }
+            Tail::Nothing => Rest::Nothing,
+            Tail::Torn => Rest::Torn { bytes: bytes.len() - at },
+            Tail::Damaged => Rest::Damaged { bytes: bytes.len() - at },
+        };
 
         // The most samples that pass every check. A sample's checks look only at it and the
         // samples before it, so any shorter run passes too.
         let total = doc.samples.len();
         let mut later = Vec::new();
-        let (kept, rest) = match sealed_problems(&mut doc, total, &mut later) {
-            None => {
-                (total, if after.is_empty() { Rest::Nothing } else { Rest::Torn { bytes: bytes.len() - at } })
-            }
+        let (kept, rest) = match seal_first(&mut doc, total, &mut later) {
+            None => (total, after),
             Some(_) => {
                 let (mut good, mut bad) = (None, total);
                 // The largest run that passes lies below `bad`; `good` is the largest known to.
                 let mut low = 0;
                 while low < bad {
                     let mid = low + (bad - low) / 2;
-                    if sealed_problems(&mut doc, mid, &mut later).is_none() {
+                    if seal_first(&mut doc, mid, &mut later).is_none() {
                         good = Some(mid);
                         low = mid + 1;
                     } else {
@@ -118,14 +135,15 @@ impl Recording {
                     }
                 }
                 let Some(good) = good else {
-                    let problems = sealed_problems(&mut doc, 0, &mut later).unwrap_or_default();
+                    let problems = seal_first(&mut doc, 0, &mut later).unwrap_or_default();
                     return Err(Invalid { problems });
                 };
-                let problems = sealed_problems(&mut doc, good + 1, &mut later).unwrap_or_default();
+                let problems = seal_first(&mut doc, good + 1, &mut later).unwrap_or_default();
                 (good, Rest::Refused { bytes: bytes.len() - ends[good], problems })
             }
         };
-        sealed_problems(&mut doc, kept, &mut later);
+        // Sealed with the samples kept, which are known to pass.
+        let _passes = seal_first(&mut doc, kept, &mut later);
         doc.samples.truncate(kept);
 
         let json = text(&doc).map_err(|e| Invalid { problems: vec![format!("encoding it: {e}")] })?;
@@ -136,7 +154,7 @@ impl Recording {
 
 /// Seal `doc` holding only its first `n` samples, the rest set aside in `later` until the next
 /// call, and return its problems, if it has any.
-fn sealed_problems(doc: &mut v1::Timed, n: usize, later: &mut Vec<v1::Poll>) -> Option<Vec<String>> {
+fn seal_first(doc: &mut v1::Timed, n: usize, later: &mut Vec<v1::Poll>) -> Option<Vec<String>> {
     doc.samples.append(later);
     *later = doc.samples.split_off(n.min(doc.samples.len()));
     doc.stop = v1::Stop::Recovered;
@@ -146,21 +164,64 @@ fn sealed_problems(doc: &mut v1::Timed, n: usize, later: &mut Vec<v1::Poll>) -> 
             checksum.finish(doc.stop)
         })
         .unwrap_or_default();
-    let problems = problems(doc);
+    let problems = all_problems(doc);
     (!problems.is_empty()).then_some(problems)
 }
 
 /// The segment as `sol record` lays one out.
 fn text(doc: &v1::Timed) -> std::io::Result<String> {
     let mut json = head(&doc.header())?;
-    let mut separator = "\n    ";
+    let mut separator = FIRST_SEPARATOR;
     for poll in &doc.samples {
         json.push_str(separator);
         json.push_str(&sample_text(poll)?);
-        separator = ",\n    ";
+        separator = SEPARATOR;
     }
     json.push_str(&trailer(doc.stop, &doc.sha256)?);
     Ok(json)
+}
+
+/// What follows the last complete sample.
+enum Tail {
+    /// Nothing, or only spaces.
+    Nothing,
+    /// What capture leaves when it stops while writing: part of a sample or of the segment's
+    /// ending, or zeros where the system hadn't written the file's last bytes.
+    Torn,
+    /// Something no stop leaves.
+    Damaged,
+    /// The segment's whole ending.
+    Finished,
+}
+
+/// What follows the sample that ends at `at`; `first` when no sample comes before it.
+fn tail(bytes: &[u8], at: usize, first: bool) -> Tail {
+    let end = bytes.iter().rposition(|&b| b != 0).map_or(at, |last| (last + 1).max(at));
+    let rest = &bytes[at..end];
+    let mut next = skip_whitespace(rest, 0);
+    let Some(&byte) = rest.get(next) else {
+        return if end == bytes.len() { Tail::Nothing } else { Tail::Torn };
+    };
+    // JSON cut short is torn; anything else that doesn't parse is damaged.
+    let cut = |json: &[u8]| match serde_json::from_slice::<IgnoredAny>(json) {
+        Ok(_) => None,
+        Err(e) if e.is_eof() => Some(Tail::Torn),
+        Err(_) => Some(Tail::Damaged),
+    };
+    if byte == b']' {
+        return cut(&bytes[..end]).unwrap_or(Tail::Finished);
+    }
+    if !first {
+        if byte != b',' {
+            return Tail::Damaged;
+        }
+        next = skip_whitespace(rest, next + 1);
+        if next == rest.len() {
+            return Tail::Torn;
+        }
+    }
+    // A whole value here would have been read as a sample, had it been one.
+    cut(&rest[next..]).unwrap_or(Tail::Damaged)
 }
 
 fn skip_whitespace(bytes: &[u8], mut at: usize) -> usize {

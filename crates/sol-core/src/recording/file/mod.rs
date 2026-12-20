@@ -40,7 +40,7 @@ const MOST_PROBLEMS: usize = 20;
 pub struct Recording(v1::Timed);
 
 /// Every check a segment must pass, past this many problems counted rather than listed.
-fn problems(doc: &v1::Timed) -> Vec<String> {
+fn all_problems(doc: &v1::Timed) -> Vec<String> {
     let mut problems = Vec::new();
     check_checksum(doc, &mut problems);
     check_segment(doc, &mut problems);
@@ -193,7 +193,7 @@ impl Recording {
         }
         let doc: v1::Timed =
             serde_json::from_slice(bytes).map_err(|e| Invalid { problems: vec![json_problem(&e)] })?;
-        let problems = problems(&doc);
+        let problems = all_problems(&doc);
         if problems.is_empty() { Ok(Self(doc)) } else { Err(Invalid { problems }) }
     }
 

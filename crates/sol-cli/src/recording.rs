@@ -82,7 +82,13 @@ fn recover(partial: &Path, out: &Path) -> Result<()> {
     ensure!(!out.try_exists()?, "{} already exists", out.display());
     let bytes = read_bytes(partial)?;
     let recovered = Recording::recover(&bytes).map_err(|invalid| {
-        listing(&format!("nothing could be recovered from {}:", partial.display()), &invalid.problems)
+        let refused =
+            listing(&format!("nothing could be recovered from {}:", partial.display()), &invalid.problems);
+        anyhow!(
+            "{refused}\n{} is left as it was. If nothing in it can be recovered, delete it or move it away \
+             before recording to that name again.",
+            partial.display()
+        )
     })?;
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let write = || format!("writing {}", out.display());
@@ -102,6 +108,11 @@ fn recover(partial: &Path, out: &Path) -> Result<()> {
     );
     match &recovered.rest {
         Rest::Nothing => println!("Capture stopped between samples, so nothing it wrote was left out."),
+        Rest::Damaged { bytes } => println!(
+            "The {bytes} bytes after sample {} aren't a sample, and capture stopping couldn't have left them: \
+             the file is damaged there, and nothing from there on was copied.",
+            recovered.samples
+        ),
         Rest::Torn { bytes } => {
             println!(
                 "The last {bytes} bytes weren't a complete sample, as when capture stops while writing one, and were left out."

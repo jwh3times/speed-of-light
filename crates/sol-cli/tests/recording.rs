@@ -431,5 +431,9 @@ fn recovery_never_replaces_a_file_and_refuses_what_it_cant_recover() {
     let (code, _, err) = recover(&junk, &dir.path().join("junk.json"));
     assert_ne!(code, Some(0));
     assert!(err.contains("nothing could be recovered from") && err.contains("nothing to recover"), "{err}");
+    assert!(
+        err.contains("junk.partial is left as it was") && err.contains("delete it or move it away"),
+        "{err}"
+    );
     assert!(!dir.path().join("junk.json").exists() && !dir.path().join("again.json").exists());
 }

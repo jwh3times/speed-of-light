@@ -105,9 +105,24 @@ fn recovery_stops_at_damage_in_the_middle_and_copies_nothing_after_it() {
     // A brace in sample 3 becomes something no sample holds.
     let brace = out.points[2] + 20 + out.bytes[out.points[2] + 20..].iter().position(|&b| b == b'{').unwrap();
     partial[brace] = b'#';
-    let recovered = Recording::recover(&partial[..*out.points.last().unwrap()]).unwrap();
+    let end = *out.points.last().unwrap();
+    let recovered = Recording::recover(&partial[..end]).unwrap();
     assert_eq!(recovered.samples, 2);
-    assert!(matches!(recovered.rest, Rest::Torn { .. }), "{:?}", recovered.rest);
+    // Not mistaken for a sample cut short: samples follow it.
+    assert_eq!(recovered.rest, Rest::Damaged { bytes: end - out.points[2] });
+}
+
+#[test]
+fn a_finished_segment_that_fails_its_checks_is_not_sealed_again() {
+    let out = captured(sim(1), 3);
+    let text = String::from_utf8(out.bytes.clone()).unwrap();
+    // A reading changed after the segment was sealed: its checksum no longer matches.
+    let at = out.points[2] + text[out.points[2]..].find("\"gpu_temp\": ").unwrap() + "\"gpu_temp\": ".len();
+    let mut altered = out.bytes.clone();
+    altered[at] = if altered[at] == b'9' { b'1' } else { b'9' };
+    let error = Recording::recover(&altered).unwrap_err();
+    assert!(error.problems[0].contains("fails the checks"), "{error:?}");
+    assert!(error.problems.iter().any(|p| p.contains("checksum")), "{error:?}");
 }
 
 #[test]

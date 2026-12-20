@@ -87,12 +87,10 @@ pub fn run(options: Options) -> Result<()> {
     listen_for_stop(stop)?;
     let clock = Wall { start: Instant::now(), stop: stopped };
     let duration = (!options.continuous).then(|| Duration::from_secs(options.duration));
-    let interval = Duration::from_millis(options.interval_ms);
-    let poll = polls(duration, interval, &clock);
-    let durability = Durability { clock: &clock, interval };
+    let poll = polls(duration, Duration::from_millis(options.interval_ms), &clock);
     let named =
         |kept: &[usize]| shell_words(&kept.iter().map(|&n| segment_path(path, n)).collect::<Vec<_>>());
-    let outcome = match record(&mut capture, &mut storage, limit, budget, &durability, poll) {
+    let outcome = match record(&mut capture, &mut storage, limit, budget, poll) {
         Ok(outcome) => outcome,
         Err(Failure { failed, error, kept, partial }) => {
             let kept = if kept.is_empty() {
@@ -291,19 +289,20 @@ impl Storage for Files {
 
     fn publish(&mut self, segment: File, n: usize) -> io::Result<u64> {
         segment.sync_all()?;
+        let size = segment.metadata()?.len();
         drop(segment);
-        // Renamed without replacing anything. One that can't be is kept, for recovery.
-        TempPath::try_from_path(partial_path(&self.name(n)))?.persist_noclobber(self.name(n)).map_err(
-            |e| {
-                let _kept = e.path.keep();
-                e.error
-            },
-        )?;
-        Ok(fs::metadata(self.name(n))?.len())
+        // Renamed without replacing anything. One that can't be is kept, for recovery: the
+        // guard the rename needs never deletes it, whatever happens.
+        let mut partial = TempPath::try_from_path(partial_path(&self.name(n)))?;
+        partial.disable_cleanup(true);
+        partial.persist_noclobber(self.name(n)).map_err(|e| e.error)?;
+        Ok(size)
     }
 
     fn abandon(&mut self, segment: File, n: usize) -> bool {
         let empty = segment.metadata().is_ok_and(|m| m.len() == 0);
+        // What it holds is all there is to recover: get it to the disk, if the disk still takes it.
+        let _synced = segment.sync_data();
         drop(segment);
         // Nothing to recover from one that holds nothing, and it would stop the next capture.
         !(empty && fs::remove_file(partial_path(&self.name(n))).is_ok())
@@ -350,39 +349,22 @@ enum Failed {
 }
 
 /// Notes whether storage refused a write, to tell its failure from capture's own.
-struct Tracked<'a, W> {
+struct Tracked<W> {
     inner: W,
     refused: bool,
-    durability: &'a Durability<'a>,
-    /// When it was last synced, if it has been.
-    synced: Option<Duration>,
 }
 
-impl<W: io::Write + Durable> io::Write for Tracked<'_, W> {
+impl<W: io::Write + Durable> io::Write for Tracked<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.inner.write(buf).inspect_err(|_| self.refused = true)
     }
-    /// Capture flushes after the header and after each sample. Sync then, if waiting for the
-    /// next sample could leave what was written unsynced for longer than [`SYNC_WITHIN`].
+    /// Capture flushes after the header and after each sample: each is synced then, before the
+    /// next is read. A read that hangs, as one can just before a driver reset or a system crash,
+    /// leaves nothing written unsynced.
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush().inspect_err(|_| self.refused = true)?;
-        let Durability { clock, interval } = *self.durability;
-        let now = clock.elapsed();
-        if self.synced.is_none_or(|last| now + interval > last + SYNC_WITHIN) {
-            self.inner.sync().inspect_err(|_| self.refused = true)?;
-            self.synced = Some(now);
-        }
-        Ok(())
+        self.inner.sync().inspect_err(|_| self.refused = true)
     }
-}
-
-/// The most time written samples may wait to be synced, so they survive a system crash.
-const SYNC_WITHIN: Duration = Duration::from_secs(5);
-
-/// How often samples arrive, so the unfinished segment is synced often enough.
-struct Durability<'a> {
-    clock: &'a dyn Clock,
-    interval: Duration,
 }
 
 /// A segment that can be made to survive a system crash.
@@ -404,7 +386,6 @@ fn record<S: Storage>(
     storage: &mut S,
     limit: usize,
     budget: Option<u64>,
-    durability: &Durability<'_>,
     mut poll: impl FnMut() -> Due,
 ) -> Result<Outcome, Failure> {
     let mut held: VecDeque<(usize, u64)> = VecDeque::new();
@@ -438,7 +419,7 @@ fn record<S: Storage>(
             capture.set_retention(Some(Retention { max_storage_bytes: budget, discarded }));
         }
         let inner = storage.create(n).map_err(|error| failed(&held, Failed::Writing(n), error))?;
-        let mut segment = Tracked { inner, refused: false, durability, synced: None };
+        let mut segment = Tracked { inner, refused: false };
         let stop = match capture.write_segment(&mut segment, limit, &mut poll) {
             Ok(stop) => stop,
             Err(error) => {

@@ -361,7 +361,7 @@ impl TimedCapture {
         // Each flush leaves a prefix that `Recording::recover` can read: the header, then each
         // complete sample. The caller decides how durable a flush makes it.
         out.flush()?;
-        let mut separator = "\n    ";
+        let mut separator = FIRST_SEPARATOR;
         let mut samples = 0;
         let stop = loop {
             let frame = match self.pending.take() {
@@ -375,7 +375,7 @@ impl TimedCapture {
             let text = sample_text(&frame)?;
             let needed = separator.len() + text.len();
             if needed > remaining {
-                if samples == 0 || "\n    ".len() + text.len() > alone {
+                if samples == 0 || FIRST_SEPARATOR.len() + text.len() > alone {
                     break v1::Stop::SizeLimit;
                 }
                 self.pending = Some(frame);
@@ -387,7 +387,7 @@ impl TimedCapture {
             out.flush()?;
             remaining -= needed;
             samples += 1;
-            separator = ",\n    ";
+            separator = SEPARATOR;
         };
         let sha256 = checksum.finish(stop)?;
         out.write_all(trailer(stop, &sha256)?.as_bytes())?;
@@ -437,12 +437,19 @@ fn card(clock: &Clock, device: &dyn GpuDevice, pseudonym: Option<&str>) -> Card 
     Card { info, capabilities }
 }
 
+/// What ends a segment's header and opens its samples. A string inside the header can't hold a
+/// raw line break, so this can only be the top-level key.
+pub(super) const SAMPLES_OPEN: &str = ",\n  \"samples\": [";
+/// What comes before the first sample, and before each one after it.
+pub(super) const FIRST_SEPARATOR: &str = "\n    ";
+pub(super) const SEPARATOR: &str = ",\n    ";
+
 /// A segment's text up to its first sample: the header, its closing brace giving way to the
 /// samples.
 pub(super) fn head(header: &Header<'_>) -> io::Result<String> {
     serde_json::to_string_pretty(header)?
         .strip_suffix("\n}")
-        .map(|fields| format!("{fields},\n  \"samples\": ["))
+        .map(|fields| format!("{fields}{SAMPLES_OPEN}"))
         .ok_or_else(|| io::Error::other("the segment header isn't a JSON object"))
 }
 

@@ -235,11 +235,6 @@ impl Storage for Memory {
     }
 }
 
-/// Samples a second apart, on a clock no test waits for.
-fn durability() -> Durability<'static> {
-    Durability { clock: Box::leak(Box::default()) as &TestClock, interval: Duration::from_secs(1) }
-}
-
 fn simulated() -> TimedCapture {
     let mut capture = TimedCapture::default();
     capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
@@ -263,8 +258,7 @@ fn rolling_retention_discards_only_the_oldest_segments_and_keeps_to_its_budget()
     const SEGMENT: usize = 4096;
     let budget = 3 * SEGMENT as u64;
     let mut storage = Memory::default();
-    let outcome =
-        record(&mut simulated(), &mut storage, SEGMENT, Some(budget), &durability(), samples(40)).unwrap();
+    let outcome = record(&mut simulated(), &mut storage, SEGMENT, Some(budget), samples(40)).unwrap();
     assert_eq!(outcome.stop, Stop::Complete);
     let total = storage.created;
     assert!(total >= 6, "{total} segments");
@@ -288,8 +282,7 @@ fn the_newest_completed_segment_is_kept_even_under_a_budget_too_small_for_two() 
     // The CLI refuses such a budget; `record` still never deletes the segment before the one
     // it writes.
     let mut storage = Memory::default();
-    let outcome =
-        record(&mut simulated(), &mut storage, 4096, Some(4096), &durability(), samples(40)).unwrap();
+    let outcome = record(&mut simulated(), &mut storage, 4096, Some(4096), samples(40)).unwrap();
     let total = storage.created;
     assert!(total >= 3, "{total} segments");
     assert_eq!(outcome.kept, [total - 1, total]);
@@ -298,7 +291,7 @@ fn the_newest_completed_segment_is_kept_even_under_a_budget_too_small_for_two() 
 #[test]
 fn without_a_budget_every_segment_is_kept() {
     let mut storage = Memory::default();
-    let outcome = record(&mut simulated(), &mut storage, 4096, None, &durability(), samples(40)).unwrap();
+    let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap();
     assert_eq!(outcome.kept, (1..=storage.created).collect::<Vec<_>>());
     assert!(storage.discarded.is_empty());
 }
@@ -306,7 +299,7 @@ fn without_a_budget_every_segment_is_kept() {
 #[test]
 fn a_storage_failure_keeps_the_completed_segments_and_says_which() {
     let mut storage = Memory { fail: Some((3, 1000)), ..Memory::default() };
-    let failure = record(&mut simulated(), &mut storage, 4096, None, &durability(), samples(40)).unwrap_err();
+    let failure = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap_err();
     assert_eq!(failure.failed, Failed::Writing(3));
     assert_eq!(failure.error.kind(), io::ErrorKind::StorageFull);
     assert_eq!(failure.kept, [1, 2]);
@@ -325,7 +318,7 @@ fn an_interrupted_capture_keeps_its_last_segment() {
         n += 1;
         if n > 12 { Due::Interrupted } else { Due::Sample }
     };
-    let outcome = record(&mut simulated(), &mut storage, 4096, None, &durability(), poll).unwrap();
+    let outcome = record(&mut simulated(), &mut storage, 4096, None, poll).unwrap();
     assert_eq!(outcome.stop, Stop::Interrupted);
     let last = storage.published.values().last().unwrap();
     assert_eq!(Recording::from_json(last).unwrap().summary().stop, Stop::Interrupted);
@@ -384,15 +377,13 @@ fn a_segment_moved_away_counts_as_discarded_and_a_refused_delete_says_which() {
     let budget = Some(3 * SEGMENT as u64);
     // Segment 1 moved away, as to be shared: capture goes on, and segment 2 says it's gone.
     let mut storage = Memory { moved: vec![1], ..Memory::default() };
-    let outcome =
-        record(&mut simulated(), &mut storage, SEGMENT, budget, &durability(), samples(40)).unwrap();
+    let outcome = record(&mut simulated(), &mut storage, SEGMENT, budget, samples(40)).unwrap();
     assert_eq!(outcome.stop, Stop::Complete);
     assert!(!outcome.kept.contains(&1));
     assert_eq!(storage.discarded.first(), Some(&2));
     // A delete refused stops capture, naming the segment it couldn't delete, which is kept.
     let mut storage = Memory { undeletable: Some(1), ..Memory::default() };
-    let failure =
-        record(&mut simulated(), &mut storage, SEGMENT, budget, &durability(), samples(40)).unwrap_err();
+    let failure = record(&mut simulated(), &mut storage, SEGMENT, budget, samples(40)).unwrap_err();
     assert_eq!(failure.failed, Failed::Discarding(1));
     assert_eq!(failure.error.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(failure.kept.first(), Some(&1));
@@ -403,8 +394,7 @@ fn a_capture_failure_is_told_from_a_storage_failure() {
     // Discovery of 64 GPUs doesn't fit a 4 KiB segment: capture's problem, not storage's.
     let mut capture = TimedCapture::default();
     capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(64, 0.0, false)))));
-    let failure =
-        record(&mut capture, &mut Memory::default(), 4096, None, &durability(), samples(1)).unwrap_err();
+    let failure = record(&mut capture, &mut Memory::default(), 4096, None, samples(1)).unwrap_err();
     assert_eq!(failure.failed, Failed::Capturing(1));
     assert!(failure.kept.is_empty());
 }
@@ -433,43 +423,31 @@ fn any_segment_left_from_an_earlier_capture_is_found_before_capture_starts() {
 }
 
 #[test]
-fn written_samples_are_synced_within_five_seconds() {
-    for interval_ms in [250, 1000, 5000] {
-        let clock = Rc::new(TestClock::default());
-        let mut storage = Memory { clock: clock.clone(), ..Memory::default() };
-        let interval = Duration::from_millis(interval_ms);
-        let poll = polls(Some(Duration::from_secs(60)), interval, &*clock);
-        record(&mut simulated(), &mut storage, LIMIT, None, &Durability { clock: &*clock, interval }, poll)
-            .unwrap();
-        let events = storage.events.borrow();
-        let syncs: Vec<_> = events.iter().filter(|(_, e)| matches!(e, Event::Synced(_))).copied().collect();
-        for &(written_at, event) in events.iter() {
-            let Event::Wrote(end) = event else { continue };
-            let synced =
-                syncs.iter().find(|&&(t, e)| t >= written_at && matches!(e, Event::Synced(n) if n >= end));
-            let (synced_at, _) =
-                synced.unwrap_or_else(|| panic!("{interval_ms} ms: byte {end} never synced"));
-            assert!(
-                *synced_at - written_at <= Duration::from_secs(5),
-                "{interval_ms} ms: written at {written_at:?}, synced at {synced_at:?}"
-            );
-        }
-        // The header is synced as soon as it's written.
-        let first = events.iter().position(|&(_, e)| matches!(e, Event::Synced(_))).unwrap();
-        assert!(events[..first].iter().all(|&(t, _)| t == Duration::ZERO));
-        let count = events.iter().filter(|&&(_, e)| matches!(e, Event::Synced(_))).count();
-        let samples = (60_000 / interval_ms) as usize;
-        if interval_ms < 5000 {
-            assert!(count < samples / 3, "{interval_ms} ms: {count} syncs for {samples} samples");
-        }
+fn everything_written_is_synced_before_capture_waits_for_the_next_sample() {
+    let clock = Rc::new(TestClock::default());
+    let mut storage = Memory { clock: clock.clone(), ..Memory::default() };
+    let poll = polls(Some(Duration::from_secs(10)), Duration::from_secs(1), &*clock);
+    record(&mut simulated(), &mut storage, LIMIT, None, poll).unwrap();
+    let events = storage.events.borrow();
+    // The clock moves only while capture waits, so a sync at the moment of the write comes
+    // before the wait and before the next read, however long that read then takes.
+    for (i, &(written_at, event)) in events.iter().enumerate() {
+        let Event::Wrote(end) = event else { continue };
+        let synced = events[i..].iter().find(|(_, e)| matches!(e, Event::Synced(n) if *n >= end));
+        assert!(
+            matches!(synced, Some(&(t, _)) if t == written_at),
+            "byte {end}, written at {written_at:?}, synced: {synced:?}"
+        );
     }
+    let samples =
+        storage.published[&1].windows(b"\"readings\"".len()).filter(|w| w == b"\"readings\"").count();
+    assert!(samples >= 10, "{samples} samples");
 }
 
 #[test]
 fn a_storage_failure_keeps_what_the_unfinished_segment_held() {
     let mut storage = Memory { fail: Some((1, 6000)), ..Memory::default() };
-    let failure =
-        record(&mut simulated(), &mut storage, LIMIT, None, &durability(), samples(40)).unwrap_err();
+    let failure = record(&mut simulated(), &mut storage, LIMIT, None, samples(40)).unwrap_err();
     assert_eq!((failure.failed, failure.partial), (Failed::Writing(1), Some(1)));
     let partials = storage.partials.borrow();
     let recovered = Recording::recover(&partials[&1]).unwrap();
@@ -483,7 +461,7 @@ fn an_unfinished_segment_that_holds_nothing_is_not_kept() {
     let mut capture = TimedCapture::default();
     capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(64, 0.0, false)))));
     let mut storage = Memory::default();
-    let failure = record(&mut capture, &mut storage, 4096, None, &durability(), samples(1)).unwrap_err();
+    let failure = record(&mut capture, &mut storage, 4096, None, samples(1)).unwrap_err();
     assert_eq!((failure.failed, failure.partial), (Failed::Capturing(1), None));
     assert!(storage.partials.borrow().is_empty());
 }
@@ -491,7 +469,7 @@ fn an_unfinished_segment_that_holds_nothing_is_not_kept() {
 #[test]
 fn finished_segments_leave_no_partial_file() {
     let mut storage = Memory::default();
-    let outcome = record(&mut simulated(), &mut storage, 4096, None, &durability(), samples(20)).unwrap();
+    let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(20)).unwrap();
     assert!(outcome.kept.len() > 1);
     assert!(storage.partials.borrow().is_empty());
 }
