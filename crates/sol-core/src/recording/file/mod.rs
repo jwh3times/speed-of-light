@@ -2,7 +2,7 @@
 //! made by hand, so nothing reads it before it has been checked here.
 
 use super::{
-    RecordingId, SIMULATED,
+    RecordingId, Retention, SIMULATED,
     replay::{Operation, Script, ScriptError},
     v1::{self, Failure, Observation, RuntimeFailure},
 };
@@ -55,6 +55,8 @@ impl std::error::Error for Invalid {}
 pub enum Stop {
     /// Capture ran for as long as it was asked to.
     Complete,
+    /// Capture was asked to stop early, as by Ctrl+C. What it recorded until then is kept.
+    Interrupted,
     /// The next sample would have taken the segment past its limit, so it opens the next
     /// segment.
     Rotated,
@@ -67,6 +69,7 @@ impl From<v1::Stop> for Stop {
     fn from(stop: v1::Stop) -> Self {
         match stop {
             v1::Stop::Complete => Self::Complete,
+            v1::Stop::Interrupted => Self::Interrupted,
             v1::Stop::Rotated => Self::Rotated,
             v1::Stop::SizeLimit => Self::SizeLimit,
         }

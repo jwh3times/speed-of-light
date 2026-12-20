@@ -24,6 +24,9 @@ pub struct Summary {
     pub slowest: Option<SlowCall>,
     pub backends: Vec<BackendSummary>,
     pub gpus: Vec<GpuSummary>,
+    /// The storage budget capture kept to, and how many of the oldest segments it had
+    /// discarded, as of the last segment held.
+    pub retention: Option<Retention>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,13 @@ impl Summary {
     /// rather than rotating into one that isn't here.
     pub fn whole(&self) -> bool {
         *self.segments.start() == 1 && self.stop != Stop::Rotated
+    }
+
+    /// Whether the segments missing before the first one held are ones rolling retention
+    /// discarded, as the last segment held says, rather than segments that simply aren't here.
+    pub fn discarded_prefix(&self) -> bool {
+        let first = *self.segments.start();
+        first > 1 && self.retention.is_some_and(|r| r.discarded >= first - 1)
     }
 }
 
@@ -191,6 +201,7 @@ pub(super) fn summarize(first: &v1::Timed, later: &[&v1::Timed]) -> Summary {
         slowest,
         backends,
         gpus,
+        retention: last.retention.map(Into::into),
     }
 }
 

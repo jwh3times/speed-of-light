@@ -7,7 +7,7 @@ mod machine;
 use sha2::{Digest, Sha256};
 use sol_core::{
     Backend, GpuDevice, Vendor,
-    recording::{Context, Recording, SEGMENT_LIMIT, Sequence, Stop, TimedCapture},
+    recording::{Context, Due, Recording, Retention, SEGMENT_LIMIT, Sequence, Stop, TimedCapture},
     sim::{SimBackend, SimConfig, SimulatedGpu},
 };
 use std::time::Duration;
@@ -38,7 +38,7 @@ fn segments(gpus: Vec<SimulatedGpu>, samples: usize, limit: usize) -> Vec<String
         out.push(String::from_utf8(bytes).unwrap());
         match stop {
             Stop::Rotated => {}
-            Stop::Complete => return out,
+            Stop::Complete | Stop::Interrupted => return out,
             Stop::SizeLimit => panic!("a sample didn't fit an empty segment"),
         }
     }
@@ -116,10 +116,11 @@ fn rotation_never_exceeds_the_limit_and_never_rotates_early() {
             assert!(!docs[i]["samples"].as_array().unwrap().is_empty());
             read(text);
             if let Some(next) = docs.get(i + 1) {
-                // The next sample didn't fit: with it, and ending `complete` (one byte longer
-                // than `rotated`), the segment would have passed the limit.
+                // The next sample didn't fit: with it, and ending `interrupted` (the longest
+                // way to end, four bytes longer than `rotated`), the segment would have passed
+                // the limit.
                 assert!(
-                    text.len() + sample_len(&next["samples"][0]) + 1 > limit,
+                    text.len() + sample_len(&next["samples"][0]) + 4 > limit,
                     "limit {limit}: segment {} rotated early",
                     i + 1
                 );
@@ -149,7 +150,8 @@ fn a_sample_too_large_for_an_empty_segment_stops_capture() {
         }
     };
     assert_eq!(stop, Stop::SizeLimit);
-    assert_eq!(bytes.len(), limit, "the header and an empty segment's ending fill it exactly");
+    // The limit holds the longest ending, `interrupted`, one byte longer than `size_limit`.
+    assert_eq!(bytes.len() + 1, limit, "the header and an empty segment's longest ending fill it");
     assert_eq!(polled, 1);
     let summary = Recording::from_json(&bytes).unwrap().summary();
     assert_eq!((summary.stop, summary.samples), (Stop::SizeLimit, 0));
@@ -473,4 +475,160 @@ fn a_sequence_replays_each_gpu_only_on_the_backend_that_found_it() {
     let gpus = |backend: &str| scripts.iter().find(|b| b.backend == backend).unwrap().script.gpus().len();
     // NVIDIA's two and its newcomer; AMD's one and the GPU it now reads again as its own.
     assert_eq!((gpus("nvidia-nvml"), gpus("amd-adlx")), (3, 2));
+}
+
+/// Write one segment, taking a sample each time `schedule` says so.
+fn written(capture: &mut TimedCapture, limit: usize, schedule: &[Due]) -> (String, Stop) {
+    let mut answers = schedule.iter().copied();
+    let mut out = Vec::new();
+    let stop = capture.write_segment(&mut out, limit, || answers.next().unwrap_or(Due::Complete)).unwrap();
+    (String::from_utf8(out).unwrap(), stop)
+}
+
+#[test]
+fn a_capture_asked_to_stop_ends_its_segment_interrupted() {
+    let mut capture = opened(sim(1));
+    let (text, stop) = written(&mut capture, SEGMENT_LIMIT, &[Due::Sample, Due::Sample, Due::Interrupted]);
+    assert_eq!(stop, Stop::Interrupted);
+    assert_eq!(json(&text)["stop"], "interrupted");
+    let summary = read(&text).summary();
+    assert_eq!((summary.stop, summary.samples), (Stop::Interrupted, 2));
+    assert!(summary.whole(), "an interrupted recording ended: nothing follows it");
+
+    // Stopped before its first sample, it still validates.
+    let (text, stop) = written(&mut opened(sim(1)), SEGMENT_LIMIT, &[Due::Interrupted]);
+    assert_eq!((stop, read(&text).summary().samples), (Stop::Interrupted, 0));
+
+    // A segment that ended interrupted has no successor.
+    let limit = two_samples();
+    let mut capture = opened(sim(1));
+    let (first, stop) = written(&mut capture, limit, &[Due::Sample; 3]);
+    assert_eq!(stop, Stop::Rotated);
+    let (second, _) = written(&mut capture, limit, &[Due::Interrupted]);
+    let interrupted = reseal(&first.replacen("\"stop\": \"rotated\"", "\"stop\": \"interrupted\"", 1));
+    assert_eq!(read(&interrupted).summary().stop, Stop::Interrupted);
+    let found = sequence(&[("a1", &interrupted), ("a2", &second)]).unwrap_err();
+    assert!(mentions(&found, "a1 (segment 1) ended without rotating"), "{found:?}");
+}
+
+#[test]
+fn an_interrupted_segment_never_passes_its_limit() {
+    let base = two_samples();
+    for limit in (base - 400..base + 400).step_by(37) {
+        let mut capture = opened(sim(1));
+        let (text, stop) = written(&mut capture, limit, &[Due::Sample, Due::Sample, Due::Interrupted]);
+        assert!(text.len() <= limit, "limit {limit}: {} bytes, {stop:?}", text.len());
+        read(&text);
+    }
+}
+
+/// Capture `samples` polls into segments of `limit` bytes under a storage budget, as `sol record`
+/// does: before each segment after the first `keep`, the oldest is discarded.
+fn retained(samples: usize, limit: usize, keep: u32) -> Vec<String> {
+    const BUDGET: u64 = 1 << 20;
+    let mut capture = opened(sim(1));
+    let mut left = samples;
+    let mut texts = Vec::new();
+    loop {
+        let discarded = (texts.len() as u32).saturating_sub(keep);
+        capture.set_retention(Some(Retention { max_storage_bytes: BUDGET, discarded }));
+        let (text, stop) = written(&mut capture, limit, &vec![Due::Sample; left.min(1000)]);
+        left = left.saturating_sub(json(&text)["samples"].as_array().unwrap().len());
+        texts.push(text);
+        if stop != Stop::Rotated || left == 0 {
+            return texts;
+        }
+    }
+}
+
+#[test]
+fn a_segment_written_under_a_storage_budget_records_it() {
+    let texts = retained(8, two_samples(), 2);
+    assert_eq!(texts.len(), 4);
+    for (i, text) in texts.iter().enumerate() {
+        let doc = json(text);
+        let discarded = i.saturating_sub(2);
+        assert_eq!(
+            doc["retention"],
+            serde_json::json!({"max_storage_bytes": 1 << 20, "discarded": discarded})
+        );
+        let summary = read(text).summary();
+        assert_eq!(
+            summary.retention,
+            Some(Retention { max_storage_bytes: 1 << 20, discarded: discarded as u32 })
+        );
+    }
+    // Without a budget, a segment says nothing about retention.
+    let plain = &segments(sim(1), 2, SEGMENT_LIMIT)[0];
+    assert!(json(plain).get("retention").is_none());
+    assert_eq!(read(plain).summary().retention, None);
+}
+
+#[test]
+fn a_segment_can_only_have_discarded_segments_before_it() {
+    let texts = retained(8, two_samples(), 2);
+    for (text, value, problem) in [
+        (&texts[2], serde_json::json!({"max_storage_bytes": 1 << 20, "discarded": 3}), "segment 3 says"),
+        (&texts[0], serde_json::json!({"max_storage_bytes": 1 << 20, "discarded": 1}), "segment 1 says"),
+        (
+            &texts[1],
+            serde_json::json!({"max_storage_bytes": 0, "discarded": 0}),
+            "a storage budget of 0 bytes",
+        ),
+    ] {
+        let found = edited(text, |doc| doc["retention"] = value.clone());
+        assert!(mentions(&found, problem), "{value}: {found:?}");
+    }
+}
+
+#[test]
+fn a_prefix_discarded_by_rolling_retention_is_told_from_one_that_is_missing() {
+    let texts = retained(10, two_samples(), 2);
+    assert_eq!(texts.len(), 5);
+    // Segments 1 and 2 were discarded before segment 5 began; 3 to 5 are what's left.
+    let kept = sequence(&[("c5", &texts[4]), ("c3", &texts[2]), ("c4", &texts[3])]).unwrap().summary();
+    assert_eq!(kept.segments, 3..=5);
+    assert!(!kept.whole());
+    assert!(kept.discarded_prefix(), "segment 5 says segments 1 and 2 were discarded");
+    // Held without segment 5, nothing says segment 2 was discarded: it's simply not here.
+    let partial = sequence(&[("c3", &texts[2]), ("c4", &texts[3])]).unwrap().summary();
+    assert!(!partial.discarded_prefix());
+    // Nor is a missing start explained in a capture with no budget.
+    let plain = segments(sim(1), 6, two_samples());
+    assert!(!sequence(&[("p2", &plain[1]), ("p3", &plain[2])]).unwrap().summary().discarded_prefix());
+    // A gap in the middle is never retention's doing.
+    let found = sequence(&[("c3", &texts[2]), ("c5", &texts[4])]).unwrap_err();
+    assert!(mentions(&found, "segment 4 is missing between c3 (segment 3) and c5 (segment 5)"), "{found:?}");
+}
+
+#[test]
+fn every_segment_of_a_retained_recording_has_the_same_budget_and_never_forgets_a_discard() {
+    let texts = retained(10, two_samples(), 2);
+    // The writer's text for a segment's retention, in its field order.
+    let block = |budget: u64, discarded: u64| {
+        format!("\"retention\": {{\n    \"max_storage_bytes\": {budget},\n    \"discarded\": {discarded}\n  }}")
+    };
+    let rewritten = |text: &str, budget: u64, discarded: u64| {
+        let doc = json(text);
+        let r = &doc["retention"];
+        let old = block(r["max_storage_bytes"].as_u64().unwrap(), r["discarded"].as_u64().unwrap());
+        assert!(text.contains(&old), "{old}");
+        reseal(&text.replacen(&old, &block(budget, discarded), 1))
+    };
+    let other_budget = rewritten(&texts[3], 2 << 20, 1);
+    read(&other_budget);
+    let found = sequence(&[("c3", &texts[2]), ("c4", &other_budget)]).unwrap_err();
+    assert!(
+        mentions(
+            &found,
+            "c4 (segment 4) has a storage budget of 2097152 bytes, but c3 (segment 3) has 1048576"
+        ),
+        "{found:?}"
+    );
+    let forgot = rewritten(&texts[4], 1 << 20, 0);
+    let found = sequence(&[("c4", &texts[3]), ("c5", &forgot)]).unwrap_err();
+    assert!(
+        mentions(&found, "c5 (segment 5) says fewer segments were discarded than c4 (segment 4) did"),
+        "{found:?}"
+    );
 }

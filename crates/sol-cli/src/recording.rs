@@ -141,6 +141,7 @@ fn part(s: &Summary) -> String {
 fn stop(stop: Stop) -> String {
     match stop {
         Stop::Complete => "complete".into(),
+        Stop::Interrupted => "interrupted: stopped early, and everything recorded until then is kept".into(),
         Stop::Rotated => "rotated into the next segment".into(),
         Stop::SizeLimit => {
             "stopped because one sample didn't fit in a segment, so later samples are missing".into()

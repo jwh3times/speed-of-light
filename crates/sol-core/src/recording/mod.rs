@@ -14,7 +14,7 @@ pub use file::{
     SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, SlowCall, Stop, Summary,
 };
 pub use id::RecordingId;
-pub use timed::TimedCapture;
+pub use timed::{Due, Retention, TimedCapture};
 
 /// The backend labels `sol record` writes. A recording naming any other backend is rejected,
 /// since a free-form label could carry a hostname or a path.

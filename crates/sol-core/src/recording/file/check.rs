@@ -63,6 +63,21 @@ pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
         problems
             .push("the `previous_sha256` field isn't a SHA-256 checksum (64 lowercase hex digits)".into());
     }
+    if let Some(retention) = doc.retention {
+        if retention.max_storage_bytes == 0 {
+            problems
+                .push("a storage budget of 0 bytes holds nothing, so `sol record` never keeps to one".into());
+        }
+        // Rolling retention discards completed segments, so only ones before this.
+        if retention.discarded >= n {
+            problems.push(format!(
+                "segment {n} says {} of the oldest segments were discarded when it began, but only the {} \
+                 before it could have been",
+                retention.discarded,
+                n - 1
+            ));
+        }
+    }
 }
 
 /// A JSON or structure error, located by line and column. serde quotes the offending text (an

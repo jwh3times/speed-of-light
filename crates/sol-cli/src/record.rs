@@ -81,7 +81,7 @@ pub fn run(options: Options) -> Result<()> {
         written.push(target);
         match stop {
             Stop::Rotated => file = temporary()?,
-            Stop::Complete => break,
+            Stop::Complete | Stop::Interrupted => break,
             Stop::SizeLimit => bail!(
                 "recording stopped: one sample of every GPU doesn't fit in a {limit}-byte segment; \
                  complete samples saved in {}",

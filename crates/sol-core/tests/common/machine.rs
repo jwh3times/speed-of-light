@@ -253,7 +253,7 @@ pub fn capture_all(
         segments.push(text);
         match stop {
             Stop::Rotated => {}
-            Stop::Complete => return segments,
+            Stop::Complete | Stop::Interrupted => return segments,
             Stop::SizeLimit => panic!("a sample didn't fit a {limit}-byte segment"),
         }
     }

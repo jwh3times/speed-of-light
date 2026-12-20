@@ -75,6 +75,23 @@ impl Sequence {
             if first_own_start(&b.0).is_some_and(|start| start < last_end(&a.0)) {
                 problems.push(format!("{} starts before {} ended", named(b_name, b_n), named(a_name, a_n)));
             }
+            let (a_named, b_named) = (named(a_name, a_n), named(b_name, b_n));
+            match (a.0.retention, b.0.retention) {
+                (Some(x), Some(y)) if x.max_storage_bytes != y.max_storage_bytes => problems.push(format!(
+                    "{b_named} has a storage budget of {} bytes, but {a_named} has {}",
+                    y.max_storage_bytes, x.max_storage_bytes
+                )),
+                (Some(x), Some(y)) if y.discarded < x.discarded => {
+                    problems.push(format!("{b_named} says fewer segments were discarded than {a_named} did"))
+                }
+                (Some(_), None) => {
+                    problems.push(format!("{a_named} kept to a storage budget, but {b_named} doesn't"))
+                }
+                (None, Some(_)) => {
+                    problems.push(format!("{b_named} keeps to a storage budget, but {a_named} didn't"))
+                }
+                _ => {}
+            }
         }
         let mut segments = segments.into_iter().map(|(_, r)| r);
         match (problems.is_empty(), segments.next()) {
