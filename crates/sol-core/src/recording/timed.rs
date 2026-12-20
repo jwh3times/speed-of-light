@@ -536,6 +536,40 @@ mod tests {
         assert_eq!((summary.segments, summary.samples), (2..=2, 1));
     }
 
+    #[test]
+    fn a_sample_carried_over_fits_the_next_segment_whatever_retention_has_discarded_by_then() {
+        // At segment 10, having discarded none, a sample carried over must still fit segment 11
+        // once the caller has discarded all 10 before it, whose count is a digit longer.
+        let budget = Retention { max_storage_bytes: 1 << 20, discarded: 0 };
+        let mut rotated = 0;
+        for spare in 0..120 {
+            let mut capture = opened();
+            capture.written = 9;
+            capture.previous_sha256 = Some("0".repeat(64));
+            capture.set_retention(Some(budget));
+            let limit = exactly_one(&mut capture) + spare;
+            let mut bytes = Vec::new();
+            let mut polls = 0;
+            let stop = capture
+                .write_segment(&mut bytes, limit, || {
+                    polls += 1;
+                    if polls == 1 { Due::Sample } else { Due::Complete }
+                })
+                .unwrap();
+            if stop != Stop::Rotated {
+                continue;
+            }
+            rotated += 1;
+            capture.set_retention(Some(Retention { discarded: 10, ..budget }));
+            let mut bytes = Vec::new();
+            let stop = capture.write_segment(&mut bytes, limit, || Due::Complete).unwrap();
+            assert_eq!(stop, Stop::Complete, "{spare} bytes spare: the sample carried over is lost");
+            let summary = super::super::Recording::from_json(&bytes).unwrap().summary();
+            assert_eq!((summary.segments, summary.samples), (11..=11, 1), "{spare} bytes spare");
+        }
+        assert!(rotated > 0, "no limit tried made segment 10 rotate");
+    }
+
     /// The length of the next segment holding only the sample already carried over, and
     /// ending `interrupted`.
     fn exactly_one_after_pending(capture: &TimedCapture) -> usize {

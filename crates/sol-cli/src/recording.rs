@@ -72,6 +72,11 @@ pub fn run(command: Command) -> Result<()> {
 /// kept, then the links are checked together, and the segments are read again in order to
 /// summarise them.
 fn summary(files: &[PathBuf]) -> Result<Summary> {
+    summarize(files, read)
+}
+
+/// [`summary`], reading each file with `read`.
+fn summarize(files: &[PathBuf], mut read: impl FnMut(&Path) -> Result<Recording>) -> Result<Summary> {
     if let [file] = files {
         return Ok(read(file)?.summary());
     }
@@ -92,6 +97,9 @@ fn summary(files: &[PathBuf]) -> Result<Summary> {
     }
     summarizer.finish().ok_or_else(|| anyhow!("there are no segments to check"))
 }
+
+#[cfg(test)]
+mod tests;
 
 /// An error that lists each problem under its heading.
 fn listing(heading: &str, problems: &[String]) -> anyhow::Error {

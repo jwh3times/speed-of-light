@@ -592,6 +592,10 @@ fn a_prefix_discarded_by_rolling_retention_is_told_from_one_that_is_missing() {
     assert_eq!(kept.segments, 3..=5);
     assert!(!kept.whole());
     assert!(kept.discarded_prefix(), "segment 5 says segments 1 and 2 were discarded");
+    // A whole recording kept to a budget has no discarded start, though it records one.
+    let whole = read(&texts[0]).summary();
+    assert_eq!(whole.retention.map(|r| r.discarded), Some(0));
+    assert!(!whole.discarded_prefix());
     // Held without segment 5, nothing says segment 2 was discarded: it's simply not here.
     let partial = sequence(&[("c3", &texts[2]), ("c4", &texts[3])]).unwrap().summary();
     assert!(!partial.discarded_prefix());
@@ -633,6 +637,26 @@ fn every_segment_of_a_retained_recording_has_the_same_budget_and_never_forgets_a
     let found = sequence(&[("c4", &texts[3]), ("c5", &forgot)]).unwrap_err();
     assert!(
         mentions(&found, "c5 (segment 5) says fewer segments were discarded than c4 (segment 4) did"),
+        "{found:?}"
+    );
+    // A budget in one segment and not in its neighbour, either way round.
+    let unbudgeted = |text: &str| {
+        let r = &json(text)["retention"];
+        let old = block(r["max_storage_bytes"].as_u64().unwrap(), r["discarded"].as_u64().unwrap()) + ",\n  ";
+        assert!(text.contains(&old), "{old}");
+        reseal(&text.replacen(&old, "", 1))
+    };
+    let (plain3, plain4) = (unbudgeted(&texts[2]), unbudgeted(&texts[3]));
+    assert!(json(&plain4).get("retention").is_none());
+    read(&plain4);
+    let found = sequence(&[("c3", &texts[2]), ("c4", &plain4)]).unwrap_err();
+    assert!(
+        mentions(&found, "c3 (segment 3) kept to a storage budget, but c4 (segment 4) doesn't"),
+        "{found:?}"
+    );
+    let found = sequence(&[("c3", &plain3), ("c4", &texts[3])]).unwrap_err();
+    assert!(
+        mentions(&found, "c4 (segment 4) keeps to a storage budget, but c3 (segment 3) didn't"),
         "{found:?}"
     );
 }

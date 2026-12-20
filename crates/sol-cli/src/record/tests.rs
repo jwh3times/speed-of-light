@@ -235,6 +235,17 @@ fn rolling_retention_discards_only_the_oldest_segments_and_keeps_to_its_budget()
 }
 
 #[test]
+fn the_newest_completed_segment_is_kept_even_under_a_budget_too_small_for_two() {
+    // The CLI refuses such a budget; `record` still never deletes the segment before the one
+    // it writes.
+    let mut storage = Memory::default();
+    let outcome = record(&mut simulated(), &mut storage, 4096, Some(4096), samples(40)).unwrap();
+    let total = storage.created;
+    assert!(total >= 3, "{total} segments");
+    assert_eq!(outcome.kept, [total - 1, total]);
+}
+
+#[test]
 fn without_a_budget_every_segment_is_kept() {
     let mut storage = Memory::default();
     let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap();
