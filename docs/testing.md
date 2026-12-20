@@ -10,8 +10,9 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 
 - `sol-core`: fan curve math and controller (including `proptest` properties), profile parsing,
   the compat matrix, the tuner's plan/gate/verify logic, the crash guard, simulator physics,
-  [single-GPU snapshot replay](#single-gpu-snapshot-replay), [timed capture](#timed-capture) and
-  [ordered replay](#ordered-replay).
+  [single-GPU snapshot replay](#single-gpu-snapshot-replay), [timed capture](#timed-capture),
+  [ordered replay](#ordered-replay) and the [regression fixtures](#regression-fixtures), which
+  `sol-service` replays through the service too.
 - `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
@@ -115,8 +116,9 @@ and a later segment replays on its own and on to the end through `sol_core`.
 serves a `Script` of discovery outcomes and each GPU's operations, writes included, through the
 `Backend` interface ([ADR 0008](adr/0008-replay-recorded-gpu-operations.md)). Each GPU answers
 its calls in the recorded order with exact write arguments, while different GPUs may be polled
-in any order. There is no state model: a power limit the driver accepted but never enforced
-replays through `tuner::write_and_verify` as *not enforced*. A call the script doesn't expect
+in any order. There is no state model: a driver that accepted a write and kept its old value
+reads back the old value, so the tuner reports it *not enforced*
+([regression fixtures](#regression-fixtures)). A call the script doesn't expect
 next panics with the device, operation index, expected call and actual call, and
 `Replay::finish` reports it, or else the first call nothing made, such as a skipped restore.
 Dropping the replay without calling `finish` panics on such a call too, so a test can't forget
@@ -125,10 +127,54 @@ interval, all of which must be used. Discoveries before it, and each GPU's last 
 before it, are optional context that takes no virtual time, so a focused test can find and adopt
 its GPUs. A call that passes the context by leaves it unanswered for good. `Script::synthesize`
 adds a response for a call the recording never saw, reported as synthetic and kept apart from
-the recorded operations. Virtual time moves to each call's recorded start and on by its
+the recorded operations. `Script::leave_out` drops a device read the code under test never
+makes, such as the tuning state `sol record` reads each sample when the test drives a loop that
+reads only telemetry. Its results stay in the evidence, a call to it diverges, and errors still
+number operations as the recording does. Writes and discovery can't be left out, so a skipped
+restore is still caught. Virtual time moves to each call's recorded start and on by its
 duration, so `Replay::events` tells a slow driver call from a gap between polls without
 sleeping. A script is built in code, or read from a recording with `Recording::scripts` or
 `Sequence::scripts` ([recording segments](#recording-segments)).
+
+### Regression fixtures
+
+`cargo test --locked -p sol-core --test regressions` and `-p sol-service --test regressions`
+replay committed recordings and assert how Speed of Light responds (#148). Through the tuner, a
+power limit the driver accepted and didn't keep is reported *not enforced*, and a fan write is
+*applied* once the driver reports its target, though the recorded fan speed still lags. Through
+the service, with discovery coming through its own device source (`Opened::add`) and ticks at
+the recording's elapsed times, a fan curve keeps its duty for two readings with no temperature
+and hands the fans back to firmware on the third. A scripted scenario has the driver take 3 s to
+say it's still loading: the service polls again only after its backoff, in virtual time, then
+adopts the GPU, and the test never sleeps.
+
+Each fixture sits beside its tests in `tests/fixtures/recordings/`, with a README row giving its
+source issue, schema, hardware, the synthetic responses its test adds and the behaviour it
+protects. A test in each file, from `crates/sol-core/tests/common/fixtures.rs`, fails when a
+fixture doesn't validate, has no row, leaves its source, hardware, synthetic responses or
+protected behaviour empty, gives another schema, is marked simulated where it isn't (or the other way
+round), or names a test that doesn't load it, and when a row names no fixture. To add a
+regression:
+
+1. Reduce the evidence to the few samples that show the fault. A recording a user shared is
+   redacted by `sol record`; check it with `sol recording inspect` before committing it, and
+   keep large captures out of Git. Without one, add a scenario to
+   `crates/sol-core/examples/record-fixture.rs`, which records a simulated GPU with the
+   simulator's faults through the same capture `sol record` uses, and run
+   `cargo run -p sol-core --example record-fixture -- <scenario> <out.json>`.
+2. Build the script with `Recording::scripts`, leave out the reads the code under test never
+   makes, and add each write it makes that the recording didn't see with `Script::synthesize`,
+   placed where the code makes it: `sol record` records reads only.
+3. Assert the behaviour the fix protects, not only that the replay was used up, and call
+   `Replay::finish`.
+4. Add the fixture's README row.
+
+While schema 1 is still being completed (ADR 0009), a change to it rebuilds the simulated
+fixtures rather than migrating them: delete each, run its scenario again, and review the result.
+A passing regression proves how Speed of Light responds to that evidence. It is no evidence
+about the driver: a simulated fixture, a synthetic response or a passing replay never supports a
+compatibility-matrix entry, which needs a hardware report or `selftest` output
+([compatibility matrix](compat-matrix.md)).
 
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
@@ -375,8 +421,6 @@ the tooling is to make reporting take two minutes.
 
 ## Planned
 
-- **Replay timed recordings**: use telemetry and errors captured by `sol record` as CI
-  fixtures so a bug seen on a user's laptop becomes a permanent regression test.
 - **Driver-update canary**: a self-hosted runner with real GPUs that runs layers 3 and 4 on
   every new driver release, and opens a PR that updates the matrix.
 - **Stability testing as a feature**: an automated undervolt/offset search that runs a stress

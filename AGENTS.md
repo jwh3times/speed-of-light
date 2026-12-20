@@ -60,13 +60,17 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   anything reads it, tested in `tests/recording_validation.rs`, `recording::Sequence`, rotated
   segments checked as one recording and turned into replay scripts, tested in
   `tests/segments.rs`, and `recording::replay`, ordered replay under virtual time, tested in
-  `tests/replay.rs`).
+  `tests/replay.rs`). `tests/regressions.rs` replays the committed recordings in
+  `tests/fixtures/recordings/` through the tuner; `examples/record-fixture.rs` makes such a
+  fixture from a simulated GPU.
 - `crates/sol-nvidia`: NVML backend. `sol-amd` / `sol-intel`: detection stubs.
 - `crates/sol-ipc`: protocol types, JSON-lines framing, named pipe with a restrictive DACL, and
   `identity`, the clients' check of who owns the pipe (ADR 0006).
-- `crates/sol-service`: `Service` (sync, transport-free, tested in `tests/service.rs`) plus
-  `host` (tokio, pipe), shared by `run` in a console and the Windows service in `winsvc`
-  (`install` / `uninstall` / `set-startup-profile` and what the SCM starts). Also `cli` (the
+- `crates/sol-service`: `Service` (sync, transport-free, tested in `tests/service.rs`, and on
+  recorded evidence in `tests/regressions.rs`, with its fixtures in
+  `tests/fixtures/recordings/`) plus `host` (tokio, pipe), shared by `run` in a console and
+  the Windows service in `winsvc` (`install` / `uninstall` / `set-startup-profile` and what
+  the SCM starts). Also `cli` (the
   `sol-service` command line), `config` (the service config: parsing it and loading the
   installed copy), `startup_profile` (checking a startup profile and staging it in the state
   folder, for `install` and `set-startup-profile`), `registration` (the service's registration

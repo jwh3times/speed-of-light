@@ -17,24 +17,26 @@ impl Opened {
     pub fn worth_retrying(&self) -> bool {
         self.statuses.iter().any(|s| matches!(s.status, BackendState::NotReady | BackendState::Error))
     }
-}
 
-fn record(out: &mut Opened, name: &'static str, result: Result<Box<dyn Backend>, BackendError>) {
-    let (status, detail, devices) = match result.and_then(|mut b| b.devices()) {
-        // A runtime that initialised but sees no GPU is treated as not ready: at boot the
-        // driver can answer before it has enumerated the cards.
-        Ok(devs) if devs.is_empty() => (BackendState::NotReady, "no devices yet".to_string(), 0),
-        Ok(devs) => {
-            let n = devs.len();
-            out.devices.extend(devs);
-            (BackendState::Ok, format!("{n} device(s)"), n)
-        }
-        Err(BackendError::NotPresent(d)) => (BackendState::NotPresent, d, 0),
-        Err(BackendError::NotReady(d)) => (BackendState::NotReady, d, 0),
-        Err(BackendError::Unavailable(d)) => (BackendState::Unavailable, d, 0),
-        Err(BackendError::Init(d)) => (BackendState::Error, d, 0),
-    };
-    out.statuses.push(BackendStatus { backend: name.to_string(), status, detail, devices });
+    /// Ask an opened backend (or the error opening it) for its GPUs, keep them, and report how
+    /// it went. The service reads every backend through here, and so can a test's replayed one.
+    pub fn add(&mut self, name: &str, backend: Result<Box<dyn Backend>, BackendError>) {
+        let (status, detail, devices) = match backend.and_then(|mut b| b.devices()) {
+            // A runtime that initialised but sees no GPU is treated as not ready: at boot the
+            // driver can answer before it has enumerated the cards.
+            Ok(devs) if devs.is_empty() => (BackendState::NotReady, "no devices yet".to_string(), 0),
+            Ok(devs) => {
+                let n = devs.len();
+                self.devices.extend(devs);
+                (BackendState::Ok, format!("{n} device(s)"), n)
+            }
+            Err(BackendError::NotPresent(d)) => (BackendState::NotPresent, d, 0),
+            Err(BackendError::NotReady(d)) => (BackendState::NotReady, d, 0),
+            Err(BackendError::Unavailable(d)) => (BackendState::Unavailable, d, 0),
+            Err(BackendError::Init(d)) => (BackendState::Error, d, 0),
+        };
+        self.statuses.push(BackendStatus { backend: name.to_string(), status, detail, devices });
+    }
 }
 
 /// `n` simulated GPUs at `load` (0..1), on wall-clock time. With `ignore_writes`, they take
@@ -64,11 +66,11 @@ pub fn open_with(simulate: Option<u32>, sim_load: f32, sim_ignore_writes: bool) 
     let mut out = Opened::default();
     if let Some(n) = simulate {
         let gpus = simulated(n, sim_load, sim_ignore_writes);
-        record(&mut out, "simulated", Ok(Box::new(SimBackend::new(gpus))));
+        out.add("simulated", Ok(Box::new(SimBackend::new(gpus))));
         return out;
     }
     for (name, open) in HARDWARE {
-        record(&mut out, name, open());
+        out.add(name, open());
     }
     out
 }
@@ -89,7 +91,7 @@ mod tests {
 
     fn status_of(result: Result<Box<dyn Backend>, BackendError>) -> (BackendState, Opened) {
         let mut out = Opened::default();
-        record(&mut out, "test", result);
+        out.add("test", result);
         (out.statuses[0].status, out)
     }
 

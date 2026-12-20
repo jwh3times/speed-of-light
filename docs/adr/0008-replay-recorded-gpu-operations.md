@@ -19,7 +19,9 @@ Replay matches each GPU's operations in order, including exact write arguments. 
 can be polled in a different order. An unexpected call fails the test with the device, operation
 index, expected call and actual call. Unused operations also fail the test, since a skipped
 restore could otherwise go unnoticed. A focused test can explicitly select a smaller sequence
-and must consume all of it. Each regression test also asserts the behaviour it protects.
+and must consume all of it. It can also leave out a device read it never makes, such as the
+tuning state the recorder reads each sample, but never a write or discovery. Each regression
+test also asserts the behaviour it protects.
 
 Record each operation's start relative to a monotonic origin and its duration. Tests use virtual
 time so they can distinguish a slow driver call from a gap between polls without sleeping.

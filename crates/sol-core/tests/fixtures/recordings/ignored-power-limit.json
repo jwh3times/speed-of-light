@@ -1,0 +1,192 @@
+{
+  "recording_schema": 1,
+  "recording_id": "rec:7868ae6ed03832fd",
+  "segment": 1,
+  "previous_sha256": null,
+  "context": "observed",
+  "backends": [
+    {
+      "name": "simulated",
+      "initialization": {
+        "start_ns": 34600,
+        "duration_ns": 200,
+        "value": {
+          "Ok": null
+        }
+      },
+      "discovery": {
+        "start_ns": 35700,
+        "duration_ns": 9500,
+        "value": {
+          "Ok": 1
+        }
+      },
+      "devices": [
+        {
+          "info": {
+            "start_ns": 45800,
+            "duration_ns": 100,
+            "value": {
+              "id": "gpu:cb0063bb05716344",
+              "vendor": "simulated",
+              "name": "Simulated GPU",
+              "architecture": "Simulated",
+              "driver_version": "0.0",
+              "vbios_version": null
+            }
+          },
+          "capabilities": {
+            "start_ns": 61700,
+            "duration_ns": 7500,
+            "value": {
+              "Ok": {
+                "power_limit": {
+                  "min": 100000,
+                  "max": 350000,
+                  "default": 320000
+                },
+                "core_offset": {
+                  "min": -1000,
+                  "max": 1000
+                },
+                "memory_offset": {
+                  "min": -2000,
+                  "max": 2000
+                },
+                "fans": {
+                  "count": 2,
+                  "min_duty": 30.0,
+                  "max_duty": 100.0
+                },
+                "slowdown_temp": 88.0,
+                "shutdown_temp": 95.0
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "samples": [
+    [
+      {
+        "id": "gpu:cb0063bb05716344",
+        "telemetry": {
+          "start_ns": 398300,
+          "duration_ns": 1700,
+          "value": {
+            "Ok": {
+              "gpu_temp": 25.0,
+              "core_clock": 210,
+              "memory_clock": 9500,
+              "power_draw": 15000,
+              "power_limit": 320000,
+              "gpu_utilization": 0.0,
+              "memory_utilization": 0.0,
+              "vram_used_bytes": 1500000000,
+              "vram_total_bytes": 12000000000,
+              "fans": [
+                {
+                  "index": 0,
+                  "duty": 30.0,
+                  "rpm": 900
+                },
+                {
+                  "index": 1,
+                  "duty": 30.0,
+                  "rpm": 900
+                }
+              ],
+              "limiters": [
+                "idle"
+              ],
+              "pstate": 8
+            }
+          }
+        },
+        "tuning_state": {
+          "start_ns": 400900,
+          "duration_ns": 100,
+          "value": {
+            "Ok": {
+              "power_limit": 320000,
+              "core_offset": 0,
+              "memory_offset": 0
+            }
+          }
+        },
+        "fan_targets": {
+          "start_ns": 401100,
+          "duration_ns": 700,
+          "value": {
+            "Ok": [
+              30.0,
+              30.0
+            ]
+          }
+        }
+      }
+    ],
+    [
+      {
+        "id": "gpu:cb0063bb05716344",
+        "telemetry": {
+          "start_ns": 250931700,
+          "duration_ns": 4500,
+          "value": {
+            "Ok": {
+              "gpu_temp": 25.161987,
+              "core_clock": 210,
+              "memory_clock": 9500,
+              "power_draw": 15000,
+              "power_limit": 320000,
+              "gpu_utilization": 0.0,
+              "memory_utilization": 0.0,
+              "vram_used_bytes": 1500000000,
+              "vram_total_bytes": 12000000000,
+              "fans": [
+                {
+                  "index": 0,
+                  "duty": 30.0,
+                  "rpm": 900
+                },
+                {
+                  "index": 1,
+                  "duty": 30.0,
+                  "rpm": 900
+                }
+              ],
+              "limiters": [
+                "idle"
+              ],
+              "pstate": 8
+            }
+          }
+        },
+        "tuning_state": {
+          "start_ns": 250937900,
+          "duration_ns": 200,
+          "value": {
+            "Ok": {
+              "power_limit": 320000,
+              "core_offset": 0,
+              "memory_offset": 0
+            }
+          }
+        },
+        "fan_targets": {
+          "start_ns": 250938200,
+          "duration_ns": 800,
+          "value": {
+            "Ok": [
+              30.0,
+              30.0
+            ]
+          }
+        }
+      }
+    ]
+  ],
+  "stop": "complete",
+  "sha256": "d464c57c92660abb16c0cedb355aa7e8c2553c8ccb69dfbf507c46b88374c4a9"
+}
