@@ -421,4 +421,16 @@ mod tests {
             assert!(problems.iter().any(|p| p.starts_with(expected)), "{expected:?} not in {problems:?}");
         }
     }
+
+    #[test]
+    fn a_recording_wrong_in_many_ways_lists_twenty_problems_and_counts_the_rest() {
+        // Twenty-five calls at the same moment: each after the first overlaps the one before.
+        let problems = resealed(sealed(), |d| {
+            let first = d.operations[0].clone();
+            d.operations = vec![first; 25];
+        });
+        assert_eq!(problems.len(), 21, "{problems:?}");
+        assert!(problems[..20].iter().all(|p| p.contains("starts before the previous call ended")));
+        assert_eq!(problems[20], "and 4 more problems");
+    }
 }

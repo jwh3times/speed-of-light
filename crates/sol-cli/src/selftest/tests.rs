@@ -648,3 +648,11 @@ fn a_destination_is_reserved_fresh_and_never_replaces_a_file() {
     Box::new(Destination::reserve(&other).unwrap()).save(b"{}").unwrap();
     assert_eq!(std::fs::read(&other).unwrap(), b"{}");
 }
+
+#[test]
+fn a_recording_that_stopped_short_is_still_saved_so_a_passing_selftest_succeeds() {
+    let stopped_short = Ok(Recorded { calls: SELFTEST_CALLS, stopped_short: true });
+    assert!(tell_recorded(&stopped_short, Path::new("selftest.json")));
+    let run = run_on(&mut gpu(), &mut Unobserved, &never);
+    assert_eq!(exit_code(&run, true), None);
+}
