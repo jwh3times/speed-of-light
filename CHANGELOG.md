@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.1] - 2026-12-21
+
+### Fixed
+
+- During long captures without a storage budget, `sol record` no longer keeps a size entry for
+  every completed segment. It prints the validation command one path at a time. If capture fails,
+  the error names the first and last retained files instead of listing every segment.
+
 ## [0.24.0] - 2026-12-21
 
 ### Added
