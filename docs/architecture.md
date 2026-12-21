@@ -203,7 +203,10 @@ recording's segments or their partial files. With `--max-storage-mib`, a storage
 must hold two full segments, it deletes this capture's oldest completed segments before each new
 one until the rest and one full segment fit, and
 `TimedCapture::set_retention` records the budget and how many segments were discarded in that
-segment's header. A failed write, publish or delete is reported as a storage failure, apart from
+segment's header. The CLI keeps the range of completed segment numbers and prints their
+names one at a time in the suggested validation command. Errors name the first and last
+retained files. Only rolling retention needs a queue of sizes, one per retained segment,
+and a running byte count. A failed write, publish or delete is reported as a storage failure, apart from
 a capture failure, and keeps the completed segments. A failed write or capture, like a second
 Ctrl+C, leaves the segment being written as its partial file (one that holds nothing is removed),
 and a finished segment that can't be published stays whole as its partial file; the error names

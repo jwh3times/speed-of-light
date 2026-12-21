@@ -11,6 +11,7 @@ use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io,
+    ops::Range,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
@@ -67,7 +68,7 @@ pub fn run(options: Options) -> Result<()> {
                 "{} is left from an earlier capture that stopped before finishing it: recover its \
                  samples with `sol recording recover {} --out <new file>`, or move it away",
                 taken.display(),
-                shell_words(std::slice::from_ref(&taken))
+                shell_word(&taken)
             );
         }
         bail!("{} already exists", taken.display());
@@ -88,15 +89,14 @@ pub fn run(options: Options) -> Result<()> {
     let clock = Wall { start: Instant::now(), stop: stopped };
     let duration = (!options.continuous).then(|| Duration::from_secs(options.duration));
     let poll = polls(duration, Duration::from_millis(options.interval_ms), &clock);
-    let named =
-        |kept: &[usize]| shell_words(&kept.iter().map(|&n| segment_path(path, n)).collect::<Vec<_>>());
+    let named = |kept: Range<usize>| SegmentNames { path, kept };
     let outcome = match record(&mut capture, &mut storage, limit, budget, poll) {
         Ok(outcome) => outcome,
         Err(Failure { failed, error, kept, partial }) => {
             let kept = if kept.is_empty() {
                 "no segment was completed".to_owned()
             } else {
-                format!("the completed segments are kept: {}", named(&kept))
+                format!("the completed segments are kept: {}", named(kept).summary())
             };
             let finished = matches!(failed, Failed::Publishing(_));
             let failed = match failed {
@@ -116,7 +116,7 @@ pub fn run(options: Options) -> Result<()> {
             };
             let partial = partial.map_or_else(String::new, |n| {
                 let partial = partial_path(&segment_path(path, n));
-                let named = shell_words(std::slice::from_ref(&partial));
+                let named = shell_word(&partial);
                 if finished {
                     format!(
                         "; segment {n} was finished, and is kept whole as {}: check it with `sol \
@@ -134,11 +134,12 @@ pub fn run(options: Options) -> Result<()> {
             bail!("recording stopped: {failed} ({error}); {kept}{partial}");
         }
     };
-    let saved = named(&outcome.kept);
+    let saved = named(outcome.kept.clone());
     match outcome.stop {
         Stop::SizeLimit => bail!(
             "recording stopped: one sample of every GPU doesn't fit in a {limit}-byte segment; \
-             complete samples saved in {saved}"
+             complete samples saved in {}",
+            saved.summary()
         ),
         Stop::Interrupted => eprintln!("recording interrupted; saved {saved}"),
         // Only `sol recording recover` ends a segment recovered.
@@ -301,7 +302,7 @@ impl Storage for Files {
 #[derive(Debug)]
 struct Outcome {
     stop: Stop,
-    kept: Vec<usize>,
+    kept: Range<usize>,
 }
 
 /// Capture stopped early. The completed segments are kept, and so is the one being written,
@@ -310,7 +311,7 @@ struct Outcome {
 struct Failure {
     failed: Failed,
     error: io::Error,
-    kept: Vec<usize>,
+    kept: Range<usize>,
     /// The segment whose partial file was kept.
     partial: Option<usize>,
 }
@@ -368,21 +369,17 @@ fn record<S: Storage>(
     budget: Option<u64>,
     mut poll: impl FnMut() -> Due,
 ) -> Result<Outcome, Failure> {
-    let mut held: VecDeque<(usize, u64)> = VecDeque::new();
-    let mut discarded = 0;
+    // Kept segments are consecutive. Only rolling retention needs their individual sizes.
+    let mut sizes = VecDeque::new();
+    let mut bytes = 0_u64;
+    let mut first = 1;
     for n in 1.. {
-        let failed = |held: &VecDeque<(usize, u64)>, failed, error| Failure {
-            failed,
-            error,
-            kept: held.iter().map(|&(n, _)| n).collect(),
-            partial: None,
-        };
+        let failed = |first, failed, error| Failure { failed, error, kept: first..n, partial: None };
         if let Some(budget) = budget {
             // Two full segments fit the budget, so the newest completed one is always kept.
-            while held.len() > 1 && held.iter().map(|&(_, size)| size).sum::<u64>() + limit as u64 > budget {
-                let (oldest, _) = held[0];
-                let name = storage.name(oldest);
-                match storage.discard(oldest) {
+            while sizes.len() > 1 && bytes > budget.saturating_sub(limit as u64) {
+                let name = storage.name(first);
+                match storage.discard(first) {
                     Ok(()) => eprintln!("discarded {} to stay within the storage budget", name.display()),
                     // Moved away, as to be shared: it no longer counts against the budget.
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -391,44 +388,75 @@ fn record<S: Storage>(
                             name.display()
                         )
                     }
-                    Err(error) => return Err(failed(&held, Failed::Discarding(oldest), error)),
+                    Err(error) => return Err(failed(first, Failed::Discarding(first), error)),
                 }
-                held.pop_front();
-                discarded += 1;
+                bytes -= sizes[0];
+                sizes.pop_front();
+                first += 1;
             }
-            capture.set_retention(Some(Retention { max_storage_bytes: budget, discarded }));
+            capture
+                .set_retention(Some(Retention { max_storage_bytes: budget, discarded: (first - 1) as u32 }));
         }
-        let inner = storage.create(n).map_err(|error| failed(&held, Failed::Writing(n), error))?;
+        let inner = storage.create(n).map_err(|error| failed(first, Failed::Writing(n), error))?;
         let mut segment = Tracked { inner, refused: false };
         let stop = match capture.write_segment(&mut segment, limit, &mut poll) {
             Ok(stop) => stop,
             Err(error) => {
                 let what = if segment.refused { Failed::Writing(n) } else { Failed::Capturing(n) };
                 let partial = storage.abandon(segment.inner, n).then_some(n);
-                return Err(Failure { partial, ..failed(&held, what, error) });
+                return Err(Failure { partial, ..failed(first, what, error) });
             }
         };
         let size = storage.publish(segment.inner, n).map_err(|error| Failure {
             // A segment written in full but not published stays, as its partial file.
             partial: Some(n),
-            ..failed(&held, Failed::Publishing(n), error)
+            ..failed(first, Failed::Publishing(n), error)
         })?;
         eprintln!("wrote {}", storage.name(n).display());
-        held.push_back((n, size));
         if stop != Stop::Rotated {
-            return Ok(Outcome { stop, kept: held.into_iter().map(|(n, _)| n).collect() });
+            return Ok(Outcome { stop, kept: first..n + 1 });
+        }
+        if budget.is_some() {
+            sizes.push_back(size);
+            bytes += size;
         }
     }
     unreachable!("segments are numbered without end")
 }
 
-/// Paths as they'd be typed in a shell, quoted where they hold a space.
-fn shell_words(paths: &[PathBuf]) -> String {
-    let word = |p: &PathBuf| {
-        let p = p.display().to_string();
-        if p.contains(char::is_whitespace) { format!("\"{p}\"") } else { p }
-    };
-    paths.iter().map(word).collect::<Vec<_>>().join(" ")
+/// Stream the suggested command without collecting the paths of an entire capture.
+struct SegmentNames<'a> {
+    path: &'a Path,
+    kept: Range<usize>,
+}
+
+impl SegmentNames<'_> {
+    /// Errors are built in memory, so describe a run by its endpoints.
+    fn summary(&self) -> String {
+        if self.kept.len() <= 1 {
+            return self.to_string();
+        }
+        let name = |n| shell_word(&segment_path(self.path, n));
+        format!("{} through {}", name(self.kept.start), name(self.kept.end - 1))
+    }
+}
+
+impl std::fmt::Display for SegmentNames<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for n in self.kept.clone() {
+            if n != self.kept.start {
+                f.write_str(" ")?;
+            }
+            f.write_str(&shell_word(&segment_path(self.path, n)))?;
+        }
+        Ok(())
+    }
+}
+
+/// Quote a path containing spaces in a suggested command.
+fn shell_word(path: &Path) -> String {
+    let p = path.display().to_string();
+    if p.contains(char::is_whitespace) { format!("\"{p}\"") } else { p }
 }
 
 /// What an unfinished segment's file adds to the segment's name.
