@@ -29,6 +29,19 @@ failure. Explicit recovery copies only complete, validated observations into a n
 incomplete and leaves the partial file intact. A recording error or a cancellation request
 must never preempt a selftest's attempt to restore the GPU.
 
+## Selftest recordings
+
+Added for #154: a recording of an authorised selftest (`sol selftest --write --record`) is its
+own kind of schema-1 file, one sealed document per selftest, marked `"kind": "selftest"`, and the
+timed reader refuses it. It is the exception to incremental persistence: the recorder holds the
+redacted calls in memory and the file is written once, when the selftest ends, finished,
+cancelled or aborted by a failed first read. The reason is its size: a selftest makes about 22
+calls over about 15 seconds on hardware, and the recorder keeps at most 1,000. The accepted cost
+is that a crash of `sol` loses the recording and can leave an empty temporary file beside the
+destination. The destination is still checked new and reserved before the first change,
+published without replacing anything, and kept under its temporary name if the name was taken
+meanwhile.
+
 ## Privacy
 
 Recordings stay local until the user shares them. Give each GPU a pseudonym stable only within

@@ -33,10 +33,14 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 - `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
   unserved pipe name), that its text output through a pipe is UTF-8, and `sol selftest` on a
   simulated GPU: refused without `--write`, and a finished run's report and matrix entries, in
-  text and `--json` (`tests/selftest.rs`). Unit tests in `selftest/tests.rs` run the selftest's
-  steps on simulated GPUs for the [Selftest](safety.md#selftest) invariants: a cancel waiting for
-  the step under way to restore, an observer that fails or panics changing no result, and what a
-  cancelled, failed or unreadable run reports and exits with. Unit tests in
+  text and `--json` (`tests/selftest.rs`). With `--record`, it is refused without `--write` and
+  for a file that already exists, before any change and writing nothing, and a recorded run
+  prints what an unrecorded one does and leaves one recording that `sol recording validate` and
+  `inspect` read. Unit tests in `selftest/tests.rs` run the selftest's steps on simulated GPUs
+  for the [Selftest](safety.md#selftest) invariants: a cancel waiting for the step under way to
+  restore, an observer that fails or panics changing no result, and what a cancelled, failed or
+  unreadable run reports and exits with. They also record runs and replay the recordings
+  ([selftest recordings](#selftest-recordings)). Unit tests in
   `format.rs` pin the text `sol status` prints for the startup profile, what the next start
   applies once that changed, and the policy caps; unit tests in `main.rs` pin what it says when
   it refuses an impostor or couldn't check who serves the pipe, neither of them "can't reach the
@@ -191,6 +195,27 @@ and a later segment replays on its own and on to the end through `sol_core`. `--
 anything is captured. A capture of small segments under a 1 MiB budget deletes segment 1, keeps
 no more than the budget, and the segments it kept validate with their missing start reported as
 discarded by rolling retention, which `inspect` reports too.
+
+### Selftest recordings
+
+`cargo test --locked -p sol-core --test selftest_recording` feeds a `SelftestRecorder` the calls
+of a selftest step and checks the sealed file: every call recorded once, in order, with its exact
+write arguments, and replaying as it happened, while a changed write argument or a skipped
+restore fails the replay. Nothing identifying reaches the file, a cancelled selftest is recorded
+as interrupted, a call past the 1,000-call cap is refused and the recording says it stopped
+short, and a changed byte is refused, as is the file by the timed reader. A unit test in
+`recording/file/selftest.rs` reseals a recording changed in one way at a time and checks each
+is refused for that change.
+
+The unit tests in `crates/sol-cli/src/selftest/tests.rs` run the selftest itself on simulated
+GPUs with a recorder: a recorded run makes the same calls as an unrecorded one and its recording
+replays to the same results, a write the driver accepted but ignored is recorded as accepted and
+replays as not enforced, a cancelled run is recorded up to its restore, and a run that can't read
+its GPU still saves the failed read. A recorder that is full changes no result, a recording that
+can't be saved hides no failed restore, and a passing or cancelled run whose recording was lost
+exits 3. A destination is reserved fresh and never replaces a file. `tests/selftest.rs` checks
+`--record` through the `sol` binary
+([Layer 1](#layer-1-unit-and-property-tests-hermetic-every-pr)).
 
 ### Ordered replay
 
@@ -499,6 +524,11 @@ Ctrl+C or Ctrl+Break stops it after the step under way has restored its control.
 prints the steps that ran and how many didn't, prints no matrix entries, and exits 130 (2 when a
 step failed or the settings aren't known to be back). Closing the console instead can leave a test
 setting applied ([Safety](safety.md#known-gaps)).
+
+`--record <path>` also saves every call the selftest makes into one redacted
+[selftest recording](architecture.md#selftest-recordings), for the hardware report; it needs
+`--write`, and the path must be new. When the selftest passed or was cancelled but its recording
+couldn't be saved, it exits 3 rather than 0 or 130; a failed step or restore still exits 2.
 
 ## Layer 5: community hardware reports
 

@@ -20,8 +20,9 @@ and in the scheduled review. These facts apply to this repository only.
   compiled-in compat matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and
   `tracing-appender` the installed service's log files. `tempfile` publishes recordings without
   overwriting existing files (a finished segment's `.partial` file renamed through a `TempPath`
-  whose cleanup is disabled, so a failed publish never deletes it, and a recovered segment through
-  a `NamedTempFile`) and provides temporary test folders. `sha2` computes the SHA-256
+  whose cleanup is disabled, so a failed publish never deletes it, and a recovered segment and a
+  selftest recording through a `NamedTempFile`, which `persist_noclobber` names and `keep` keeps
+  when the name was taken) and provides temporary test folders. `sha2` computes the SHA-256
   checksum that seals each recording (`sol-core`). `proptest` is test-only.
   `nvml-wrapper-sys` and `libloading` are declared in `[workspace.dependencies]` for the backends
   to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
@@ -85,7 +86,9 @@ and in the scheduled review. These facts apply to this repository only.
   `crates/sol-cli/src/signals.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture,
   and stop a selftest after the step under way), `crates/sol-cli/src/record.rs` (tempfile's
   `TempPath::persist_noclobber` publishes a segment, and `disable_cleanup` keeps one that can't be
-  published) and `crates/sol-cli/src/recording.rs` (tempfile, a recovered segment).
+  published), `crates/sol-cli/src/recording.rs` (tempfile, a recovered segment) and
+  `crates/sol-cli/src/selftest.rs` (tempfile, a selftest recording reserved before the first
+  change and named without replacing anything).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the

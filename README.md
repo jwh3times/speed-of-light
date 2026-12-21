@@ -125,6 +125,12 @@ shows the file is intact, not who made it. Recordings made with v0.15 or v0.16 h
 those made with v0.17 aren't split into segments, and those made with v0.18 can't hold a search
 for a lost GPU. All of them are refused, so record them again.
 
+`inspect` and `validate` also read the recording `sol selftest --write --record` makes (see
+[Help verify your GPU](#help-verify-your-gpu)), one file on its own, never as a segment.
+`inspect` shows the GPU, how many calls the selftest made, each change with whether the driver
+accepted it, the reads that failed, and how the selftest ended: complete, interrupted, stopped
+at the recording's 1,000-call limit, or aborted because the GPU couldn't be read.
+
 A long recording rotates into numbered segments of at most 32 MiB beside the file you named:
 `readings.json`, then `readings.2.json`, `readings.3.json` and so on. Every segment carries the
 recording's identifier and its number, and each one after the first carries the checksum of the
