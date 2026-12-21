@@ -264,7 +264,8 @@ fn rolling_retention_discards_only_the_oldest_segments_and_keeps_to_its_budget()
     assert!(total >= 6, "{total} segments");
     // The oldest go first, in order, and what's left is the newest, as the outcome says.
     let kept: Vec<usize> = storage.published.keys().copied().collect();
-    assert_eq!(outcome.kept, kept);
+    assert_eq!(outcome.kept, kept[0]..total + 1);
+    assert!(outcome.kept.eq(kept.iter().copied()));
     assert_eq!(storage.discarded, (1..kept[0]).collect::<Vec<_>>());
     assert_eq!(*kept.last().unwrap(), total);
     // Never more than the budget, counting the segment being written.
@@ -285,14 +286,16 @@ fn the_newest_completed_segment_is_kept_even_under_a_budget_too_small_for_two() 
     let outcome = record(&mut simulated(), &mut storage, 4096, Some(4096), samples(40)).unwrap();
     let total = storage.created;
     assert!(total >= 3, "{total} segments");
-    assert_eq!(outcome.kept, [total - 1, total]);
+    assert_eq!(outcome.kept, total - 1..total + 1);
 }
 
 #[test]
 fn without_a_budget_every_segment_is_kept() {
     let mut storage = Memory::default();
     let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap();
-    assert_eq!(outcome.kept, (1..=storage.created).collect::<Vec<_>>());
+    // A long capture needs only the two endpoints, even without a storage budget.
+    assert_eq!(outcome.kept, 1..storage.created + 1);
+    assert!(outcome.kept.eq(storage.published.keys().copied()));
     assert!(storage.discarded.is_empty());
 }
 
@@ -302,7 +305,7 @@ fn a_storage_failure_keeps_the_completed_segments_and_says_which() {
     let failure = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap_err();
     assert_eq!(failure.failed, Failed::Writing(3));
     assert_eq!(failure.error.kind(), io::ErrorKind::StorageFull);
-    assert_eq!(failure.kept, [1, 2]);
+    assert_eq!(failure.kept, 1..3);
     // The unfinished segment isn't published; the completed ones are whole.
     assert_eq!(storage.published.keys().copied().collect::<Vec<_>>(), [1, 2]);
     for bytes in storage.published.values() {
@@ -386,7 +389,7 @@ fn a_segment_moved_away_counts_as_discarded_and_a_refused_delete_says_which() {
     let failure = record(&mut simulated(), &mut storage, SEGMENT, budget, samples(40)).unwrap_err();
     assert_eq!(failure.failed, Failed::Discarding(1));
     assert_eq!(failure.error.kind(), io::ErrorKind::PermissionDenied);
-    assert_eq!(failure.kept.first(), Some(&1));
+    assert_eq!(failure.kept, 1..storage.created + 1);
 }
 
 #[test]

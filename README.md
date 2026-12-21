@@ -163,6 +163,13 @@ needed to replay them. Inspect it before sharing. The interval must contain a po
 fixture must fit in 32 MiB. Extract from original or recovered segments. Selftest recordings
 and existing selections stand alone.
 
+When reporting a fault, include what you expected, what happened, and the elapsed second
+when it happened. Keep enough of the lead-up to show the change. Run
+`sol recording validate clip.json` and `sol recording inspect clip.json`, then review the
+JSON yourself for identifying details. Share only a reviewed clip, keeping the original
+local. No selftest is needed. A maintainer can [turn the clip into a regression
+test](docs/testing.md#regression-fixtures). A replay alone cannot verify a driver.
+
 To get the samples back from a `.partial` file, recover them into a new file:
 `sol recording recover readings.3.json.partial --out readings.3.recovered.json`. It copies the
 complete samples that pass every check into a new segment of the same recording, marked
