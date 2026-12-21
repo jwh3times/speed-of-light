@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; font-src 'self'; style-src 'self'; manifest-src 'self'; script-src https://static.cloudflareinsights.com/beacon.min.js; connect-src https://cloudflareinsights.com/cdn-cgi/rum">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Speed of Light — GPU monitoring, fan control and tuning for Windows</title>
+  <meta name="description" content="Monitor your NVIDIA GPU from the Windows tray, tune supported settings and check what your driver applied. Open source and in pre-alpha.">
+  <link rel="icon" href="web/favicon.ico" sizes="any">
+  <link rel="icon" href="web/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="web/icon-16.png" sizes="16x16">
+  <link rel="icon" href="web/icon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="web/apple-touch-icon.png">
+  <link rel="manifest" href="web/site.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Speed of Light — Tune your GPU. See what stuck.">
+  <meta property="og:description" content="Open-source GPU monitoring, fan control and tuning for Windows. NVIDIA support in pre-alpha.">
+  <meta property="og:image" content="social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Speed of Light checks whether GPU settings took effect. Pre-alpha for NVIDIA on Windows 10 and 11. Orange light traces the edges of black cooling fins.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Speed of Light — Tune your GPU. See what stuck.">
+  <meta name="twitter:description" content="Open-source GPU monitoring, fan control and tuning for Windows. NVIDIA support in pre-alpha.">
+  <meta name="twitter:image" content="social-preview.png">
+  <meta name="twitter:image:alt" content="Speed of Light checks whether GPU settings took effect. Pre-alpha for NVIDIA on Windows 10 and 11. Orange light traces the edges of black cooling fins.">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <img src="lockup-reverse.svg" width="210" height="32" alt="Speed of Light">
+      <a href="#trust">Safeguards</a>
+      <a href="#install">Installation</a>
+      <a href="https://github.com/jwh3times/speed-of-light">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap">
+        <p class="platform"><strong>Pre-alpha</strong> Windows 10/11 x64 · NVIDIA</p>
+        <h1 id="headline">Tune your GPU.<br>See what stuck.</h1>
+        <p class="lead">Watch temperatures, clocks and power from the Windows tray. Build a fan curve, save a profile and check what your driver applied.</p>
+        <a class="download" href="https://github.com/jwh3times/speed-of-light/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 3v12m-6-6 6 6 6-6M4 15v5h16v-5"/>
+          </svg>
+          Download <span>latest release</span>
+        </a>
+        <p class="hash">SHA-256 <span>Compare with SHA256SUMS.txt</span></p>
+        <p class="notice">Unsigned ZIP. Expect a SmartScreen warning. <a href="#install">Verify before opening</a>.</p>
+      </div>
+    </section>
+
+    <section class="wrap section" id="trust" aria-labelledby="trust-title">
+      <h2 id="trust-title">How it checks your changes</h2>
+      <p class="intro">NVIDIA monitoring works today. The <a href="https://github.com/jwh3times/speed-of-light/blob/main/compat/matrix.toml">compatibility matrix</a> determines which settings you can change on your GPU and driver.</p>
+      <ul class="features">
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7a9 9 0 1 0 1 10M7 12l4 4L22 5"/></svg>
+          <h3>Verified writes</h3>
+          <p>Each change is read back. If the driver accepts a setting but ignores it, you see <code>NOT ENFORCED</code>.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
+          <h3>Proven driver support</h3>
+          <p>Community hardware reports inform the matrix. Unverified combinations require opt-in. Known failures are blocked with a reason.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M10 12C2 3 18-2 14 5l-2 5m2 2c8 9-8 14-4 7l2-5m0-4c9-8 14 8 7 4l-5-2m-2 2C3 22-2 6 5 10l5 2"/></svg>
+          <h3>Fails toward cooling</h3>
+          <p>Fan curves hand control back to firmware if a sensor drops out, a write fails or the service stops.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></svg>
+          <h3>Crash guard</h3>
+          <p>If a profile crashes your PC, Speed of Light skips that profile at the next boot.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-9 2 2h3"/></svg>
+          <h3>Honest readings</h3>
+          <p>Missing sensor readings appear as <code>n/a</code>. You can tell a missing temperature from a real zero.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+          <h3>No kernel driver</h3>
+          <p>Speed of Light uses the GPU vendor’s user-mode APIs. It installs no kernel driver of its own.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="wrap section">
+        <div>
+          <h2 id="install-title">Install on Windows</h2>
+          <p>The ZIP is unsigned. Check the file before you run it. Windows SmartScreen will warn you when you launch the app.</p>
+        </div>
+        <ol>
+          <li><h3>Verify the ZIP</h3>
+            <p>Download the Windows x64 ZIP and <code>SHA256SUMS.txt</code> from the same release. In PowerShell, run this in the download folder and find your ZIP’s row.</p>
+            <pre><code>Get-FileHash .\speed-of-light-*-windows-x64.zip -Algorithm SHA256</code></pre>
+            <p>Compare all 64 characters with the checksum file, ignoring letter case. Stop if they differ.</p>
+          </li>
+          <li><h3>Extract the archive</h3><p>Right-click the ZIP, choose <strong>Extract All</strong> and keep the files together.</p></li>
+          <li><h3>Start the GUI</h3><p>Open <code>sol-gui.exe</code> from the extracted folder. The app runs in the Windows tray.</p></li>
+          <li><h3>Install the service</h3><p>Close other GPU tuning tools. Choose <strong>Install the service</strong> in the GUI and approve the administrator prompt.</p></li>
+        </ol>
+      </div>
+    </section>
+    <aside class="wrap"><strong>Tune with care.</strong> Tuning can cause instability, data loss or hardware damage. Use at your own risk.</aside>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a href="https://github.com/jwh3times/speed-of-light">Source</a>
+      <a href="https://github.com/jwh3times/speed-of-light/blob/main/compat/matrix.toml">Compatibility matrix</a>
+      <a href="https://github.com/jwh3times/speed-of-light/blob/main/SECURITY.md">Security policy</a>
+      <a href="https://github.com/jwh3times/speed-of-light/blob/main/LICENSE">AGPL-3.0 licence</a>
+      <p>Cloudflare Web Analytics counts page views without cookies. All other assets load locally.</p>
+    </div>
+  </footer>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"CLOUDFLARE_SITE_TOKEN"}'></script>
+</body>
+</html>

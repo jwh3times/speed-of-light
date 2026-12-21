@@ -1,5 +1,24 @@
 # Architecture
 
+## Download page
+
+Open `site/index.html` directly. Its stylesheet, art, icons, manifest and licensed fonts live
+under `site/`, copied from the brand kit where applicable. No build or JavaScript is needed to
+download. The three literal placeholders in `scripts/site.mjs` double as the preview values.
+The button says “latest release” and opens GitHub Releases, and the hash line points readers
+to `SHA256SUMS.txt`. Release stamping and deployment belong to #165.
+
+For the eventual `workers.dev` hostname, use Cloudflare Web Analytics
+[manual setup](https://developers.cloudflare.com/web-analytics/get-started/). Register the
+exact hostname and replace `CLOUDFLARE_SITE_TOKEN` with its public site token. Avoid duplicate
+injection. The [beacon and reporting endpoint](https://developers.cloudflare.com/web-analytics/faq/)
+are the only external resources the page's policy allows. The social image paths are relative
+until the public host is known. Check absolute preview URLs at deployment.
+
+Run `node scripts/site.mjs check` to validate the unstamped page and assets. Pass a directory
+after `check` for a fixture. The CLI tests in `scripts/site.test.mjs` check failures through
+the exit status and diagnostic. CI runs both in the agents job.
+
 ## Processes
 
 ```

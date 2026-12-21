@@ -36,7 +36,8 @@
   (`crates/sol-gui/src/platform.rs`, `windows.rs`, `manager.rs`, `pipe.rs`, `core.rs`, `apps.rs`),
   or how its frontend is built, draws or keeps the focus (`crates/sol-gui/ui/`), or how a
   recording is written, checked or replayed (`crates/sol-core/src/recording/`,
-  `crates/sol-cli/src/record.rs`, `recording.rs`).
+  `crates/sol-cli/src/record.rs`, `recording.rs`). Also update for changes to the static download
+  page's structure, release placeholders or resource policy (`site/`, `scripts/site.mjs`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
   that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
   `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, each crate's

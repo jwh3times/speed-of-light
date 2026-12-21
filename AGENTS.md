@@ -42,6 +42,7 @@ node scripts/lint-agent-neutrality.mjs   # skill and agent sources read correctl
 node scripts/check-docs.mjs              # doc links resolve and docs/agents/docs.md maps every doc
 node scripts/check-cargo-version.mjs     # Cargo.toml's workspace version matches VERSION
 node scripts/check-vendored.mjs          # the GUI's vendored libraries match their manifest and licences
+node scripts/site.mjs check              # download page links, policy, release placeholders and font licences
 node scripts/next-version.mjs            # the version the next merge to main will mint
 node scripts/check-changelog.mjs         # the branch's changelog.d/ fragment is valid
 node scripts/stamp-changelog.mjs --dry-run   # the sections the release workflow would stamp
@@ -97,6 +98,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   libraries are vendored in `ui/vendor/`, each listed with its SHA-256 and licence in
   `manifest.json`, which `scripts/check-vendored.mjs` checks.
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
+- `site/`: open `index.html` from disk to preview the download page. The kit assets are copied
+  here so the page stands alone. `scripts/site.mjs` checks it, tested in `scripts/site.test.mjs`.
 - `assets/brand/`: the app icon and the brand kit (`assets/brand/README.md`). The icon has two
   masters, `sol-icon-micro.svg` (the smallest sizes) and `sol-icon.svg`; edit only them, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.
