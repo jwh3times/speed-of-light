@@ -139,9 +139,9 @@ validated and replayed on its own. Give several segments to `inspect` or `valida
 them as one recording: `sol recording validate readings.json readings.2.json readings.3.json`.
 That also checks that they are consecutive segments of the same recording, and refuses a gap or
 a segment from another recording. A single segment, or a run that misses the start or the end,
-is reported as part of a recording, never as the whole run. When `sol record` writes several
-segments, it prints the command that checks them. Name each file: `sol` doesn't expand
-wildcards, and neither do PowerShell and Command Prompt.
+is reported as part of a recording, never as the whole run. When `sol record` ends normally
+or on Ctrl+C with several segments left, it prints the command that checks them. Name each
+file explicitly because `sol`, PowerShell and Command Prompt don't expand wildcards here.
 
 Ctrl+C (or Ctrl+Break) ends a recording early: the segment being written is saved, marked as
 interrupted, and `sol record` prints what it saved. Until a segment is finished, `sol record`
@@ -150,8 +150,8 @@ getting each sample onto the disk before it reads the next. It publishes each se
 own name once it's full, and the last one at the end, and never overwrites an existing file. A
 second Ctrl+C stops it at once, for a capture stuck waiting on the driver, and leaves the segment
 being written as its `.partial` file. So does a crash of `sol` or of Windows, with every sample
-written before it. If the disk fills, it stops with a storage error that names the segments it
-kept and the `.partial` file (one that holds nothing is removed). It refuses to start if any file
+written before it. If the disk fills, the storage error names the first and last completed
+segments still on disk and any nonempty `.partial` file. It refuses to start if any file
 is already named as one of the recording's segments or their `.partial` files, such as one left
 from an earlier run.
 
@@ -162,6 +162,13 @@ The new file keeps whole polls starting in seconds 10 through 14 and the discove
 needed to replay them. Inspect it before sharing. The interval must contain a poll and the
 fixture must fit in 32 MiB. Extract from original or recovered segments. Selftest recordings
 and existing selections stand alone.
+
+When reporting a fault, include what you expected, what happened, and the elapsed second
+when it happened. Keep enough of the lead-up to show the change. Run
+`sol recording validate clip.json` and `sol recording inspect clip.json`, then review the
+JSON yourself for identifying details. Share only a reviewed clip, keeping the original
+local. No selftest is needed. A maintainer can [turn the clip into a regression
+test](docs/testing.md#regression-fixtures). A replay alone cannot verify a driver.
 
 To get the samples back from a `.partial` file, recover them into a new file:
 `sol recording recover readings.3.json.partial --out readings.3.recovered.json`. It copies the

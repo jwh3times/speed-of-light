@@ -264,7 +264,8 @@ fn rolling_retention_discards_only_the_oldest_segments_and_keeps_to_its_budget()
     assert!(total >= 6, "{total} segments");
     // The oldest go first, in order, and what's left is the newest, as the outcome says.
     let kept: Vec<usize> = storage.published.keys().copied().collect();
-    assert_eq!(outcome.kept, kept);
+    assert_eq!(outcome.kept, kept[0]..total + 1);
+    assert!(outcome.kept.eq(kept.iter().copied()));
     assert_eq!(storage.discarded, (1..kept[0]).collect::<Vec<_>>());
     assert_eq!(*kept.last().unwrap(), total);
     // Never more than the budget, counting the segment being written.
@@ -285,14 +286,16 @@ fn the_newest_completed_segment_is_kept_even_under_a_budget_too_small_for_two() 
     let outcome = record(&mut simulated(), &mut storage, 4096, Some(4096), samples(40)).unwrap();
     let total = storage.created;
     assert!(total >= 3, "{total} segments");
-    assert_eq!(outcome.kept, [total - 1, total]);
+    assert_eq!(outcome.kept, total - 1..total + 1);
 }
 
 #[test]
 fn without_a_budget_every_segment_is_kept() {
     let mut storage = Memory::default();
     let outcome = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap();
-    assert_eq!(outcome.kept, (1..=storage.created).collect::<Vec<_>>());
+    // A long capture needs only the two endpoints, even without a storage budget.
+    assert_eq!(outcome.kept, 1..storage.created + 1);
+    assert!(outcome.kept.eq(storage.published.keys().copied()));
     assert!(storage.discarded.is_empty());
 }
 
@@ -302,7 +305,7 @@ fn a_storage_failure_keeps_the_completed_segments_and_says_which() {
     let failure = record(&mut simulated(), &mut storage, 4096, None, samples(40)).unwrap_err();
     assert_eq!(failure.failed, Failed::Writing(3));
     assert_eq!(failure.error.kind(), io::ErrorKind::StorageFull);
-    assert_eq!(failure.kept, [1, 2]);
+    assert_eq!(failure.kept, 1..3);
     // The unfinished segment isn't published; the completed ones are whole.
     assert_eq!(storage.published.keys().copied().collect::<Vec<_>>(), [1, 2]);
     for bytes in storage.published.values() {
@@ -350,8 +353,35 @@ fn rotation_keeps_every_scheduled_sample() {
 
 #[test]
 fn a_suggested_command_quotes_paths_with_spaces() {
-    let paths = [PathBuf::from("C:/My Recordings/capture.json"), PathBuf::from("capture.2.json")];
-    assert_eq!(shell_words(&paths), "\"C:/My Recordings/capture.json\" capture.2.json");
+    let path = Path::new("my capture.json");
+    let saved = SegmentNames { path, kept: 2..5 };
+    assert_eq!(saved.to_string(), r#""my capture.2.json" "my capture.3.json" "my capture.4.json""#);
+    assert_eq!(saved.summary(), r#""my capture.2.json" through "my capture.4.json""#);
+    assert_eq!(SegmentNames { path, kept: 1..2 }.summary(), r#""my capture.json""#);
+}
+
+#[test]
+fn a_long_validation_command_streams_in_bounded_writes() {
+    use std::fmt::{self, Write};
+
+    // Count separators without retaining the command. A single write of the joined
+    // argument list would exceed this sink's buffer even for a modest capture.
+    struct CountingWriter {
+        spaces: usize,
+    }
+    impl Write for CountingWriter {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            assert!(text.len() <= 64, "received {} bytes in one write", text.len());
+            self.spaces += text.matches(' ').count();
+            Ok(())
+        }
+    }
+
+    let saved = SegmentNames { path: Path::new("capture.json"), kept: 1..10_001 };
+    let mut sink = CountingWriter { spaces: 0 };
+    write!(sink, "{saved}").unwrap();
+    assert_eq!(sink.spaces, 9_999);
+    assert_eq!(saved.summary(), "capture.json through capture.10000.json");
 }
 
 #[test]
@@ -386,7 +416,7 @@ fn a_segment_moved_away_counts_as_discarded_and_a_refused_delete_says_which() {
     let failure = record(&mut simulated(), &mut storage, SEGMENT, budget, samples(40)).unwrap_err();
     assert_eq!(failure.failed, Failed::Discarding(1));
     assert_eq!(failure.error.kind(), io::ErrorKind::PermissionDenied);
-    assert_eq!(failure.kept.first(), Some(&1));
+    assert_eq!(failure.kept, 1..storage.created + 1);
 }
 
 #[test]

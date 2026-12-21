@@ -1,4 +1,4 @@
-//! `sol recording inspect` and `validate` on files `sol record` made from simulated GPUs.
+//! The recording workflow on simulated GPUs, from capture to a regression through the tuner.
 #![allow(clippy::unwrap_used)]
 #[path = "../../sol-core/tests/common/machine.rs"]
 mod machine;
@@ -26,6 +26,107 @@ fn extract(files: &[std::path::PathBuf], from: &str, to: &str, out: &Path) -> st
         .arg(out)
         .output()
         .unwrap()
+}
+
+#[test]
+fn a_contributor_capture_exposes_an_ignored_power_limit_in_replay() {
+    use sol_core::{
+        Backend, Milliwatts,
+        recording::{
+            Recording,
+            replay::{Call, Operation, Position, Replay},
+        },
+        tuner::{self, Action, Outcome},
+    };
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = recorded_with(dir.path(), 1);
+    let fixture = dir.path().join("ignored.json");
+    let result = extract(std::slice::from_ref(&source), "0", "1", &fixture);
+    assert!(result.status.success(), "{result:?}");
+    for path in [&source, &fixture] {
+        let text = fs::read_to_string(path).unwrap();
+        assert!(!text.contains("sim:0"));
+        for command in ["inspect", "validate"] {
+            let (code, stdout, stderr) = sol(&["recording", command], path);
+            assert_eq!(code, Some(0), "{stderr}");
+            assert!(!stdout.contains("sim:0") && !stderr.contains("sim:0"));
+        }
+    }
+    let doc = Recording::from_json(&fs::read(&fixture).unwrap()).unwrap();
+    let mut script = doc.scripts().unwrap().remove(0).script;
+    let gpu = script.gpus()[0];
+    let read =
+        script.observed(gpu).unwrap().iter().position(|o| o.value.call() == Call::TuningState).unwrap();
+    // Only acceptance is synthetic. The recorded read-back still says 320 W.
+    let limit = Milliwatts(250_000);
+    let delay = Duration::from_secs(3600);
+    script.synthesize(gpu, read, delay, Operation::SetPowerLimit(limit, Ok(()))).unwrap();
+    let replay = Replay::new(script);
+    let mut device = replay.backend().devices().unwrap().remove(0);
+    device.telemetry().unwrap();
+    let before = replay.now();
+    let outcome = tuner::write_and_verify(device.as_mut(), &Action::SetPowerLimit { limit });
+    assert_eq!(outcome, Outcome::NotEnforced { expected: "250.0 W".into(), actual: "320.0 W".into() });
+    assert!(replay.now() >= before + delay);
+    assert_eq!(
+        replay.events().iter().filter(|e| matches!(e.position, Position::Synthetic { .. })).count(),
+        1
+    );
+    device.fan_targets().unwrap();
+    for _ in 1..doc.summary().samples {
+        device.telemetry().unwrap();
+        device.tuning_state().unwrap();
+        device.fan_targets().unwrap();
+    }
+    replay.finish().unwrap();
+}
+
+#[test]
+fn a_recovered_clip_keeps_rediscovery_private_and_the_missing_end_visible() {
+    use sol_core::recording::{Recording, SEGMENT_LIMIT, Stop};
+    let dir = tempfile::tempdir().unwrap();
+    let machine = machine::Machine::with(&["sim:secret-a", "sim:secret-b"]);
+    let parts = machine::capture(&machine, 9, SEGMENT_LIMIT, |second, m| match second {
+        1 => m.lose("sim:secret-b"),
+        3 => m.fail_discovery(true),
+        4 => {
+            m.fail_discovery(false);
+            m.restore("sim:secret-b");
+        }
+        _ => {}
+    });
+    let partial = dir.path().join("lost.json.partial");
+    let recovered = dir.path().join("recovered.json");
+    let fixture = dir.path().join("rediscovery.json");
+    // Tear the last poll halfway through its readings, after both retries at 3 and 7.
+    let end = parts[0].rfind("\"telemetry\"").unwrap();
+    fs::write(&partial, &parts[0][..end]).unwrap();
+    assert_ne!(sol(&["recording", "validate"], &partial).0, Some(0));
+    assert!(!extract(std::slice::from_ref(&partial), "1", "9", &fixture).status.success());
+    assert!(!fixture.exists());
+    let (code, stdout, stderr) = recover(&partial, &recovered);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stdout.contains("secret") && !stderr.contains("private driver text"));
+    let result = extract(std::slice::from_ref(&recovered), "1", "9", &fixture);
+    assert!(result.status.success(), "{result:?}");
+    for path in [&partial, &recovered, &fixture] {
+        let text = fs::read_to_string(path).unwrap();
+        assert!(!text.contains("sim:secret") && !text.contains("private driver text"));
+    }
+    let doc = Recording::from_json(&fs::read(&fixture).unwrap()).unwrap();
+    let summary = doc.summary();
+    assert!(!summary.whole());
+    assert_eq!(summary.stop, Stop::Recovered);
+    assert_eq!(summary.samples, 8);
+    assert_eq!(summary.gpus.len(), 2);
+    assert!(matches!(summary.backends[0].rediscoveries.as_slice(), [Err(_), Ok(2)]));
+    assert_eq!(summary.gpus[0].reads[0].ok, 8);
+    assert_eq!(summary.gpus[1].reads[0].ok, 2);
+    let (code, text, err) = sol(&["recording", "inspect"], &fixture);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(text.contains("recovered") && !text.contains("private driver text"));
 }
 
 #[test]
@@ -292,6 +393,49 @@ fn sol_files(args: &[&str], files: &[std::path::PathBuf]) -> (Option<i32>, Strin
     let out = Command::new(env!("CARGO_BIN_EXE_sol")).args(args).args(files).output().unwrap();
     let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
     (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+#[test]
+fn a_publish_failure_reports_only_the_retained_endpoints_and_preserves_the_fourth_segment() {
+    use std::io::{BufRead, BufReader};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sol"))
+        .current_dir(dir.path())
+        .args([
+            "record",
+            "--simulate",
+            "1",
+            "--duration",
+            "10",
+            "--interval-ms",
+            "250",
+            "--segment-bytes",
+            "6000",
+            "--out",
+            "my capture.json",
+        ])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The first publication confirms that the initial check for old files has passed.
+    let mut progress = BufReader::new(child.stderr.take().unwrap()).lines();
+    assert_eq!(progress.next().unwrap().unwrap(), "wrote my capture.json");
+    let taken = dir.path().join("my capture.4.json");
+    fs::File::create_new(&taken).unwrap();
+    let stderr = progress.collect::<Result<Vec<_>, _>>().unwrap().join("\n");
+    assert!(!child.wait().unwrap().success(), "{stderr}");
+    // Progress names every segment. Only the final diagnostic must stay bounded.
+    let (_, error) = stderr.split_once("recording stopped:").unwrap_or_else(|| panic!("{stderr}"));
+    assert!(error.contains("storage failed while publishing my capture.4.json"), "{error}");
+    assert!(error.contains(r#"kept: "my capture.json" through "my capture.3.json""#), "{error}");
+    assert!(!error.contains("my capture.2.json"), "{error}");
+    assert!(error.contains(r#"sol recording validate "my capture.4.json.partial""#), "{error}");
+    assert_eq!(fs::metadata(taken).unwrap().len(), 0);
+    let kept = ["my capture.json", "my capture.2.json", "my capture.3.json", "my capture.4.json.partial"]
+        .map(|name| dir.path().join(name));
+    let (code, _, err) = sol_files(&["recording", "validate"], &kept);
+    assert_eq!(code, Some(0), "{err}");
 }
 
 #[test]

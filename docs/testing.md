@@ -60,6 +60,79 @@ the same snapshot. [Ordered replay](#ordered-replay) serves recorded operations,
 included, and [ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md) describes the broader
 design for multi-segment capture.
 
+### Recording acceptance
+
+Run the following on Windows with no GPU or service. The selftests here use simulated
+devices only. These checks run in the workspace suite.
+
+```powershell
+cargo test --locked -p sol-cli --test record --test recording --test selftest
+cargo test --locked -p sol-cli --bin sol
+cargo test --locked -p sol-core --test segments --test rediscovery --test recovery --test selftest_recording --test replay --test regressions
+cargo test --locked -p sol-service --test regressions
+```
+
+In `sol-cli/tests/recording.rs`, `a_contributor_capture_exposes_an_ignored_power_limit_in_replay`
+runs the CLI from simulated capture through extraction, validation and inspection. A test-only
+synthetic response accepts 250 W and takes an hour of virtual time. The tuner must report
+`NotEnforced` when the recorded read-back still says 320 W. Replay consumes every poll.
+`a_recovered_clip_keeps_rediscovery_private_and_the_missing_end_visible` tears the final
+poll after a GPU disappears and returns. The partial, recovered file and clip must keep
+identifiers and driver text private. Only the healthy GPU has all eight successful reads.
+The clip still reports recovery. The same suite checks a retained suffix. The selftest
+suites separately check authorisation, redaction, cancellation, restoration and replay.
+
+For real hardware, track the [read-only NVIDIA check](https://github.com/jwh3times/speed-of-light/issues/188)
+separately from the [explicitly authorised selftest capture](https://github.com/jwh3times/speed-of-light/issues/184).
+Neither is a prerequisite for the simulated workflow. See [regression fixtures](#regression-fixtures)
+for provenance and the limits on compatibility evidence.
+
+### Recorder measurements (manual, outside CI)
+
+From the repository root on Windows with PowerShell 7, run
+
+```powershell
+cargo build --release --locked -p sol-cli
+pwsh -NoProfile -File scripts/measure-recording.ps1
+```
+
+The baseline is no recorder process. The script counts all CPU time of the new `sol`
+process, including startup and shutdown, divided by elapsed time on **one** core. It samples
+the Windows process peak working set and partial file length every 100 ms. The monitor and
+subsequent validation run separately. The recording stays under `target/release/` in a
+fresh directory. Use `-Seconds 3600` for a longer run.
+
+On 2026-12-21, Windows build 26300, 16 logical processors, Rust 1.88.0, one simulated GPU
+at 1 Hz produced 180 validated samples in 180.075 s.
+
+| Measurement | Result | Target |
+| --- | ---: | ---: |
+| CPU time as a share of one core | 0.061% (0.109375 s) | below 1% |
+| Peak working set observed | 6.33 MiB | below 64 MiB |
+| Longest interval between visible writes, including start and finish | 1.14 s | at most 5 s |
+
+File growth alone cannot prove persistence. The controlled-clock test
+`everything_written_is_synced_before_capture_waits_for_the_next_sample` checks that the
+recorder syncs every write before waiting for the next sample. The measurement covers
+normal progress. A stalled driver or filesystem can delay a poll.
+
+To exercise the actual 32 MiB limit quickly, use a fresh directory and the release binary
+on your path. This is a separate load from the CPU baseline.
+
+```powershell
+sol record --simulate 256 --duration 65 --interval-ms 250 --max-storage-mib 64 --out rotation.json
+$segments = Get-ChildItem rotation*.json
+$segments | Select-Object Name, Length
+sol recording validate $segments.FullName
+```
+
+The same machine wrote four segments. Rolling retention discarded the first two.
+Segments 3 and 4 measured 33,224,882 and 4,666,061 bytes and validated together with
+94 samples. Counts depend on scheduling. Each file must fit 33,554,432 bytes and all
+retained files together must fit 67,108,864 bytes. Capture streams samples. With no
+storage budget it keeps only the endpoints of the segment range. With a budget the size
+queue is bounded by what fits on disk. These bounds assume a fixed set of GPU identities.
+
 ### Timed capture
 
 `cargo test --locked -p sol-cli --test record` runs the CLI with simulated GPUs and temporary
