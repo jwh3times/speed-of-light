@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used)]
 
 use sol_core::recording::replay::{Operation, Replay};
-use sol_core::recording::{Origin, SELFTEST_CALLS, SelftestEnd, SelftestRecorder, SelftestRecording, Stop};
+use sol_core::recording::{
+    Origin, SELFTEST_CALLS, SelftestEnd, SelftestRecorder, SelftestRecording, SelftestStop,
+};
 use sol_core::{
     Capabilities, ClockDomain, DeviceError, DeviceId, DeviceInfo, MhzOffset, Milliwatts, PowerLimitCaps,
     TuningState, Vendor,
@@ -75,7 +77,7 @@ fn every_call_is_recorded_once_in_order_and_replays_as_it_happened() {
     let bytes = recorded(Vendor::Nvidia, &power_step(), SelftestEnd::Finished);
     let recording = SelftestRecording::from_json(&bytes).unwrap();
     let summary = recording.summary();
-    assert_eq!(summary.stop, Stop::Complete);
+    assert_eq!(summary.stop, SelftestStop::Complete);
     assert_eq!(summary.origin, Origin::Hardware);
     assert_eq!(summary.calls, 6);
 
@@ -137,7 +139,7 @@ fn a_changed_write_argument_or_a_skipped_restore_fails_the_replay() {
 fn a_cancelled_selftest_is_recorded_as_interrupted() {
     let bytes = recorded(Vendor::Simulated, &power_step()[..4], SelftestEnd::Cancelled);
     let summary = SelftestRecording::from_json(&bytes).unwrap().summary();
-    assert_eq!(summary.stop, Stop::Interrupted);
+    assert_eq!(summary.stop, SelftestStop::Interrupted);
     assert_eq!(summary.origin, Origin::Simulated);
     assert_eq!(summary.calls, 4);
 }
@@ -154,11 +156,11 @@ fn past_the_cap_a_call_is_refused_and_the_recording_says_it_stopped_short() {
     let bytes = recorder.finish(SelftestEnd::Finished).unwrap();
     let summary = SelftestRecording::from_json(&bytes).unwrap().summary();
     assert_eq!(summary.calls, SELFTEST_CALLS);
-    assert_eq!(summary.stop, Stop::SizeLimit);
+    assert_eq!(summary.stop, SelftestStop::SizeLimit);
 }
 
 #[test]
-fn a_selftest_recording_with_a_changed_byte_or_an_identifier_is_refused() {
+fn a_changed_byte_is_refused_and_the_timed_reader_turns_a_selftest_recording_away() {
     let bytes = recorded(Vendor::Nvidia, &power_step(), SelftestEnd::Finished);
     let text = String::from_utf8(bytes).unwrap();
     let edited = text.replacen("288000", "289000", 1);

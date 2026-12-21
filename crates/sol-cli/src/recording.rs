@@ -2,7 +2,8 @@
 use anyhow::{Context as _, Result, anyhow, ensure};
 use sol_core::recording::{
     Context, Origin, ReadSummary, Recording, Rest, Retention, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB,
-    SELFTEST_CALLS, SelftestRecording, SelftestSummary, Sequence, Stop, Summarizer, Summary, is_selftest,
+    SELFTEST_CALLS, SelftestRecording, SelftestStop, SelftestSummary, Sequence, Stop, Summarizer, Summary,
+    is_selftest,
 };
 use std::{
     fmt::Write,
@@ -304,16 +305,19 @@ fn selftest(files: &[PathBuf]) -> Result<Option<SelftestSummary>> {
     Ok(Some(recording.summary()))
 }
 
-fn selftest_stop(stop: Stop) -> String {
+fn selftest_stop(stop: SelftestStop) -> String {
     match stop {
-        Stop::Interrupted => {
+        SelftestStop::Complete => "complete".into(),
+        SelftestStop::Interrupted => {
             "interrupted: the selftest was cancelled, as by Ctrl+C, once the step under way was put back"
                 .into()
         }
-        Stop::SizeLimit => format!(
+        SelftestStop::SizeLimit => format!(
             "stopped short: it holds its most, {SELFTEST_CALLS} calls, so the selftest's later calls aren't in it"
         ),
-        stop => self::stop(stop),
+        SelftestStop::Aborted => "aborted: the selftest stopped before its first step, because reading the \
+                                  GPU failed; it changed nothing, and the failed read is its last call"
+            .into(),
     }
 }
 

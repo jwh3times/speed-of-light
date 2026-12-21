@@ -2,7 +2,7 @@
 //! GPU under test, with its exact arguments, what the driver returned and when, sealed into one
 //! redacted file. Recording observes the calls the selftest makes; it never makes one.
 
-use super::{FIRST_CALL_WITHIN, Invalid, Origin, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Stop, check::*};
+use super::{FIRST_CALL_WITHIN, Invalid, Origin, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, capped, check::*};
 use crate::recording::{
     BACKEND_LABELS, RecordingId, SIMULATED, capture,
     replay::{Call, Operation, Script, ScriptError},
@@ -22,6 +22,24 @@ pub enum SelftestEnd {
     Finished,
     /// It was cancelled, as by Ctrl+C, once the step under way had put its setting back.
     Cancelled,
+    /// It stopped before its first step, because reading the GPU's capabilities or settings
+    /// failed. It changed nothing; the failed read is the last call recorded.
+    Aborted,
+}
+
+/// How a selftest recording ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelftestStop {
+    /// The selftest ran every step it planned.
+    Complete,
+    /// The selftest was cancelled, as by Ctrl+C, once the step under way had put its setting back.
+    Interrupted,
+    /// The recording reached its most, [`SELFTEST_CALLS`] calls, so the selftest's later calls
+    /// aren't in it.
+    SizeLimit,
+    /// The selftest stopped before its first step, because reading the GPU failed. It changed
+    /// nothing; the failed read is the last call recorded.
+    Aborted,
 }
 
 /// The recorder refused a call: it already holds [`SELFTEST_CALLS`]. The call itself went ahead.
@@ -75,12 +93,18 @@ impl SelftestRecorder {
         self.operations.len()
     }
 
+    /// Whether it refused a call for holding its most.
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
     /// The sealed recording, as the bytes of its file.
     pub fn finish(self, end: SelftestEnd) -> serde_json::Result<Vec<u8>> {
         let stop = match end {
             _ if self.full => v1::SelftestStop::SizeLimit,
             SelftestEnd::Finished => v1::SelftestStop::Complete,
             SelftestEnd::Cancelled => v1::SelftestStop::Interrupted,
+            SelftestEnd::Aborted => v1::SelftestStop::Aborted,
         };
         let mut doc = v1::Selftest {
             recording_schema: v1::SCHEMA,
@@ -93,7 +117,8 @@ impl SelftestRecorder {
             sha256: String::new(),
         };
         doc.sha256 = doc.checksum()?;
-        serde_json::to_vec(&doc)
+        // Pretty-printed, like every recording, so a tester can read it before sharing it.
+        serde_json::to_vec_pretty(&doc)
     }
 }
 
@@ -127,7 +152,7 @@ pub struct SelftestSummary {
     pub recording_id: RecordingId,
     pub schema: u32,
     pub origin: Origin,
-    pub stop: Stop,
+    pub stop: SelftestStop,
     pub backend: String,
     pub vendor: Vendor,
     pub name: String,
@@ -223,9 +248,10 @@ impl SelftestRecording {
             schema: doc.recording_schema,
             origin: if doc.backend == SIMULATED { Origin::Simulated } else { Origin::Hardware },
             stop: match doc.stop {
-                v1::SelftestStop::Complete => Stop::Complete,
-                v1::SelftestStop::Interrupted => Stop::Interrupted,
-                v1::SelftestStop::SizeLimit => Stop::SizeLimit,
+                v1::SelftestStop::Complete => SelftestStop::Complete,
+                v1::SelftestStop::Interrupted => SelftestStop::Interrupted,
+                v1::SelftestStop::SizeLimit => SelftestStop::SizeLimit,
+                v1::SelftestStop::Aborted => SelftestStop::Aborted,
             },
             backend: doc.backend.clone(),
             vendor: doc.gpu.vendor,
@@ -241,7 +267,9 @@ impl SelftestRecording {
     }
 
     /// Replay the selftest: discovery finds its one GPU, at the start, and every call it made must
-    /// then be made again, in order, with the same arguments.
+    /// then be made again, in order, with the same arguments. The selftest's discovery isn't in
+    /// the recording, so this one is the replay's own: it finds the recorded GPU at once and says
+    /// nothing about the driver.
     pub fn script(&self) -> Result<Script, ScriptError> {
         let mut script = Script::default();
         let gpu = script.add_device(self.0.gpu.clone().into())?;
@@ -306,7 +334,7 @@ fn problems(doc: &v1::Selftest) -> Vec<String> {
         }
         last_end = last_end.max(end);
     }
-    problems
+    capped(problems)
 }
 
 #[cfg(test)]

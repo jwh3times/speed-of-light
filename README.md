@@ -351,9 +351,11 @@ Hardware reports are the most valuable contribution, and they don't need any cod
    apply. Recording needs `--write` and changes nothing itself; it's redacted like
    `sol record`'s files, and `sol recording inspect selftest.json` shows what it holds before
    you share it. The file must be new: the selftest stops before its first change if it isn't.
-   The report on screen is the same with or without it. If the recording can't be saved, the
-   selftest still puts every setting back and says why on stderr, and exits 3 when that's the
-   only problem.
+   The report on screen is the same with or without it. The recording is saved however the
+   selftest ends, even when it stops at once because the driver refused to be read. If the
+   recording can't be saved, the selftest still puts every setting back and says why on stderr,
+   and exits 3 when no test or restore failed; a file that couldn't take the recording's name is
+   kept beside it, under the name stderr gives.
 4. [Open a hardware report](https://github.com/jwh3times/speed-of-light/issues/new?template=hardware-report.yml)
    with both outputs, and the selftest's recording if you made one.
 

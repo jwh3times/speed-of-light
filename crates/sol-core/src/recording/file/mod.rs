@@ -21,8 +21,8 @@ pub use recover::{Recovered, Rest};
 pub use script::BackendScript;
 use script::*;
 pub use selftest::{
-    Full, SELFTEST_CALLS, SelftestEnd, SelftestRecorder, SelftestRecording, SelftestSummary, WriteSummary,
-    is_selftest,
+    Full, SELFTEST_CALLS, SelftestEnd, SelftestRecorder, SelftestRecording, SelftestStop, SelftestSummary,
+    WriteSummary, is_selftest,
 };
 pub use sequence::Link;
 pub use sequence::Sequence;
@@ -52,6 +52,11 @@ fn all_problems(doc: &v1::Timed) -> Vec<String> {
     check_references(doc, &mut problems);
     check_timings(doc, &mut problems);
     check_privacy(doc, &mut problems);
+    capped(problems)
+}
+
+/// `problems`, past [`MOST_PROBLEMS`] counted rather than listed.
+fn capped(mut problems: Vec<String>) -> Vec<String> {
     if problems.len() > MOST_PROBLEMS {
         let more = problems.len() - MOST_PROBLEMS;
         problems.truncate(MOST_PROBLEMS);

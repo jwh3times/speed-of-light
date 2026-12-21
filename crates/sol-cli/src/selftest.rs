@@ -110,6 +110,11 @@ impl Run {
         self.not_run > 0
     }
 
+    /// How the selftest ended, as its recording says.
+    pub fn end(&self) -> SelftestEnd {
+        if self.cancelled() { SelftestEnd::Cancelled } else { SelftestEnd::Finished }
+    }
+
     /// Whether the settings are back where they started: `None` when they couldn't be read.
     pub fn restored(&self) -> Option<bool> {
         self.after.as_ref().ok().map(|after| *after == self.before)
@@ -309,34 +314,13 @@ pub fn test_gpu(dev: &mut Observed<'_>, settle: Duration, cancelled: &dyn Fn() -
     Ok(run_steps(dev, before, steps, settle, cancelled))
 }
 
-/// Records each call the selftest makes into a [`SelftestRecorder`]. Once the recording holds
-/// its most, it says so once and records nothing more; the calls go ahead regardless.
-pub struct Recorder {
-    recorder: SelftestRecorder,
-    told_full: bool,
-}
-
-impl Recorder {
-    pub fn new(gpu: &DeviceInfo) -> Self {
-        Self { recorder: SelftestRecorder::new(gpu, Instant::now()), told_full: false }
-    }
-
-    /// The finished recording, as the bytes of its file.
-    pub fn seal(self, run: &Run) -> serde_json::Result<Vec<u8>> {
-        self.recorder.finish(if run.cancelled() { SelftestEnd::Cancelled } else { SelftestEnd::Finished })
-    }
-}
-
-impl Observer for Recorder {
+/// The recorder observes each call the selftest makes. Once it holds its most, it records no
+/// more and keeps that to itself: the calls go ahead regardless, and the selftest's own report
+/// is the same. [`Recorded`] says the recording stopped short, apart from it.
+impl Observer for SelftestRecorder {
     fn observe(&mut self, operation: &Operation, started: Instant, took: Duration) -> Result<(), String> {
-        match self.recorder.record(operation, started, took) {
-            Ok(()) => Ok(()),
-            Err(_) if self.told_full => Ok(()),
-            Err(full) => {
-                self.told_full = true;
-                Err(full.to_string())
-            }
-        }
+        let _full = self.record(operation, started, took);
+        Ok(())
     }
 }
 
@@ -379,17 +363,79 @@ impl Store for Destination {
         let writing = || format!("writing {}", path.display());
         file.write_all(bytes).with_context(writing)?;
         file.as_file().sync_all().with_context(writing)?;
-        file.persist_noclobber(&path).map_err(|e| e.error).with_context(writing)?;
-        Ok(())
+        // Named without replacing anything. A recording whose name was taken while the selftest
+        // ran is whole, and may be all there is of a real GPU's test: it's kept, never deleted.
+        let Err(taken) = file.persist_noclobber(&path) else { return Ok(()) };
+        let why = anyhow::Error::new(taken.error);
+        Err(match taken.file.keep() {
+            Ok((_, kept)) => why.context(format!(
+                "{} can't be written, so the recording is kept as {}: rename it to keep it",
+                path.display(),
+                kept.display()
+            )),
+            Err(_) => why.context(writing()),
+        })
     }
 }
 
-/// Seal the recording of `run` and save it, returning how many calls it holds.
-pub fn save(recorder: Recorder, run: &Run, store: Box<dyn Store>) -> Result<usize> {
-    let calls = recorder.recorder.calls();
-    let bytes = recorder.seal(run).context("sealing the recording")?;
+/// What was saved of a selftest's recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recorded {
+    /// How many calls it holds.
+    pub calls: usize,
+    /// It reached its most, so the selftest's later calls aren't in it.
+    pub stopped_short: bool,
+}
+
+/// Seal `recorder`'s recording of a selftest that ended as `end`, and save it.
+pub fn save(recorder: SelftestRecorder, end: SelftestEnd, store: Box<dyn Store>) -> Result<Recorded> {
+    let recorded = Recorded { calls: recorder.calls(), stopped_short: recorder.is_full() };
+    let bytes = recorder.finish(end).context("sealing the recording")?;
     store.save(&bytes)?;
-    Ok(calls)
+    Ok(recorded)
+}
+
+/// The selftest of `gpu`, recorded into `store` when there is one. The recording is saved
+/// however the selftest ends: finished, cancelled, or stopped before its first step by a read
+/// that failed, whose error is in the recording too. Its fate is returned beside the selftest's,
+/// and never changes it.
+pub fn test_and_record(
+    gpu: &mut dyn GpuDevice,
+    store: Option<Box<dyn Store>>,
+    settle: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> (DeviceResult<Run>, Option<Result<Recorded>>) {
+    let Some(store) = store else {
+        return (test_gpu(&mut Observed::new(gpu, &mut Unobserved), settle, cancelled), None);
+    };
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
+    let tested = test_gpu(&mut Observed::new(gpu, &mut recorder), settle, cancelled);
+    let end = tested.as_ref().map_or(SelftestEnd::Aborted, Run::end);
+    let saved = save(recorder, end, store);
+    (tested, Some(saved))
+}
+
+/// Say on stderr what became of the recording at `path`, apart from the selftest's report, and
+/// whether it was saved.
+fn tell_recorded(saved: &Result<Recorded>, path: &Path) -> bool {
+    match saved {
+        Ok(Recorded { calls, stopped_short: false }) => {
+            eprintln!("recorded the selftest's {calls} calls to {}", path.display());
+            true
+        }
+        Ok(Recorded { calls, stopped_short: true }) => {
+            eprintln!(
+                "recorded the selftest's first {calls} calls to {}: it holds no more, so the \
+                 selftest's later calls aren't in it",
+                path.display()
+            );
+            true
+        }
+        Err(e) => {
+            eprintln!("the selftest's recording couldn't be saved: {e:#}");
+            false
+        }
+    }
 }
 
 pub fn selftest(
@@ -439,17 +485,19 @@ pub fn selftest(
     let destination = record.as_deref().map(Destination::reserve).transpose()?;
     let gpu = opened.devices[idx].as_mut();
     let info = gpu.info().clone();
-    let mut recorder = destination.as_ref().map(|_| Recorder::new(&info));
-    let mut unobserved = Unobserved;
-    let observer: &mut dyn Observer = match recorder.as_mut() {
-        Some(recorder) => recorder,
-        None => &mut unobserved,
-    };
     let settle = if info.vendor == Vendor::Simulated { Duration::ZERO } else { Duration::from_secs(3) };
-    let run = test_gpu(&mut Observed::new(gpu, observer), settle, &|| cancel.load(Ordering::Relaxed))?;
-    let saved = match (recorder, destination) {
-        (Some(recorder), Some(destination)) => Some(save(recorder, &run, Box::new(destination))),
-        _ => None,
+    let store = destination.map(|d| Box::new(d) as Box<dyn Store>);
+    let (tested, saved) = test_and_record(gpu, store, settle, &|| cancel.load(Ordering::Relaxed));
+    let told = |saved: &Option<Result<Recorded>>| match (saved, &record) {
+        (Some(saved), Some(path)) => tell_recorded(saved, path),
+        _ => true,
+    };
+    let run = match tested {
+        Ok(run) => run,
+        Err(e) => {
+            told(&saved);
+            return Err(e.into());
+        }
     };
 
     if json {
@@ -479,17 +527,7 @@ pub fn selftest(
         report(&mut std::io::stdout().lock(), &info, &run)?;
     }
     // The selftest's own output is above, unchanged; what became of its recording goes apart.
-    let recorded = match (&saved, &record) {
-        (Some(Ok(calls)), Some(path)) => {
-            eprintln!("recorded the selftest's {calls} calls to {}", path.display());
-            true
-        }
-        (Some(Err(e)), _) => {
-            eprintln!("the selftest's recording couldn't be saved: {e:#}");
-            false
-        }
-        _ => true,
-    };
+    let recorded = told(&saved);
     if let Some(code) = exit_code(&run, recorded) {
         std::process::exit(code);
     }

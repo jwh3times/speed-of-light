@@ -2,7 +2,7 @@
 use super::*;
 use sol_core::backend::{DeviceError, GpuDevice};
 use sol_core::recording::replay::{Call, Operation, Replay};
-use sol_core::recording::{SELFTEST_CALLS, SelftestRecording, Stop};
+use sol_core::recording::{SELFTEST_CALLS, SelftestRecording, SelftestStop};
 use sol_core::sim::{SimConfig, SimulatedGpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -399,7 +399,7 @@ fn settings_that_cant_be_read_afterwards_are_reported_unknown_and_fail() {
 
 /// A selftest recorded and seen at once: the recorder keeps each call, then the watcher sees it.
 struct Tee<'a> {
-    recorder: &'a mut Recorder,
+    recorder: &'a mut SelftestRecorder,
     watcher: Watcher,
 }
 
@@ -426,9 +426,9 @@ fn findings(run: &Run) -> Vec<String> {
 }
 
 /// A store that refuses to save, as a full disk does.
-struct Full;
+struct DiskFull;
 
-impl Store for Full {
+impl Store for DiskFull {
     fn save(self: Box<Self>, _: &[u8]) -> Result<()> {
         Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "there is not enough space on the disk")
             .into())
@@ -452,7 +452,7 @@ fn replayed(bytes: &[u8]) -> Run {
     let mut backend = replay.backend();
     let mut devices = sol_core::Backend::devices(&mut backend).unwrap();
     let calls = std::cell::Cell::new(0);
-    let stop_after = recording.summary().stop == Stop::Interrupted;
+    let stop_after = recording.summary().stop == SelftestStop::Interrupted;
     // A cancelled recording stops where the original did: after its first step.
     let cancelled = || {
         calls.set(calls.get() + 1);
@@ -469,7 +469,7 @@ fn a_recorded_selftest_makes_the_same_calls_and_replays_to_the_same_results() {
     let plain = run_on(&mut gpu(), &mut Watcher { seen: Arc::clone(&seen), ..Watcher::default() }, &never);
 
     let gpu = gpu();
-    let mut recorder = Recorder::new(gpu.info());
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
     let recorded_seen = Arc::default();
     let run = run_on(
         &mut gpu.clone(),
@@ -486,10 +486,16 @@ fn a_recorded_selftest_makes_the_same_calls_and_replays_to_the_same_results() {
     assert_eq!(calls(&recorded_seen), calls(&seen));
 
     let kept = Arc::default();
-    assert_eq!(save(recorder, &run, Box::new(Kept(Arc::clone(&kept)))).unwrap(), calls(&seen).len());
+    assert_eq!(
+        save(recorder, run.end(), Box::new(Kept(Arc::clone(&kept)))).unwrap(),
+        Recorded { calls: calls(&seen).len(), stopped_short: false }
+    );
     let bytes = kept.lock().unwrap().clone();
     let summary = SelftestRecording::from_json(&bytes).unwrap().summary();
-    assert_eq!((summary.stop, summary.calls, summary.writes.len()), (Stop::Complete, calls(&seen).len(), 9));
+    assert_eq!(
+        (summary.stop, summary.calls, summary.writes.len()),
+        (SelftestStop::Complete, calls(&seen).len(), 9)
+    );
     assert_eq!(findings(&replayed(&bytes)), findings(&run));
     assert_eq!(exit_code(&run, true), None);
 }
@@ -498,10 +504,10 @@ fn a_recorded_selftest_makes_the_same_calls_and_replays_to_the_same_results() {
 fn an_ignored_write_is_recorded_as_the_driver_accepting_it_and_replays_as_not_enforced() {
     let gpu = gpu();
     gpu.with_faults(|f| f.ignore_power_writes = true);
-    let mut recorder = Recorder::new(gpu.info());
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
     let run = run_on(&mut gpu.clone(), &mut recorder, &never);
     assert!(!run.results[0].passed(), "{:?}", run.results[0]);
-    let bytes = recorder.seal(&run).unwrap();
+    let bytes = recorder.finish(run.end()).unwrap();
     let summary = SelftestRecording::from_json(&bytes).unwrap().summary();
     // The driver accepted the change: only the read-back after it shows it wasn't enforced.
     assert_eq!(summary.writes[0].outcome, Ok(()));
@@ -511,7 +517,7 @@ fn an_ignored_write_is_recorded_as_the_driver_accepting_it_and_replays_as_not_en
 #[test]
 fn a_cancelled_selftest_is_recorded_up_to_its_restore_and_replays_the_same() {
     let gpu = gpu();
-    let mut recorder = Recorder::new(gpu.info());
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
     let asked = std::cell::Cell::new(0);
     let cancelled = || {
         asked.set(asked.get() + 1);
@@ -519,9 +525,9 @@ fn a_cancelled_selftest_is_recorded_up_to_its_restore_and_replays_the_same() {
     };
     let run = run_on(&mut gpu.clone(), &mut recorder, &cancelled);
     assert_eq!((run.results.len(), run.not_run), (1, 3));
-    let bytes = recorder.seal(&run).unwrap();
+    let bytes = recorder.finish(run.end()).unwrap();
     let summary = SelftestRecording::from_json(&bytes).unwrap().summary();
-    assert_eq!(summary.stop, Stop::Interrupted);
+    assert_eq!(summary.stop, SelftestStop::Interrupted);
     // The power limit's change and its restore are both in it.
     assert_eq!(summary.writes.len(), 2);
     assert_eq!(findings(&replayed(&bytes)), findings(&run));
@@ -532,7 +538,7 @@ fn a_recording_that_cant_be_saved_hides_no_failed_restore() {
     let gpu = gpu();
     let test = first_test(&gpu);
     let seen = Arc::default();
-    let mut recorder = Recorder::new(gpu.info());
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
     let cancel = Arc::new(AtomicBool::new(false));
     let run = run_on(
         &mut gpu.clone(),
@@ -550,7 +556,7 @@ fn a_recording_that_cant_be_saved_hides_no_failed_restore() {
     // The restore was attempted and failed, whatever happens to the recording.
     assert_eq!(writes(&seen.lock().unwrap()).len(), 2);
     assert!(matches!(run.results[0].restore, Some(ref o) if !o.is_success()));
-    let error = save(recorder, &run, Box::new(Full)).unwrap_err();
+    let error = save(recorder, run.end(), Box::new(DiskFull)).unwrap_err();
     assert!(format!("{error:#}").contains("not enough space"), "{error:#}");
     let report = printed(&gpu, &run);
     assert!(
@@ -563,9 +569,9 @@ fn a_recording_that_cant_be_saved_hides_no_failed_restore() {
 #[test]
 fn a_lost_recording_of_a_passing_selftest_exits_with_its_own_code() {
     let gpu = gpu();
-    let mut recorder = Recorder::new(gpu.info());
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
     let run = run_on(&mut gpu.clone(), &mut recorder, &never);
-    assert!(save(recorder, &run, Box::new(Full)).is_err());
+    assert!(save(recorder, run.end(), Box::new(DiskFull)).is_err());
     assert_eq!(exit_code(&run, false), Some(NOT_RECORDED));
     // A cancel that only lost its recording still says the recording is missing.
     let mut cancelled = run;
@@ -578,7 +584,7 @@ fn a_lost_recording_of_a_passing_selftest_exits_with_its_own_code() {
 fn a_full_recorder_refuses_every_call_and_changes_no_result() {
     let plain = run_on(&mut gpu(), &mut Unobserved, &never);
     let gpu = gpu();
-    let mut recorder = Recorder::new(gpu.info());
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
     let filler = Operation::TuningState(gpu.clone().tuning_state());
     for _ in 0..SELFTEST_CALLS {
         recorder.observe(&filler, Instant::now(), Duration::ZERO).unwrap();
@@ -586,10 +592,28 @@ fn a_full_recorder_refuses_every_call_and_changes_no_result() {
     let run = run_on(&mut gpu.clone(), &mut recorder, &never);
     assert_eq!(findings(&run), findings(&plain));
     assert_eq!(run.after, plain.after);
-    // Said once, not once a call.
-    assert_eq!(run.observer_failures.len(), 1, "{:?}", run.observer_failures);
-    let bytes = recorder.seal(&run).unwrap();
-    assert_eq!(SelftestRecording::from_json(&bytes).unwrap().summary().stop, Stop::SizeLimit);
+    // The selftest's own report doesn't hear of it: only what's said of the recording does.
+    assert!(run.observer_failures.is_empty(), "{:?}", run.observer_failures);
+    let kept = Arc::default();
+    let recorded = save(recorder, run.end(), Box::new(Kept(Arc::clone(&kept)))).unwrap();
+    assert_eq!(recorded, Recorded { calls: SELFTEST_CALLS, stopped_short: true });
+    let bytes = kept.lock().unwrap().clone();
+    assert_eq!(SelftestRecording::from_json(&bytes).unwrap().summary().stop, SelftestStop::SizeLimit);
+}
+
+#[test]
+fn a_selftest_that_cant_read_its_gpu_still_saves_the_read_that_failed() {
+    let gpu = gpu();
+    gpu.with_faults(|f| f.device_lost = true);
+    let kept = Arc::default();
+    let store: Box<dyn Store> = Box::new(Kept(Arc::clone(&kept)));
+    let (tested, saved) = test_and_record(&mut gpu.clone(), Some(store), Duration::ZERO, &never);
+    assert!(matches!(tested, Err(DeviceError::Lost)), "{tested:?}");
+    assert_eq!(saved.unwrap().unwrap(), Recorded { calls: 1, stopped_short: false });
+    let bytes = kept.lock().unwrap().clone();
+    let summary = SelftestRecording::from_json(&bytes).unwrap().summary();
+    assert_eq!(summary.stop, SelftestStop::Aborted);
+    assert_eq!((summary.calls, summary.writes.len(), summary.failed_reads.len()), (1, 0, 1));
 }
 
 #[test]
@@ -606,11 +630,19 @@ fn a_destination_is_reserved_fresh_and_never_replaces_a_file() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 
     // A file made at the destination after it was reserved is never replaced.
+    // The recording isn't lost either: it's kept beside it, under the name the error gives.
     let reserved = Destination::reserve(&path).unwrap();
     std::fs::write(&path, "someone else's").unwrap();
-    assert!(Box::new(reserved).save(b"{}").is_err());
+    let error = format!("{:#}", Box::new(reserved).save(b"{}").unwrap_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "someone else's");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    let others: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p != &taken && p != &path)
+        .collect();
+    assert_eq!(others.len(), 1, "{others:?}");
+    assert_eq!(std::fs::read(&others[0]).unwrap(), b"{}");
+    assert!(error.contains(&format!("the recording is kept as {}", others[0].display())), "{error}");
 
     let other = dir.path().join("other.json");
     Box::new(Destination::reserve(&other).unwrap()).save(b"{}").unwrap();

@@ -226,14 +226,16 @@ struct Unsealed<'a> {
 impl Selftest {
     /// The SHA-256 of the recording's compact JSON without its `sha256` field.
     pub fn checksum(&self) -> serde_json::Result<String> {
+        // Every field but the checksum itself, named so a field added later can't go unsealed.
+        let Self { recording_schema, kind, recording_id, backend, gpu, operations, stop, sha256: _ } = self;
         let unsealed = Unsealed {
-            recording_schema: self.recording_schema,
-            kind: self.kind,
-            recording_id: &self.recording_id,
-            backend: &self.backend,
-            gpu: &self.gpu,
-            operations: &self.operations,
-            stop: self.stop,
+            recording_schema: *recording_schema,
+            kind: *kind,
+            recording_id,
+            backend,
+            gpu,
+            operations,
+            stop: *stop,
         };
         let mut hash = Sha256::new();
         serde_json::to_writer(&mut hash, &unsealed)?;
@@ -257,6 +259,8 @@ pub(super) enum SelftestStop {
     Interrupted,
     /// The recording reached its cap of calls, so the selftest's later calls aren't in it.
     SizeLimit,
+    /// The selftest stopped before its first step, because reading the GPU failed.
+    Aborted,
 }
 
 /// One call to the GPU, with its exact arguments and what the driver returned.
