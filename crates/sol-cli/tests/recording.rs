@@ -5,6 +5,172 @@ mod machine;
 
 use std::{fs, path::Path, process::Command};
 
+fn timed_files(dir: &Path, limit: usize) -> Vec<std::path::PathBuf> {
+    let machine = machine::Machine::with(&["private-device"]);
+    machine::capture(&machine, 3, limit, |_, _| {})
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let path = dir.join(format!("source-{i}.json"));
+            fs::write(&path, text).unwrap();
+            path
+        })
+        .collect()
+}
+
+fn extract(files: &[std::path::PathBuf], from: &str, to: &str, out: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_sol"))
+        .args(["recording", "extract"])
+        .args(files)
+        .args(["--from", from, "--to", to, "--out"])
+        .arg(out)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn extract_keeps_only_whole_polls_and_replays_at_original_times() {
+    check_fixture(Inputs::Single);
+}
+
+#[test]
+fn extract_spans_linked_segments_in_reverse_input_order() {
+    check_fixture(Inputs::Reversed);
+}
+
+#[test]
+fn extract_inherits_the_latest_capabilities_even_when_the_clock_ties() {
+    use sol_core::{
+        Backend, DeviceError,
+        recording::{Recording, SEGMENT_LIMIT, replay::Replay},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let machine = machine::Machine::with(&["sim:secret"]);
+    let input = dir.path().join("lost.json");
+    let parts = machine::capture(&machine, 5, SEGMENT_LIMIT, |second, machine| {
+        if second == 1 {
+            machine.fail("sim:secret");
+        }
+    });
+    fs::write(&input, &parts[0]).unwrap();
+    // At second 3 rediscovery still lists the GPU, but reading its capabilities fails.
+    let clip = |from: &str, to: &str| {
+        let out = dir.path().join(format!("clip-{from}.json"));
+        let result = extract(std::slice::from_ref(&input), from, to, &out);
+        assert!(result.status.success(), "{result:?}");
+        let doc = Recording::from_json(&fs::read(out).unwrap()).unwrap();
+        Replay::new(doc.scripts().unwrap().remove(0).script)
+    };
+    let lost = clip("4", "5");
+    let devices = lost.backend().devices().unwrap();
+    let gpu = &devices[0];
+    assert!(matches!(gpu.capabilities(), Err(DeviceError::Lost)));
+    assert!(gpu.telemetry().is_err());
+    assert!(gpu.tuning_state().is_err());
+    assert!(gpu.fan_targets().is_err());
+    lost.finish().unwrap();
+
+    // Discovery and the first poll both started at zero. Capabilities are still optional.
+    let first = clip("0", "1");
+    let devices = first.backend().devices().unwrap();
+    devices[0].telemetry().unwrap();
+    devices[0].tuning_state().unwrap();
+    devices[0].fan_targets().unwrap();
+    first.finish().unwrap();
+}
+
+#[test]
+fn extract_refuses_invalid_or_missing_evidence_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = timed_files(dir.path(), 100_000);
+    let out = dir.path().join("fixture.json");
+    for (from, to, reason) in [
+        ("2", "2", "--from"),
+        ("3", "1", "--from"),
+        ("6", "9", "no samples"),
+        ("bad", "4", "--from"),
+        ("0", "18446744073709551615", "--to"),
+    ] {
+        let result = extract(&files, from, to, &out);
+        assert!(!result.status.success(), "{from} to {to}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains(reason), "{result:?}");
+        assert!(!out.exists());
+    }
+    let duplicate = [files[0].clone(), files[0].clone()];
+    assert!(!extract(&duplicate, "1", "3", &out).status.success());
+    assert!(!out.exists());
+    assert!(extract(&files, "1", "3", &out).status.success());
+    let original = fs::read(&out).unwrap();
+    assert!(!extract(&files, "2", "4", &out).status.success());
+    assert_eq!(fs::read(&out).unwrap(), original);
+    let other = dir.path().join("other.json");
+    assert!(!extract(&[out], "1", "2", &other).status.success());
+    let text = fs::read_to_string(&files[0]).unwrap().replace("simulated", "private-host");
+    fs::write(&files[0], text).unwrap();
+    let result = extract(&files, "1", "3", &other);
+    assert!(!result.status.success());
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("private-host"));
+    assert!(!other.exists());
+}
+
+enum Inputs {
+    Single,
+    Reversed,
+}
+
+fn check_fixture(inputs: Inputs) {
+    use sol_core::{
+        Backend,
+        recording::{Recording, replay::Replay},
+    };
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let files = timed_files(dir.path(), 100_000);
+    let out = dir.path().join("fixture.json");
+    let source: serde_json::Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
+    let files = if matches!(inputs, Inputs::Reversed) {
+        let mut two = source.clone();
+        two["samples"].as_array_mut().unwrap().truncate(2);
+        let mut paths = timed_files(dir.path(), serde_json::to_vec_pretty(&two).unwrap().len() + 200);
+        assert_eq!(paths.len(), 2);
+        paths.reverse();
+        paths
+    } else {
+        files
+    };
+    let result = extract(&files, "1", "3", &out);
+    assert!(result.status.success(), "{result:?}");
+    let text = fs::read_to_string(&out).unwrap();
+    assert!(!text.contains("private-device"));
+    let mut source: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.last().unwrap()).unwrap()).unwrap();
+    let last: serde_json::Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
+    if matches!(inputs, Inputs::Reversed) {
+        source["samples"].as_array_mut().unwrap().extend_from_slice(last["samples"].as_array().unwrap());
+    }
+    let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(fixture["recording_id"], source["recording_id"]);
+    assert_eq!(fixture["selection"]["source_sha256"], last["sha256"]);
+    assert_eq!(fixture["selection"]["last_segment"], last["segment"]);
+    assert_eq!(fixture["samples"], serde_json::json!([source["samples"][1], source["samples"][2]]));
+    let recording = Recording::from_json(text.as_bytes()).unwrap();
+    assert!(!recording.summary().whole());
+    for command in ["inspect", "validate"] {
+        let (code, stdout, err) = sol(&["recording", command], &out);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(stdout.contains("selection [1, 3)"), "{stdout}");
+    }
+    let replay = Replay::new(recording.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    for second in [1, 2] {
+        devices[0].telemetry().unwrap();
+        devices[0].tuning_state().unwrap();
+        devices[0].fan_targets().unwrap();
+        assert_eq!(replay.now(), Duration::from_secs(second));
+    }
+    replay.finish().unwrap();
+}
+
 fn sol(args: &[&str], file: &Path) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_sol")).args(args).arg(file).output().unwrap();
     let text = |b: Vec<u8>| String::from_utf8(b).unwrap();

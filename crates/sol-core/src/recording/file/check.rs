@@ -34,6 +34,20 @@ pub(super) fn poll_start(poll: &v1::Poll) -> Option<u64> {
     rediscovery.or_else(|| poll.readings.first().map(|r| r.telemetry.start_ns))
 }
 
+pub(super) fn check_range(seconds: &std::ops::Range<u64>) -> Result<(), Invalid> {
+    if seconds.is_empty() {
+        return Err(Invalid { problems: vec!["--from must be earlier than --to".into()] });
+    }
+    if seconds.end > u64::MAX / 1_000_000_000 + 1 {
+        return Err(Invalid { problems: vec!["--to exceeds the recording timeline".into()] });
+    }
+    Ok(())
+}
+
+pub(super) fn selected(poll: &v1::Poll, seconds: &std::ops::Range<u64>) -> bool {
+    poll_start(poll).is_some_and(|ns| seconds.contains(&(ns / 1_000_000_000)))
+}
+
 /// A segment says what it is: segment 1 alone observes discovery and links to nothing; each
 /// later one inherits discovery and links to the one before.
 pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
@@ -46,17 +60,32 @@ pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
         return;
     }
     let first = n == 1;
+    if let Some(selection) = &doc.selection {
+        let seconds = selection.from_seconds..selection.to_seconds;
+        if let Err(invalid) = check_range(&seconds) {
+            problems.extend(invalid.problems);
+        }
+        if selection.last_segment < n || !crate::recording::capture::lower_hex(&selection.source_sha256, 64) {
+            problems.push("invalid selection source segment or checksum".into());
+        }
+        if doc.samples.is_empty() {
+            problems.push("no samples in the selected interval".into());
+        }
+        if doc.samples.iter().any(|poll| !selected(poll, &seconds)) {
+            problems.push("sample outside the selected interval".into());
+        }
+    }
     match (first, &doc.previous_sha256) {
         (true, Some(_)) => problems.push("segment 1 links to a segment before it".into()),
         (false, None) => problems.push(format!("segment {n} doesn't link to segment {}", n - 1)),
         _ => {}
     }
-    match (first, doc.context) {
+    match (first && doc.selection.is_none(), doc.context) {
         (true, v1::Context::Inherited) => problems
             .push("segment 1 marks its discovery inherited, but it's where discovery is observed".into()),
-        (false, v1::Context::Observed) => {
-            problems.push(format!("segment {n} marks its discovery observed, but only segment 1 observes it"))
-        }
+        (false, v1::Context::Observed) => problems.push(format!(
+            "segment {n} marks its discovery observed, but only an original segment 1 observes it"
+        )),
         _ => {}
     }
     if doc.previous_sha256.as_deref().is_some_and(|sha| !crate::recording::capture::lower_hex(sha, 64)) {
@@ -69,6 +98,7 @@ pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
                 .push("a storage budget of 0 bytes holds nothing, so `sol record` never keeps to one".into());
         }
         // Rolling retention discards completed segments, so only ones before this.
+        let n = doc.selection.as_ref().map_or(n, |s| s.last_segment.max(n));
         if retention.discarded >= n {
             problems.push(format!(
                 "segment {n} says {} of the oldest segments were discarded when it began, but only the {} \
@@ -106,10 +136,7 @@ pub(super) fn check_checksum(doc: &v1::Timed, problems: &mut Vec<String>) {
         problems.push("the `sha256` field isn't a SHA-256 checksum (64 lowercase hex digits)".into());
         return;
     }
-    let computed = v1::Checksum::new(&doc.header()).and_then(|mut checksum| {
-        doc.samples.iter().try_for_each(|frame| checksum.sample(frame))?;
-        checksum.finish(doc.stop)
-    });
+    let computed = doc.checksum();
     if computed.ok().as_ref() != Some(sha) {
         problems.push(
             "the content doesn't match its SHA-256 checksum: something changed it after `sol record` \
@@ -156,6 +183,11 @@ pub(super) fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
                 problems.push(format!("GPU {n} has the same identifier as GPU {}", first + 1));
             }
             ids.push(id);
+        }
+    }
+    if let Some(selection) = &doc.selection {
+        if selection.refreshed.keys().any(|id| !ids.contains(&id.as_str())) {
+            problems.push("inherited capabilities refer to a GPU that wasn't sampled".into());
         }
     }
     // Each GPU with the backend that found it, as discovery finds more when it runs again.
@@ -361,6 +393,13 @@ pub(super) fn check_timings(doc: &v1::Timed, problems: &mut Vec<String>) {
     }
     let ids: Vec<&str> =
         doc.backends.iter().flat_map(|b| &b.devices).map(|c| c.info.value.id.as_str()).collect();
+    if let Some(selection) = &doc.selection {
+        let mut refreshed: Vec<_> = selection.refreshed.values().collect();
+        refreshed.sort_by_key(|caps| (caps.start_ns, caps.duration_ns));
+        for caps in refreshed {
+            step(&|| "inherited capabilities".into(), caps.start_ns, caps.duration_ns);
+        }
+    }
     for (k, frame) in doc.samples.iter().enumerate() {
         for retry in &frame.rediscoveries {
             let label = rediscovered_label(doc, retry).unwrap_or_else(|| "a backend".into());

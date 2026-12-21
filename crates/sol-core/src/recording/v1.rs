@@ -38,6 +38,8 @@ pub(super) struct Timed {
     /// Present when capture kept to a storage budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention: Option<Retention>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
     pub backends: Vec<Runtime>,
     pub samples: Vec<Poll>,
     pub stop: Stop,
@@ -45,6 +47,19 @@ pub(super) struct Timed {
 }
 
 impl Timed {
+    pub fn capabilities<'a>(&'a self, card: &'a Card) -> &'a Observation<Result<Limits, Failure>> {
+        self.selection
+            .as_ref()
+            .and_then(|s| s.refreshed.get(&card.info.value.id))
+            .unwrap_or(&card.capabilities)
+    }
+
+    pub fn checksum(&self) -> serde_json::Result<String> {
+        let mut checksum = Checksum::new(&self.header())?;
+        self.samples.iter().try_for_each(|poll| checksum.sample(poll))?;
+        checksum.finish(self.stop)
+    }
+
     pub fn header(&self) -> Header<'_> {
         Header {
             recording_schema: self.recording_schema,
@@ -53,6 +68,7 @@ impl Timed {
             previous_sha256: self.previous_sha256.as_deref(),
             context: self.context,
             retention: self.retention,
+            selection: self.selection.as_ref(),
             backends: &self.backends,
         }
     }
@@ -68,7 +84,22 @@ pub(super) struct Header<'a> {
     pub context: Context,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention: Option<Retention>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<&'a Selection>,
     pub backends: &'a [Runtime],
+}
+
+/// The source chain ends at this checksum, before the selection was sealed.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Selection {
+    /// Last capability read before the selection, for sampled GPUs rediscovered since opening.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub refreshed: std::collections::BTreeMap<String, Observation<Result<Limits, Failure>>>,
+    pub from_seconds: u64,
+    pub to_seconds: u64,
+    pub last_segment: u32,
+    pub source_sha256: String,
 }
 
 /// Rolling retention, as of when a segment began: the storage budget the capture keeps to, and

@@ -8,6 +8,8 @@ pub struct Summary {
     pub recording_id: RecordingId,
     /// The first and last segment held: one segment's number twice, or a sequence's ends.
     pub segments: RangeInclusive<u32>,
+    /// Elapsed seconds selected from the source, excluding the upper bound.
+    pub selection: Option<std::ops::Range<u64>>,
     /// Where the first segment held got its discovery.
     pub context: Context,
     pub origin: Origin,
@@ -78,7 +80,9 @@ impl Summary {
     /// Whether this is a whole recording: it starts at segment 1, and its last segment ended,
     /// rather than rotating into one that isn't here or being recovered after its end was lost.
     pub fn whole(&self) -> bool {
-        *self.segments.start() == 1 && !matches!(self.stop, Stop::Rotated | Stop::Recovered)
+        self.selection.is_none()
+            && *self.segments.start() == 1
+            && !matches!(self.stop, Stop::Rotated | Stop::Recovered)
     }
 
     /// Whether the segments missing before the first one held are ones rolling retention
@@ -131,6 +135,7 @@ impl Partial {
                 schema: first.recording_schema,
                 recording_id: RecordingId::checked(first.recording_id.clone()),
                 segments: first.segment..=first.segment,
+                selection: first.selection.as_ref().map(|s| s.from_seconds..s.to_seconds),
                 context: first.context.into(),
                 // Validation refuses a file with no backends.
                 origin: if first.backends.iter().all(|b| b.name == SIMULATED) {
@@ -187,7 +192,12 @@ impl Partial {
                     architecture: info.architecture.clone(),
                     driver_version: info.driver_version.clone(),
                     vbios_version: info.vbios_version.clone(),
-                    capabilities: card.capabilities.value.as_ref().map(|_| ()).map_err(|f| f.describe()),
+                    capabilities: first
+                        .capabilities(card)
+                        .value
+                        .as_ref()
+                        .map(|_| ())
+                        .map_err(|f| f.describe()),
                     reads: Vec::new(),
                 });
             }
@@ -206,7 +216,8 @@ impl Partial {
 
     /// Add the next segment, in order: the first, then each one after it.
     pub(super) fn add(&mut self, doc: &v1::Timed) {
-        self.summary.segments = *self.summary.segments.start()..=doc.segment;
+        self.summary.segments =
+            *self.summary.segments.start()..=doc.selection.as_ref().map_or(doc.segment, |s| s.last_segment);
         self.summary.stop = doc.stop.into();
         self.summary.retention = doc.retention.map(Into::into);
         for poll in &doc.samples {

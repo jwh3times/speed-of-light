@@ -108,6 +108,7 @@ struct Device {
 /// with any synthetic responses a test added kept apart from them.
 #[derive(Debug, Clone, Default)]
 pub struct Script {
+    inherited_devices: Option<usize>,
     devices: Vec<Device>,
     discoveries: Vec<Observed<Result<Vec<Gpu>, BackendError>>>,
     selection: Option<Range<Duration>>,
@@ -148,6 +149,12 @@ fn append<T>(
 }
 
 impl Script {
+    /// Initial discovery and its GPUs' first capabilities are context, even when a coarse
+    /// clock puts them at the same instant as the first poll. Later GPUs join during replay.
+    pub(super) fn inherit_discovery(&mut self) {
+        self.inherited_devices = Some(self.devices.len());
+    }
+
     /// Add a GPU by its recorded identity, which a divergence names, so it must be unique.
     pub fn add_device(&mut self, info: DeviceInfo) -> Result<Gpu, ScriptError> {
         if self.devices.iter().any(|device| device.info.id == info.id) {
@@ -347,9 +354,11 @@ struct Queue<T> {
 
 /// The indices of the recorded calls a selection holds. Calls are in start order, so they
 /// are consecutive. Without a selection, all of them.
-fn held<T>(observed: &[Observed<T>], selection: Option<&Range<Duration>>) -> Range<usize> {
+fn held<T>(observed: &[Observed<T>], selection: Option<&Range<Duration>>, inherited: bool) -> Range<usize> {
     let before = |time: Duration| observed.iter().take_while(|o| o.start < time).count();
-    selection.map_or(0..observed.len(), |range| before(range.start)..before(range.end))
+    let mut range = selection.map_or(0..observed.len(), |range| before(range.start)..before(range.end));
+    range.start = range.start.max(usize::from(inherited).min(range.end));
+    range
 }
 
 fn end(selection: Option<&Range<Duration>>, held: &Range<usize>) -> End {
@@ -361,8 +370,9 @@ impl Queue<Result<Vec<Gpu>, BackendError>> {
     fn discovery(
         observed: Vec<Observed<Result<Vec<Gpu>, BackendError>>>,
         selection: Option<&Range<Duration>>,
+        inherited: bool,
     ) -> Self {
-        let held = held(&observed, selection);
+        let held = held(&observed, selection, inherited);
         let steps = observed
             .into_iter()
             .enumerate()
@@ -374,8 +384,13 @@ impl Queue<Result<Vec<Gpu>, BackendError>> {
 }
 
 impl Queue<Operation> {
-    fn device(device: Device, selection: Option<&Range<Duration>>, left_out: &[Call]) -> Self {
-        let held = held(&device.observed, selection);
+    fn device(
+        device: Device,
+        selection: Option<&Range<Duration>>,
+        left_out: &[Call],
+        inherited: bool,
+    ) -> Self {
+        let held = held(&device.observed, selection, inherited);
         let kept = |o: &Observed<Operation>| !left_out.contains(&o.value.call());
         // The GPU's capabilities as last read before a selection: context, like discovery.
         let capabilities = selection.and_then(|_| {
@@ -545,11 +560,15 @@ impl Replay {
         let devices = script
             .devices
             .into_iter()
-            .map(|device| (device.info.clone(), Queue::device(device, selection, &script.left_out)))
+            .enumerate()
+            .map(|(i, device)| {
+                let inherited = i < script.inherited_devices.unwrap_or_default();
+                (device.info.clone(), Queue::device(device, selection, &script.left_out, inherited))
+            })
             .collect();
         let now = selection.map_or(Duration::ZERO, |range| range.start);
         Self(Arc::new(Mutex::new(State {
-            discoveries: Queue::discovery(script.discoveries, selection),
+            discoveries: Queue::discovery(script.discoveries, selection, script.inherited_devices.is_some()),
             devices,
             progress: Progress { now, ..Progress::default() },
         })))

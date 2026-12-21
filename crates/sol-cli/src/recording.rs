@@ -23,6 +23,19 @@ between the first and the last.";
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
+    /// Copy whole polls from timed segments into a new standalone fixture.
+    Extract {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// First elapsed second to include.
+        #[arg(long)]
+        from: u64,
+        /// First elapsed second to exclude.
+        #[arg(long)]
+        to: u64,
+        #[arg(long, short)]
+        out: PathBuf,
+    },
     /// Summarise a recording's hardware, origin, timing and completeness (checks it first).
     /// Give every segment of a rotated recording to summarise them as one.
     Inspect {
@@ -48,6 +61,11 @@ pub enum Command {
 
 pub fn run(command: Command) -> Result<()> {
     match command {
+        Command::Extract { files, from, to, out } => {
+            let mut extractor = sol_core::recording::Extractor::new(from..to)?;
+            visit(&files, read, |segment| Ok(extractor.add(segment)?))?;
+            publish(&out, &extractor.finish()?)?;
+        }
         Command::Inspect { files } => {
             if let Some(s) = selftest(&files)? {
                 print!("{}", inspect_selftest(&s));
@@ -107,12 +125,7 @@ fn recover(partial: &Path, out: &Path) -> Result<()> {
             partial.display()
         )
     })?;
-    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let write = || format!("writing {}", out.display());
-    let mut file = tempfile::NamedTempFile::new_in(parent).with_context(write)?;
-    file.write_all(recovered.json.as_bytes()).with_context(write)?;
-    file.as_file().sync_all().with_context(write)?;
-    file.persist_noclobber(out).map_err(|e| e.error).with_context(write)?;
+    publish(out, &recovered.json)?;
 
     let s = recovered.recording.summary();
     println!(
@@ -161,16 +174,28 @@ fn summary(files: &[PathBuf]) -> Result<Summary> {
 }
 
 /// [`summary`], reading each file with `read`.
-fn summarize(files: &[PathBuf], mut read: impl FnMut(&Path) -> Result<Recording>) -> Result<Summary> {
+fn summarize(files: &[PathBuf], read: impl FnMut(&Path) -> Result<Recording>) -> Result<Summary> {
+    let mut summarizer = Summarizer::default();
+    visit(files, read, |segment| {
+        summarizer.add(&segment);
+        Ok(())
+    })?;
+    summarizer.finish().ok_or_else(|| anyhow!("there are no segments to check"))
+}
+
+fn visit(
+    files: &[PathBuf],
+    mut read: impl FnMut(&Path) -> Result<Recording>,
+    mut accept: impl FnMut(Recording) -> Result<()>,
+) -> Result<()> {
     if let [file] = files {
-        return Ok(read(file)?.summary());
+        return accept(read(file)?);
     }
     let links =
         files.iter().map(|f| Ok((f.display().to_string(), read(f)?.link()))).collect::<Result<Vec<_>>>()?;
     let order = Sequence::order(&links).map_err(|invalid| {
         listing("these files aren't one recording's consecutive segments:", &invalid.problems)
     })?;
-    let mut summarizer = Summarizer::default();
     for i in order {
         let segment = read(&files[i])?;
         ensure!(
@@ -178,9 +203,19 @@ fn summarize(files: &[PathBuf], mut read: impl FnMut(&Path) -> Result<Recording>
             "{} changed while it was being checked",
             files[i].display()
         );
-        summarizer.add(&segment);
+        accept(segment)?;
     }
-    summarizer.finish().ok_or_else(|| anyhow!("there are no segments to check"))
+    Ok(())
+}
+
+fn publish(out: &Path, json: &str) -> Result<()> {
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let write = || format!("writing {}", out.display());
+    let mut file = tempfile::NamedTempFile::new_in(parent).with_context(write)?;
+    file.write_all(json.as_bytes()).with_context(write)?;
+    file.as_file().sync_all().with_context(write)?;
+    file.persist_noclobber(out).map_err(|e| e.error).with_context(write)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -236,6 +271,12 @@ fn samples(n: usize) -> String {
 
 /// What a recording that isn't whole leaves out, so a part is never taken for the whole run.
 fn part(s: &Summary) -> String {
+    if let Some(range) = &s.selection {
+        return format!(
+            "Fixture selection [{}, {}) seconds from the source recording.",
+            range.start, range.end
+        );
+    }
     let mut missing = Vec::new();
     let earlier = match *s.segments.start() {
         1 => None,

@@ -158,12 +158,7 @@ fn seal_first(doc: &mut v1::Timed, n: usize, later: &mut Vec<v1::Poll>) -> Optio
     doc.samples.append(later);
     *later = doc.samples.split_off(n.min(doc.samples.len()));
     doc.stop = v1::Stop::Recovered;
-    doc.sha256 = v1::Checksum::new(&doc.header())
-        .and_then(|mut checksum| {
-            doc.samples.iter().try_for_each(|poll| checksum.sample(poll))?;
-            checksum.finish(doc.stop)
-        })
-        .unwrap_or_default();
+    doc.sha256 = doc.checksum().unwrap_or_default();
     let problems = all_problems(doc);
     (!problems.is_empty()).then_some(problems)
 }

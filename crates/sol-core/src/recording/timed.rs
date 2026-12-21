@@ -406,6 +406,7 @@ impl TimedCapture {
             previous_sha256: self.previous_sha256.as_deref(),
             context: if segment == 1 { Context::Observed } else { Context::Inherited },
             retention: self.retention.map(Into::into),
+            selection: None,
             backends: &self.backends,
         }
     }

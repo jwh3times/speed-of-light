@@ -196,6 +196,12 @@ anything is captured. A capture of small segments under a 1 MiB budget deletes s
 no more than the budget, and the segments it kept validate with their missing start reported as
 discarded by rolling retention, which `inspect` reports too.
 
+The same suite runs `sol recording extract` on one segment and across two supplied in reverse
+order. It checks the selected samples, redaction and source checksum, then validates, inspects
+and replays the fixture to full consumption at the original times. It covers capabilities
+read again after GPU loss, discovery at the same instant as the first poll, invalid and empty
+intervals, duplicate or damaged inputs and refusal to replace an existing file.
+
 ### Selftest recordings
 
 `cargo test --locked -p sol-core --test selftest_recording` feeds a `SelftestRecorder` the calls
@@ -263,7 +269,15 @@ protected behaviour empty, gives another schema, is marked simulated where it is
 round), or names a test that doesn't load it, and when a row names no fixture. To add a
 regression:
 
-1. Reduce the evidence to the few samples that show the fault. A recording a user shared is
+1. Reduce the evidence to the few samples that show the fault. For example, run
+   `sol recording extract readings.json readings.2.json --from 45 --to 52 --out fault.json`
+   to keep whole polls starting at or after 45 seconds and before 52 seconds. Give one timed
+   segment or consecutive segments in any order. The fixture keeps the original clock, GPU
+   pseudonyms, inherited discovery, source recording ID, segment range, final source checksum
+   and stop reason (including recovery). Include earlier segments if they contain a rediscovery
+   that changed a GPU's capabilities. The fixture inherits the last capabilities read for each
+   sampled GPU before the interval in the supplied files. Its checksum covers the selection. Use
+   `sol recording validate fault.json` before replay. A recording a user shared is
    redacted by `sol record`; check it with `sol recording inspect` before committing it, and
    keep large captures out of Git. Without one, add a scenario to
    `crates/sol-core/examples/record-fixture.rs`, which records a simulated GPU with the
