@@ -361,6 +361,30 @@ fn a_suggested_command_quotes_paths_with_spaces() {
 }
 
 #[test]
+fn a_long_validation_command_streams_in_bounded_writes() {
+    use std::fmt::{self, Write};
+
+    // Count separators without retaining the command. A single write of the joined
+    // argument list would exceed this sink's buffer even for a modest capture.
+    struct CountingWriter {
+        spaces: usize,
+    }
+    impl Write for CountingWriter {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            assert!(text.len() <= 64, "received {} bytes in one write", text.len());
+            self.spaces += text.matches(' ').count();
+            Ok(())
+        }
+    }
+
+    let saved = SegmentNames { path: Path::new("capture.json"), kept: 1..10_001 };
+    let mut sink = CountingWriter { spaces: 0 };
+    write!(sink, "{saved}").unwrap();
+    assert_eq!(sink.spaces, 9_999);
+    assert_eq!(saved.summary(), "capture.json through capture.10000.json");
+}
+
+#[test]
 fn later_segments_are_numbered_beside_the_first() {
     let path = |out: &str, n| segment_path(Path::new(out), n).to_string_lossy().replace('\\', "/");
     assert_eq!(path("dir/capture.json", 1), "dir/capture.json");

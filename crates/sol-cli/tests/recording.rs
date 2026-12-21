@@ -396,6 +396,49 @@ fn sol_files(args: &[&str], files: &[std::path::PathBuf]) -> (Option<i32>, Strin
 }
 
 #[test]
+fn a_publish_failure_reports_only_the_retained_endpoints_and_preserves_the_fourth_segment() {
+    use std::io::{BufRead, BufReader};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sol"))
+        .current_dir(dir.path())
+        .args([
+            "record",
+            "--simulate",
+            "1",
+            "--duration",
+            "10",
+            "--interval-ms",
+            "250",
+            "--segment-bytes",
+            "6000",
+            "--out",
+            "my capture.json",
+        ])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The first publication confirms that the initial check for old files has passed.
+    let mut progress = BufReader::new(child.stderr.take().unwrap()).lines();
+    assert_eq!(progress.next().unwrap().unwrap(), "wrote my capture.json");
+    let taken = dir.path().join("my capture.4.json");
+    fs::File::create_new(&taken).unwrap();
+    let stderr = progress.collect::<Result<Vec<_>, _>>().unwrap().join("\n");
+    assert!(!child.wait().unwrap().success(), "{stderr}");
+    // Progress names every segment. Only the final diagnostic must stay bounded.
+    let (_, error) = stderr.split_once("recording stopped:").unwrap_or_else(|| panic!("{stderr}"));
+    assert!(error.contains("storage failed while publishing my capture.4.json"), "{error}");
+    assert!(error.contains(r#"kept: "my capture.json" through "my capture.3.json""#), "{error}");
+    assert!(!error.contains("my capture.2.json"), "{error}");
+    assert!(error.contains(r#"sol recording validate "my capture.4.json.partial""#), "{error}");
+    assert_eq!(fs::metadata(taken).unwrap().len(), 0);
+    let kept = ["my capture.json", "my capture.2.json", "my capture.3.json", "my capture.4.json.partial"]
+        .map(|name| dir.path().join(name));
+    let (code, _, err) = sol_files(&["recording", "validate"], &kept);
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[test]
 fn a_rotated_recording_validates_whole_and_by_segment() {
     let dir = tempfile::tempdir().unwrap();
     let segments = rotated(dir.path(), "capture");
