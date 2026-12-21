@@ -353,8 +353,11 @@ fn rotation_keeps_every_scheduled_sample() {
 
 #[test]
 fn a_suggested_command_quotes_paths_with_spaces() {
-    let paths = [PathBuf::from("C:/My Recordings/capture.json"), PathBuf::from("capture.2.json")];
-    assert_eq!(shell_words(&paths), "\"C:/My Recordings/capture.json\" capture.2.json");
+    let path = Path::new("my capture.json");
+    let saved = SegmentNames { path, kept: 2..5 };
+    assert_eq!(saved.to_string(), r#""my capture.2.json" "my capture.3.json" "my capture.4.json""#);
+    assert_eq!(saved.summary(), r#""my capture.2.json" through "my capture.4.json""#);
+    assert_eq!(SegmentNames { path, kept: 1..2 }.summary(), r#""my capture.json""#);
 }
 
 #[test]

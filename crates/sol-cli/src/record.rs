@@ -68,7 +68,7 @@ pub fn run(options: Options) -> Result<()> {
                 "{} is left from an earlier capture that stopped before finishing it: recover its \
                  samples with `sol recording recover {} --out <new file>`, or move it away",
                 taken.display(),
-                shell_words(std::slice::from_ref(&taken))
+                shell_word(&taken)
             );
         }
         bail!("{} already exists", taken.display());
@@ -96,7 +96,7 @@ pub fn run(options: Options) -> Result<()> {
             let kept = if kept.is_empty() {
                 "no segment was completed".to_owned()
             } else {
-                format!("the completed segments are kept: {}", named(kept))
+                format!("the completed segments are kept: {}", named(kept).summary())
             };
             let finished = matches!(failed, Failed::Publishing(_));
             let failed = match failed {
@@ -116,7 +116,7 @@ pub fn run(options: Options) -> Result<()> {
             };
             let partial = partial.map_or_else(String::new, |n| {
                 let partial = partial_path(&segment_path(path, n));
-                let named = shell_words(std::slice::from_ref(&partial));
+                let named = shell_word(&partial);
                 if finished {
                     format!(
                         "; segment {n} was finished, and is kept whole as {}: check it with `sol \
@@ -138,7 +138,8 @@ pub fn run(options: Options) -> Result<()> {
     match outcome.stop {
         Stop::SizeLimit => bail!(
             "recording stopped: one sample of every GPU doesn't fit in a {limit}-byte segment; \
-             complete samples saved in {saved}"
+             complete samples saved in {}",
+            saved.summary()
         ),
         Stop::Interrupted => eprintln!("recording interrupted; saved {saved}"),
         // Only `sol recording recover` ends a segment recovered.
@@ -429,25 +430,33 @@ struct SegmentNames<'a> {
     kept: Range<usize>,
 }
 
+impl SegmentNames<'_> {
+    /// Errors are built in memory, so describe a run by its endpoints.
+    fn summary(&self) -> String {
+        if self.kept.len() <= 1 {
+            return self.to_string();
+        }
+        let name = |n| shell_word(&segment_path(self.path, n));
+        format!("{} through {}", name(self.kept.start), name(self.kept.end - 1))
+    }
+}
+
 impl std::fmt::Display for SegmentNames<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for n in self.kept.clone() {
             if n != self.kept.start {
                 f.write_str(" ")?;
             }
-            f.write_str(&shell_words(&[segment_path(self.path, n)]))?;
+            f.write_str(&shell_word(&segment_path(self.path, n)))?;
         }
         Ok(())
     }
 }
 
-/// Paths as they'd be typed in a shell, quoted where they hold a space.
-fn shell_words(paths: &[PathBuf]) -> String {
-    let word = |p: &PathBuf| {
-        let p = p.display().to_string();
-        if p.contains(char::is_whitespace) { format!("\"{p}\"") } else { p }
-    };
-    paths.iter().map(word).collect::<Vec<_>>().join(" ")
+/// Quote a path containing spaces in a suggested command.
+fn shell_word(path: &Path) -> String {
+    let p = path.display().to_string();
+    if p.contains(char::is_whitespace) { format!("\"{p}\"") } else { p }
 }
 
 /// What an unfinished segment's file adds to the segment's name.
