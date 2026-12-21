@@ -38,6 +38,27 @@ fn record_defaults_and_long_durations() {
 }
 
 #[test]
+fn fixed_samples_require_simulation_and_exclude_timed_options() {
+    let parse = |args: &[&str]| {
+        Cli::try_parse_from(
+            ["sol", "record", "--out", "unused", "--simulate-samples"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+    };
+    assert!(parse(&["8", "--simulate", "1"]).is_ok());
+    for args in [
+        &["8"][..],
+        &["0", "--simulate", "1"],
+        &["8", "--simulate", "1", "--duration", "2"],
+        &["8", "--simulate", "1", "--continuous"],
+        &["8", "--simulate", "1", "--interval-ms", "250"],
+    ] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
 fn a_storage_budget_must_hold_two_full_segments() {
     assert_eq!(budget_bytes(64, LIMIT).unwrap(), 64 << 20);
     let refused = budget_bytes(63, LIMIT).unwrap_err().to_string();
@@ -93,6 +114,33 @@ fn poll_times(first_poll_ms: u64) -> Vec<u128> {
 #[test]
 fn late_poll_skips_missed_deadlines_and_stops_on_time() {
     assert_eq!(poll_times(610), [0, 750]);
+}
+
+#[test]
+fn fixed_samples_ignore_elapsed_time_but_honor_a_stop_request() {
+    let cli = Cli::try_parse_from([
+        "sol",
+        "record",
+        "--out",
+        "unused",
+        "--simulate",
+        "1",
+        "--simulate-samples",
+        "2",
+    ])
+    .unwrap();
+    let Command::Record(options) = cli.command else { panic!() };
+    let clock = TestClock(Cell::default(), Some(Duration::from_secs(120)));
+    let mut poll = capture_polls(&options, &clock);
+    assert_eq!(poll(), Due::Sample);
+    clock.0.set(Duration::from_secs(90));
+    assert_eq!(poll(), Due::Sample);
+    assert_eq!(poll(), Due::Complete);
+
+    let mut interrupted = capture_polls(&options, &clock);
+    assert_eq!(interrupted(), Due::Sample);
+    clock.0.set(Duration::from_secs(120));
+    assert_eq!(interrupted(), Due::Interrupted);
 }
 
 #[test]
@@ -239,18 +287,6 @@ fn simulated() -> TimedCapture {
     let mut capture = TimedCapture::default();
     capture.open("simulated", || Ok(Box::new(SimBackend::new(backends::simulated(1, 0.0, false)))));
     capture
-}
-
-/// `samples` polls, then the end.
-fn samples(n: usize) -> impl FnMut() -> Due {
-    let mut left = n;
-    move || {
-        if left == 0 {
-            return Due::Complete;
-        }
-        left -= 1;
-        Due::Sample
-    }
 }
 
 #[test]

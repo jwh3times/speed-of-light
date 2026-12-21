@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.2] - 2026-12-21
+
+### Fixed
+
+- Recording tests now capture a fixed number of simulated samples so slow runners still exercise
+  segment rotation and rolling retention.
+
 ## [0.24.1] - 2026-12-21
 
 ### Fixed

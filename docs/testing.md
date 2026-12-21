@@ -260,7 +260,13 @@ stand-in NVIDIA backend over a simulated GPU shows a hardware recording validati
 a fresh simulated recording and a tampered one, checking exit codes and that output and errors
 go to separate streams. A matching checksum shows integrity only, since anyone can recompute it.
 `inspect` says how many times discovery ran again after a GPU was lost and how many runs failed.
-It also validates and inspects a rotated recording: all its segments in any order as the whole
+The rotation and rolling retention tests use the hidden `--simulate-samples 8` option so a slow
+runner still produces enough samples to rotate and discard segments. It requires `--simulate`
+and a positive count, and rejects `--duration`, `--continuous` and `--interval-ms`. The CLI unit
+tests advance the clock past the default duration and check that only a stop request cuts the
+sample count short.
+
+The suite validates and inspects a rotated recording: all its segments in any order as the whole
 recording, one later segment alone, and a run from a later segment to the end, each said to be
 part of a recording. A gap, a segment from another recording and a damaged segment are refused,
 and a later segment replays on its own and on to the end through `sol_core`. `--continuous` with
