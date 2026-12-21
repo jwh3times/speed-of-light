@@ -3,5 +3,7 @@
 *.ico binary
 # The brand kit is a snapshot kept as delivered, line endings included: never normalize it.
 assets/brand/kit/** -text
+# Keep the site's copies of the kit's font licences verbatim.
+site/fonts/*/OFL.txt -text -whitespace
 # Vendored libraries keep their bytes as published: their manifest records each one's SHA-256.
 crates/sol-gui/ui/vendor/*.js -text

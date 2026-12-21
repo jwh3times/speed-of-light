@@ -46,6 +46,14 @@ pub struct Options {
     /// Use N simulated GPUs instead of hardware.
     #[arg(long, value_name="N", value_parser = clap::value_parser!(u32).range(1..))]
     simulate: Option<u32>,
+    /// Generate a fixed number of simulated samples for fixtures, independent of wall time.
+    #[arg(
+        long,
+        hide = true,
+        requires = "simulate",
+        conflicts_with_all = ["duration", "continuous", "interval_ms"]
+    )]
+    simulate_samples: Option<std::num::NonZeroUsize>,
     /// Rotate at this many bytes instead of 32 MiB, so tests can rotate a short capture.
     #[arg(
         long,
@@ -87,8 +95,7 @@ pub fn run(options: Options) -> Result<()> {
     let (stop, stopped) = mpsc::channel();
     listen_for_stop(stop)?;
     let clock = Wall { start: Instant::now(), stop: stopped };
-    let duration = (!options.continuous).then(|| Duration::from_secs(options.duration));
-    let poll = polls(duration, Duration::from_millis(options.interval_ms), &clock);
+    let poll = capture_polls(&options, &clock);
     let named = |kept: Range<usize>| SegmentNames { path, kept };
     let outcome = match record(&mut capture, &mut storage, limit, budget, poll) {
         Ok(outcome) => outcome,
@@ -513,6 +520,28 @@ impl Clock for Wall {
                 false
             }
         }
+    }
+}
+
+fn capture_polls(options: &Options, clock: &impl Clock) -> impl FnMut() -> Due {
+    let duration = (!options.continuous).then(|| Duration::from_secs(options.duration));
+    let mut scheduled = polls(duration, Duration::from_millis(options.interval_ms), clock);
+    let mut fixed = options.simulate_samples.map(|n| samples(n.get()));
+    move || match &mut fixed {
+        None => scheduled(),
+        Some(_) if clock.wait(Duration::ZERO) => Due::Interrupted,
+        Some(next) => next(),
+    }
+}
+
+/// `n` polls, then the end.
+fn samples(mut n: usize) -> impl FnMut() -> Due {
+    move || {
+        if n == 0 {
+            return Due::Complete;
+        }
+        n -= 1;
+        Due::Sample
     }
 }
 

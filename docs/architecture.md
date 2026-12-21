@@ -1,5 +1,23 @@
 # Architecture
 
+## Download page
+
+Open `site/index.html` directly. Its stylesheet, art, icons, manifest and licensed fonts live
+under `site/`, copied from the brand kit where applicable. No build or JavaScript is needed to
+download. The three literal placeholders in `scripts/site.mjs` double as the preview values.
+The button says “latest release” and opens GitHub Releases, and the hash line points readers
+to `SHA256SUMS.txt`. The social image paths are relative so they resolve from disk.
+
+The page includes one Cloudflare Web Analytics beacon for
+[manual setup](https://developers.cloudflare.com/web-analytics/get-started/).
+`CLOUDFLARE_SITE_TOKEN` stands for the public site token registered to the exact
+`workers.dev` hostname. The [beacon and reporting endpoint](https://developers.cloudflare.com/web-analytics/faq/)
+are the only external resources the page's policy allows.
+
+Run `node scripts/site.mjs check` to validate the unstamped page and assets. Pass a directory
+after `check` for a fixture. The CLI tests in `scripts/site.test.mjs` check failures through
+the exit status and diagnostic. CI runs both in the agents job.
+
 ## Processes
 
 ```
@@ -194,7 +212,9 @@ and the segment ends `rotated`; one that wouldn't fit the next segment either st
 `size_limit`. A capture asked to stop early (`sol record` at Ctrl+C or Ctrl+Break) ends its
 segment `interrupted`, which nothing may follow. Every segment keeps room for its longest
 ending, so one that ends early never passes its limit. `sol record` samples for `--duration`
-seconds, or with `--continuous` until it is stopped. It writes each segment as its partial file,
+seconds, or with `--continuous` until it is stopped. For simulated fixtures only, the CLI can
+instead count samples without waiting between polls. Both schedules honor stop requests.
+It writes each segment as its partial file,
 the segment's name with `.partial` added (`x.json.partial`), synced after the header and after
 each sample, before the next poll is read, so a crash of `sol` or of the system leaves every
 sample written by then. A finished segment is renamed, without replacing anything, to `x.json`,

@@ -15,6 +15,27 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.4] - 2026-12-21
+
+### Added
+
+- Open `site/index.html` from disk to find the latest Windows release, check the ZIP's
+  SHA-256 and follow the installation steps. The page works without JavaScript and follows
+  your system's light or dark setting.
+
+## [0.24.3] - 2026-12-21
+
+### Changed
+
+- build(deps): bump `tracing-appender` from `0.2.5` to `0.2.6` in the cargo-minor-and-patch group (#189)
+
+## [0.24.2] - 2026-12-21
+
+### Fixed
+
+- Recording tests now capture a fixed number of simulated samples so slow runners still exercise
+  segment rotation and rolling retention.
+
 ## [0.24.1] - 2026-12-21
 
 ### Fixed
