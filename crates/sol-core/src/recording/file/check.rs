@@ -98,6 +98,7 @@ pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
                 .push("a storage budget of 0 bytes holds nothing, so `sol record` never keeps to one".into());
         }
         // Rolling retention discards completed segments, so only ones before this.
+        let n = doc.selection.as_ref().map_or(n, |s| s.last_segment.max(n));
         if retention.discarded >= n {
             problems.push(format!(
                 "segment {n} says {} of the oldest segments were discarded when it began, but only the {} \
@@ -182,6 +183,11 @@ pub(super) fn check_references(doc: &v1::Timed, problems: &mut Vec<String>) {
                 problems.push(format!("GPU {n} has the same identifier as GPU {}", first + 1));
             }
             ids.push(id);
+        }
+    }
+    if let Some(selection) = &doc.selection {
+        if selection.refreshed.keys().any(|id| !ids.contains(&id.as_str())) {
+            problems.push("inherited capabilities refer to a GPU that wasn't sampled".into());
         }
     }
     // Each GPU with the backend that found it, as discovery finds more when it runs again.
@@ -387,6 +393,13 @@ pub(super) fn check_timings(doc: &v1::Timed, problems: &mut Vec<String>) {
     }
     let ids: Vec<&str> =
         doc.backends.iter().flat_map(|b| &b.devices).map(|c| c.info.value.id.as_str()).collect();
+    if let Some(selection) = &doc.selection {
+        let mut refreshed: Vec<_> = selection.refreshed.values().collect();
+        refreshed.sort_by_key(|caps| (caps.start_ns, caps.duration_ns));
+        for caps in refreshed {
+            step(&|| "inherited capabilities".into(), caps.start_ns, caps.duration_ns);
+        }
+    }
     for (k, frame) in doc.samples.iter().enumerate() {
         for retry in &frame.rediscoveries {
             let label = rediscovered_label(doc, retry).unwrap_or_else(|| "a backend".into());

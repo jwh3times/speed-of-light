@@ -30,9 +30,12 @@ pub(super) fn scripts(first: &v1::Timed, later: &[&v1::Timed]) -> Result<Vec<Bac
         script.discover(at(discovery.start_ns), at(discovery.duration_ns), outcome)?;
         // Inherited, these come before the selection below, so they answer only as context.
         for (card, gpu) in backend.devices.iter().zip(&found) {
-            let caps = &card.capabilities;
+            let caps = first.capabilities(card);
             let value = caps.value.clone().map(Into::into).map_err(Into::into);
             script.observe(*gpu, at(caps.start_ns), at(caps.duration_ns), Operation::Capabilities(value))?;
+        }
+        if !observed {
+            script.inherit_discovery();
         }
         out.push(BackendScript { backend: backend.name.clone(), script });
     }

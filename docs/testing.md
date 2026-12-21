@@ -268,7 +268,9 @@ regression:
    to keep whole polls starting at or after 45 seconds and before 52 seconds. Give one timed
    segment or consecutive segments in any order. The fixture keeps the original clock, GPU
    pseudonyms, inherited discovery, source recording ID, segment range, final source checksum
-   and stop reason (including recovery). Its own checksum covers the selection. Use
+   and stop reason (including recovery). Include earlier segments if they contain a rediscovery
+   that changed a GPU's capabilities. The fixture inherits the last capabilities read for each
+   sampled GPU before the interval in the supplied files. Its checksum covers the selection. Use
    `sol recording validate fault.json` before replay. A recording a user shared is
    redacted by `sol record`; check it with `sol recording inspect` before committing it, and
    keep large captures out of Git. Without one, add a scenario to

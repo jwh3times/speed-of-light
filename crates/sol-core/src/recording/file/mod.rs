@@ -143,12 +143,13 @@ pub struct Extractor {
     fixture: Option<v1::Timed>,
     last_segment: u32,
     sample_bytes: usize,
+    refreshed: std::collections::BTreeMap<String, Observation<Result<v1::Limits, Failure>>>,
 }
 
 impl Extractor {
     pub fn new(seconds: std::ops::Range<u64>) -> Result<Self, Invalid> {
         check_range(&seconds)?;
-        Ok(Self { seconds, fixture: None, last_segment: 0, sample_bytes: 0 })
+        Ok(Self { seconds, fixture: None, last_segment: 0, sample_bytes: 0, refreshed: Default::default() })
     }
 
     pub fn add(&mut self, segment: Recording) -> Result<(), Invalid> {
@@ -157,6 +158,14 @@ impl Extractor {
             return Err(Invalid {
                 problems: vec!["extract from the original segments, not a selection".into()],
             });
+        }
+        for poll in doc.samples.iter().take_while(|p| selected(p, &(0..self.seconds.start))) {
+            for card in poll.rediscoveries.iter().flat_map(|r| &r.refreshed) {
+                let id = &card.info.value.id;
+                if doc.backends.iter().flat_map(|b| &b.devices).any(|c| c.info.value.id == *id) {
+                    self.refreshed.insert(id.clone(), card.capabilities.clone());
+                }
+            }
         }
         doc.samples.retain(|p| selected(p, &self.seconds));
         for poll in &doc.samples {
@@ -171,6 +180,7 @@ impl Extractor {
         if let Some(first) = &mut self.fixture {
             first.samples.append(&mut doc.samples);
             first.stop = doc.stop;
+            first.retention = doc.retention;
             first.sha256 = doc.sha256;
         } else {
             self.fixture = Some(doc);
@@ -182,6 +192,7 @@ impl Extractor {
         let mut doc = self.fixture.ok_or_else(|| Invalid { problems: vec!["no source segments".into()] })?;
         doc.context = v1::Context::Inherited;
         doc.selection = Some(v1::Selection {
+            refreshed: self.refreshed,
             from_seconds: self.seconds.start,
             to_seconds: self.seconds.end,
             last_segment: self.last_segment,

@@ -6,36 +6,16 @@ mod machine;
 use std::{fs, path::Path, process::Command};
 
 fn timed_files(dir: &Path, limit: usize) -> Vec<std::path::PathBuf> {
-    use sol_core::{
-        recording::{Due, Stop, TimedCapture},
-        sim::{SimBackend, SimConfig, SimulatedGpu},
-    };
-    use std::{
-        sync::{
-            Arc,
-            atomic::{AtomicU64, Ordering},
-        },
-        time::Duration,
-    };
-    let clock = Arc::new(AtomicU64::new(0));
-    let now = clock.clone();
-    let mut capture = TimedCapture::with_clock(move || Duration::from_secs(now.load(Ordering::Relaxed)));
-    let gpu = SimulatedGpu::with_id(SimConfig::default(), "private-device");
-    capture.open("simulated", || Ok(Box::new(SimBackend::new(vec![gpu]))));
-    let mut paths = Vec::new();
-    loop {
-        let path = dir.join(format!("source-{}.json", paths.len()));
-        let stop = capture
-            .write_segment(&mut fs::File::create(&path).unwrap(), limit, || {
-                if clock.fetch_add(1, Ordering::Relaxed) < 4 { Due::Sample } else { Due::Complete }
-            })
-            .unwrap();
-        paths.push(path);
-        if stop != Stop::Rotated {
-            assert_eq!(stop, Stop::Complete);
-            return paths;
-        }
-    }
+    let machine = machine::Machine::with(&["private-device"]);
+    machine::capture(&machine, 3, limit, |_, _| {})
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let path = dir.join(format!("source-{i}.json"));
+            fs::write(&path, text).unwrap();
+            path
+        })
+        .collect()
 }
 
 fn extract(files: &[std::path::PathBuf], from: &str, to: &str, out: &Path) -> std::process::Output {
@@ -50,12 +30,53 @@ fn extract(files: &[std::path::PathBuf], from: &str, to: &str, out: &Path) -> st
 
 #[test]
 fn extract_keeps_only_whole_polls_and_replays_at_original_times() {
-    check_fixture(false);
+    check_fixture(Inputs::Single);
 }
 
 #[test]
 fn extract_spans_linked_segments_in_reverse_input_order() {
-    check_fixture(true);
+    check_fixture(Inputs::Reversed);
+}
+
+#[test]
+fn extract_inherits_the_latest_capabilities_even_when_the_clock_ties() {
+    use sol_core::{
+        Backend, DeviceError,
+        recording::{Recording, SEGMENT_LIMIT, replay::Replay},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let machine = machine::Machine::with(&["sim:secret"]);
+    let input = dir.path().join("lost.json");
+    let parts = machine::capture(&machine, 5, SEGMENT_LIMIT, |second, machine| {
+        if second == 1 {
+            machine.fail("sim:secret");
+        }
+    });
+    fs::write(&input, &parts[0]).unwrap();
+    // At second 3 rediscovery still lists the GPU, but reading its capabilities fails.
+    let clip = |from: &str, to: &str| {
+        let out = dir.path().join(format!("clip-{from}.json"));
+        let result = extract(std::slice::from_ref(&input), from, to, &out);
+        assert!(result.status.success(), "{result:?}");
+        let doc = Recording::from_json(&fs::read(out).unwrap()).unwrap();
+        Replay::new(doc.scripts().unwrap().remove(0).script)
+    };
+    let lost = clip("4", "5");
+    let devices = lost.backend().devices().unwrap();
+    let gpu = &devices[0];
+    assert!(matches!(gpu.capabilities(), Err(DeviceError::Lost)));
+    assert!(gpu.telemetry().is_err());
+    assert!(gpu.tuning_state().is_err());
+    assert!(gpu.fan_targets().is_err());
+    lost.finish().unwrap();
+
+    // Discovery and the first poll both started at zero. Capabilities are still optional.
+    let first = clip("0", "1");
+    let devices = first.backend().devices().unwrap();
+    devices[0].telemetry().unwrap();
+    devices[0].tuning_state().unwrap();
+    devices[0].fan_targets().unwrap();
+    first.finish().unwrap();
 }
 
 #[test]
@@ -92,7 +113,12 @@ fn extract_refuses_invalid_or_missing_evidence_before_publication() {
     assert!(!other.exists());
 }
 
-fn check_fixture(rotate: bool) {
+enum Inputs {
+    Single,
+    Reversed,
+}
+
+fn check_fixture(inputs: Inputs) {
     use sol_core::{
         Backend,
         recording::{Recording, replay::Replay},
@@ -102,7 +128,7 @@ fn check_fixture(rotate: bool) {
     let files = timed_files(dir.path(), 100_000);
     let out = dir.path().join("fixture.json");
     let source: serde_json::Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
-    let files = if rotate {
+    let files = if matches!(inputs, Inputs::Reversed) {
         let mut two = source.clone();
         two["samples"].as_array_mut().unwrap().truncate(2);
         let mut paths = timed_files(dir.path(), serde_json::to_vec_pretty(&two).unwrap().len() + 200);
@@ -112,14 +138,14 @@ fn check_fixture(rotate: bool) {
     } else {
         files
     };
-    let result = extract(&files, "2", "4", &out);
+    let result = extract(&files, "1", "3", &out);
     assert!(result.status.success(), "{result:?}");
     let text = fs::read_to_string(&out).unwrap();
     assert!(!text.contains("private-device"));
     let mut source: serde_json::Value =
         serde_json::from_slice(&fs::read(files.last().unwrap()).unwrap()).unwrap();
     let last: serde_json::Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
-    if rotate {
+    if matches!(inputs, Inputs::Reversed) {
         source["samples"].as_array_mut().unwrap().extend_from_slice(last["samples"].as_array().unwrap());
     }
     let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -132,11 +158,11 @@ fn check_fixture(rotate: bool) {
     for command in ["inspect", "validate"] {
         let (code, stdout, err) = sol(&["recording", command], &out);
         assert_eq!(code, Some(0), "{err}");
-        assert!(stdout.contains("selection [2, 4)"), "{stdout}");
+        assert!(stdout.contains("selection [1, 3)"), "{stdout}");
     }
     let replay = Replay::new(recording.scripts().unwrap().remove(0).script);
     let devices = replay.backend().devices().unwrap();
-    for second in [2, 3] {
+    for second in [1, 2] {
         devices[0].telemetry().unwrap();
         devices[0].tuning_state().unwrap();
         devices[0].fan_targets().unwrap();

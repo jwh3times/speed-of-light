@@ -47,6 +47,13 @@ pub(super) struct Timed {
 }
 
 impl Timed {
+    pub fn capabilities<'a>(&'a self, card: &'a Card) -> &'a Observation<Result<Limits, Failure>> {
+        self.selection
+            .as_ref()
+            .and_then(|s| s.refreshed.get(&card.info.value.id))
+            .unwrap_or(&card.capabilities)
+    }
+
     pub fn checksum(&self) -> serde_json::Result<String> {
         let mut checksum = Checksum::new(&self.header())?;
         self.samples.iter().try_for_each(|poll| checksum.sample(poll))?;
@@ -86,6 +93,9 @@ pub(super) struct Header<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
+    /// Last capability read before the selection, for sampled GPUs rediscovered since opening.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub refreshed: std::collections::BTreeMap<String, Observation<Result<Limits, Failure>>>,
     pub from_seconds: u64,
     pub to_seconds: u64,
     pub last_segment: u32,

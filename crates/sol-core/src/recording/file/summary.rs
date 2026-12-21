@@ -192,7 +192,12 @@ impl Partial {
                     architecture: info.architecture.clone(),
                     driver_version: info.driver_version.clone(),
                     vbios_version: info.vbios_version.clone(),
-                    capabilities: card.capabilities.value.as_ref().map(|_| ()).map_err(|f| f.describe()),
+                    capabilities: first
+                        .capabilities(card)
+                        .value
+                        .as_ref()
+                        .map(|_| ())
+                        .map_err(|f| f.describe()),
                     reads: Vec::new(),
                 });
             }
