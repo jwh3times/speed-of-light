@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.4] - 2026-12-21
+
+### Added
+
+- Open `site/index.html` from disk to find the latest Windows release, check the ZIP's
+  SHA-256 and follow the installation steps. The page works without JavaScript and follows
+  your system's light or dark setting.
+
 ## [0.24.3] - 2026-12-21
 
 ### Changed
