@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.3] - 2026-12-21
+
+### Changed
+
+- build(deps): bump `tracing-appender` from `0.2.5` to `0.2.6` in the cargo-minor-and-patch group (#189)
+
 ## [0.24.2] - 2026-12-21
 
 ### Fixed
