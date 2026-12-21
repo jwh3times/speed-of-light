@@ -66,6 +66,8 @@ test("rejects a missing or wider content security policy", (t) => {
 });
 
 test("checks nested resources, including image candidates and embedded styles", (t) => {
+  rejects(t, { "main.css": 'p{background:image-set("lost.png" 1x, "main.css" 2x)}' }, /main\.css.*lost.png/);
+  rejects(t, { "main.css": 'p{background:image-set("main.css" 1x, "missing.png" 2x)}' }, /main\.css.*missing.png/);
   rejects(t, { "index.html": page + '<p style="background:url(//bad.example/p)">' }, /index\.html.*external/);
   rejects(t, { "picture.svg": '<svg><image href="https://example.com/a"/></svg>' }, /picture\.svg.*external/);
   rejects(t, { "index.html": page + '<img srcset="main.css 1x, missing.png 2x">' }, /index\.html.*missing.png/);
@@ -90,6 +92,9 @@ test("resolves CSS, fragment and manifest references relative to their source", 
 });
 
 test("allows GitHub navigation and only the Cloudflare beacon as an external script", (t) => {
+  const description = '<meta name="description" content="refresh">';
+  const result = check(t, { "index.html": page.replace("</head>", description + "</head>") });
+  assert.equal(result.status, 0, result.stderr);
   for (const tag of [
     "<a href='https://github.com.example.org'>Source</a>",
     "<img src=//cdn.example.org/image.jpg>",
@@ -97,6 +102,7 @@ test("allows GitHub navigation and only the Cloudflare beacon as an external scr
     '<script src="https://static.cloudflareinsights.com/other.js"></script>',
     '<link href="https://fonts.example.org/font.css" rel="stylesheet">',
     '<meta property="og:image" content="https://example.org/card.jpg">',
+    '<meta http-equiv="refresh" content="0;url=https://example.org/">',
   ]) {
     rejects(t, { "index.html": page.replace("</head>", tag + "</head>") }, /index\.html.*external/);
   }

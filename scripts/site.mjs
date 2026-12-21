@@ -31,6 +31,12 @@ function checkRef(root, file, ref, kind) {
 }
 
 function checkCss(root, file, css) {
+  // image-set() also accepts quoted paths without url().
+  for (const [, candidates] of css.matchAll(/image-set\(([^;}]+)/gi)) {
+    for (const [, ref] of candidates.matchAll(/(?:^|,)\s*["']([^"']+)["']/g)) {
+      checkRef(root, file, ref);
+    }
+  }
   for (const [, ref] of css.matchAll(/(?:url\(\s*|@import\s*(?=["']))["']?([^"')]+)["']?/gi)) {
     checkRef(root, file, ref.trim());
   }
@@ -47,6 +53,9 @@ function checkMarkup(root, file, text) {
     const attributes = /\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
     for (const [, key, double, single, bare] of attrs.matchAll(attributes)) {
       const value = (double ?? single ?? bare).trim();
+      if (tag === "meta" && /^http-equiv$/i.test(key) && /^refresh$/i.test(value)) {
+        throw new Error(`${file}: refresh redirects can navigate to external URLs and are not allowed`);
+      }
       if (/^(?:srcset|imagesrcset)$/i.test(key)) {
         for (const candidate of value.split(",")) checkRef(root, file, candidate.trim().split(/\s/)[0]);
       } else if (/^(?:href|src|poster|action|formaction|data|xlink:href)$/i.test(key) ||
