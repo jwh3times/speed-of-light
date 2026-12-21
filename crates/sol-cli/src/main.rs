@@ -63,6 +63,11 @@ enum Command {
         ignore_conflicts: bool,
         #[arg(long, value_name = "N")]
         simulate: Option<u32>,
+        /// Also record every call the selftest makes, redacted, to this new file for a hardware
+        /// report. Needs --write: recording never changes a setting itself. Existing files are
+        /// never replaced.
+        #[arg(long, value_name = "PATH")]
+        record: Option<std::path::PathBuf>,
     },
     /// Profile utilities.
     Profile {
@@ -249,8 +254,8 @@ async fn main() -> Result<()> {
         Command::Doctor { simulate, out } => return direct::doctor(simulate, out),
         Command::Record(options) => return record::run(options),
         Command::Recording { command } => return recording::run(command),
-        Command::Selftest { device, write, ignore_conflicts, simulate } => {
-            return selftest::selftest(simulate, device, write, ignore_conflicts, json);
+        Command::Selftest { device, write, ignore_conflicts, simulate, record } => {
+            return selftest::selftest(simulate, device, write, ignore_conflicts, record, json);
         }
         Command::Profile { command: ProfileCommand::Check { file } } => {
             let p = read_profile(&file)?;

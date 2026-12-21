@@ -12,6 +12,7 @@ use std::{fmt, ops::RangeInclusive, time::Duration};
 mod check;
 mod recover;
 mod script;
+mod selftest;
 mod sequence;
 mod summary;
 
@@ -19,6 +20,10 @@ use check::*;
 pub use recover::{Recovered, Rest};
 pub use script::BackendScript;
 use script::*;
+pub use selftest::{
+    Full, SELFTEST_CALLS, SelftestEnd, SelftestRecorder, SelftestRecording, SelftestSummary, WriteSummary,
+    is_selftest,
+};
 pub use sequence::Link;
 pub use sequence::Sequence;
 use summary::*;
@@ -169,6 +174,13 @@ impl Recording {
                 ));
             }
             Ok(_) => {}
+        }
+        if selftest::is_selftest(bytes) {
+            return refuse(
+                "this is a selftest recording, which `sol selftest --record` writes: check it on its own, not \
+                 as a timed recording"
+                    .into(),
+            );
         }
         if !sealed {
             return refuse(

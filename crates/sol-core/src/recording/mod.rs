@@ -10,8 +10,10 @@ mod timed;
 mod v1;
 
 pub use file::{
-    BackendScript, BackendSummary, Context, GpuSummary, Invalid, Link, Origin, Polls, ReadSummary, Recording,
-    Recovered, Rest, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence, SlowCall, Stop, Summarizer, Summary,
+    BackendScript, BackendSummary, Context, Full, GpuSummary, Invalid, Link, Origin, Polls, ReadSummary,
+    Recording, Recovered, Rest, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, SELFTEST_CALLS, SelftestEnd,
+    SelftestRecorder, SelftestRecording, SelftestSummary, Sequence, SlowCall, Stop, Summarizer, Summary,
+    WriteSummary, is_selftest,
 };
 pub use id::RecordingId;
 pub use timed::{Due, Retention, TimedCapture};

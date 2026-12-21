@@ -345,8 +345,17 @@ Hardware reports are the most valuable contribution, and they don't need any cod
    already run near 60 %), verifies it, and restores the original. Ctrl+C stops it early, once
    the test under way has put its setting back; closing the window instead could leave a test
    setting applied. Only a finished run prints the compatibility-matrix entries.
+   Add `--record selftest.json` to also save every call the selftest makes to the GPU: each
+   change and its exact value, each read-back, what the driver returned and how long it took.
+   That shows a maintainer whether the driver refused a change or accepted one it didn't
+   apply. Recording needs `--write` and changes nothing itself; it's redacted like
+   `sol record`'s files, and `sol recording inspect selftest.json` shows what it holds before
+   you share it. The file must be new: the selftest stops before its first change if it isn't.
+   The report on screen is the same with or without it. If the recording can't be saved, the
+   selftest still puts every setting back and says why on stderr, and exits 3 when that's the
+   only problem.
 4. [Open a hardware report](https://github.com/jwh3times/speed-of-light/issues/new?template=hardware-report.yml)
-   with both outputs.
+   with both outputs, and the selftest's recording if you made one.
 
 ## How it's built
 
