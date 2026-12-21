@@ -61,9 +61,10 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   anything reads it, tested in `tests/recording_validation.rs`, and recovers the complete samples
   of a segment capture didn't finish (`Recording::recover`), tested in `tests/recovery.rs`,
   `recording::Sequence`, rotated segments checked as one recording (or, with `Sequence::order`
-  and `recording::Summarizer`, a
-  long run of them one segment at a time) and turned into replay scripts, tested in
-  `tests/segments.rs`, `recording::replay`, ordered replay under virtual time, tested in
+  and `recording::Summarizer`, a long run of them one segment at a time) and turned into replay
+  scripts, tested in `tests/segments.rs`, `recording::Extractor`, which keeps a replayable interval
+  from timed segments, tested in `sol-cli/tests/recording.rs`, `recording::replay`, ordered replay
+  under virtual time, tested in
   `tests/replay.rs`, and `recording::SelftestRecorder` and `SelftestRecording`, the calls of one
   authorised selftest (`sol selftest --write --record`) sealed into one file and checked, tested
   in `tests/selftest_recording.rs`). `tests/regressions.rs` replays the committed recordings in
@@ -82,7 +83,7 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   folder, for `install` and `set-startup-profile`), `registration` (the service's registration
   as data), `trust` (the state folder's ACL), `backends` (open all vendors) and `conflicts`.
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `record` /
-  `recording` (`inspect`, `validate` and `recover`) / `selftest` (`--record` saves its calls,
+  `recording` (`inspect`, `validate`, `extract` and `recover`) / `selftest` (`--record` saves its calls,
   through `selftest::test_and_record`).
 - `crates/sol-gui`: the tray client (Tauri, Windows-only for now). The `GuiCore` (`core`,
   `view`, `connection`, the tuning panel's `tuning`, `results` and `store`, the fan-curve

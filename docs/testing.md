@@ -196,6 +196,12 @@ anything is captured. A capture of small segments under a 1 MiB budget deletes s
 no more than the budget, and the segments it kept validate with their missing start reported as
 discarded by rolling retention, which `inspect` reports too.
 
+The same suite runs `sol recording extract` on one segment and across two supplied in reverse
+order. It checks the selected samples, redaction and source checksum, then validates, inspects
+and replays the fixture to full consumption at the original times. It covers capabilities
+read again after GPU loss, discovery at the same instant as the first poll, invalid and empty
+intervals, duplicate or damaged inputs and refusal to replace an existing file.
+
 ### Selftest recordings
 
 `cargo test --locked -p sol-core --test selftest_recording` feeds a `SelftestRecorder` the calls

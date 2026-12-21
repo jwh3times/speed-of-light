@@ -262,6 +262,19 @@ then they are read again in order to be summarised, and a file that changed betw
 refused. The single-GPU `Snapshot` reader only accepts the single
 observation format above.
 
+`sol recording extract` uses the same checks and passes the ordered segments to
+`recording::Extractor` one at a time. It keeps whole polls whose first call starts at or after
+`--from` and before `--to` on the original clock. Replay treats discovery and the latest
+capabilities available for each sampled GPU before the interval as optional context, even when
+the clock gives discovery and the first poll the same start time.
+
+The fixture keeps the source recording ID, GPU pseudonyms and the last supplied segment's stop
+reason and retention counts. Its checksum covers the selection, including the elapsed bounds
+and the checksum of the last supplied segment. The CLI validates the result as one segment
+before publishing it to a new file. A selection must contain a poll and stands alone.
+`inspect` and `validate` show its interval and source segment numbers. `Summary::whole` is
+always false for a selection.
+
 `Recording::recover` turns a partial file back into a segment. `TimedCapture::write_segment`
 flushes after the header and after each sample, so a partial file is the header, then complete
 samples, the last perhaps cut short. Recovery treats it as untrusted too: it refuses a file over
