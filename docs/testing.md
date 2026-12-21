@@ -31,7 +31,12 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   staging a startup profile in a temporary state folder (a good file stored where only
   administrators can change it, a missing or invalid one changing nothing, clearing).
 - `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
-  unserved pipe name), and that its text output through a pipe is UTF-8. Unit tests in
+  unserved pipe name), that its text output through a pipe is UTF-8, and `sol selftest` on a
+  simulated GPU: refused without `--write`, and a finished run's report and matrix entries, in
+  text and `--json` (`tests/selftest.rs`). Unit tests in `selftest/tests.rs` run the selftest's
+  steps on simulated GPUs for the [Selftest](safety.md#selftest) invariants: a cancel waiting for
+  the step under way to restore, an observer that fails or panics changing no result, and what a
+  cancelled, failed or unreadable run reports and exits with. Unit tests in
   `format.rs` pin the text `sol status` prints for the startup profile, what the next start
   applies once that changed, and the policy caps; unit tests in `main.rs` pin what it says when
   it refuses an impostor or couldn't check who serves the pipe, neither of them "can't reach the
@@ -489,6 +494,11 @@ you can get access to, on every new driver.
 points of 60 %). It reads each one back, restores the original values, and confirms the restore.
 It prints ready-to-paste `compat/matrix.toml` entries. This is how the matrix grows. See
 [compat-matrix.md](compat-matrix.md).
+
+Ctrl+C or Ctrl+Break stops it after the step under way has restored its control. A cancelled run
+prints the steps that ran and how many didn't, prints no matrix entries, and exits 130 (2 when a
+step failed or the settings aren't known to be back). Closing the console instead can leave a test
+setting applied ([Safety](safety.md#known-gaps)).
 
 ## Layer 5: community hardware reports
 

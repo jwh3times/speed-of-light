@@ -1,6 +1,6 @@
 //! Timed read-only capture into numbered segments. Publish each segment only once its last
 //! complete sample is on disk, and keep to a storage budget by discarding the oldest.
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use sol_core::{
     recording::{Due, Retention, SEGMENT_LIMIT as LIMIT, Stop, TimedCapture},
     sim::SimBackend,
@@ -214,27 +214,7 @@ fn taken_segment(first: &Path) -> io::Result<Option<PathBuf>> {
 /// Send on `stop` at Ctrl+C or Ctrl+Break, which no longer end the process. A second one ends
 /// it at once, so a capture stuck in a driver call can still be stopped.
 fn listen_for_stop(stop: Sender<()>) -> Result<()> {
-    #[cfg(windows)]
-    {
-        use tokio::signal::windows::{ctrl_break, ctrl_c};
-        // Each listener is registered once made, before capture starts.
-        let (mut c, mut b) =
-            (ctrl_c().context("listening for Ctrl+C")?, ctrl_break().context("listening for Ctrl+Break")?);
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = c.recv() => {}
-                    _ = b.recv() => {}
-                }
-                if !asked(&stop) {
-                    break;
-                }
-            }
-        });
-    }
-    #[cfg(not(windows))]
-    tokio::spawn(async move { while tokio::signal::ctrl_c().await.is_ok() && asked(&stop) {} });
-    Ok(())
+    crate::signals::on_stop_keys(move || asked(&stop))
 }
 
 /// Ask capture to stop, the first time; the second time, stop at once. Says whether capture is

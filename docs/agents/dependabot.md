@@ -82,9 +82,10 @@ and in the scheduled review. These facts apply to this repository only.
   (sha2, the digest of discovery a segment's link holds),
   `crates/sol-cli/src/main.rs` and `crates/sol-service/src/cli.rs` (clap),
   `crates/sol-cli/src/main.rs` and `crates/sol-service/src/main.rs` and `host.rs` (tokio),
-  `crates/sol-cli/src/record.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture;
-  tempfile's `TempPath::persist_noclobber` publishes a segment, and `disable_cleanup` keeps one
-  that can't be published) and `crates/sol-cli/src/recording.rs` (tempfile, a recovered segment).
+  `crates/sol-cli/src/signals.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture,
+  and stop a selftest after the step under way), `crates/sol-cli/src/record.rs` (tempfile's
+  `TempPath::persist_noclobber` publishes a segment, and `disable_cleanup` keeps one that can't be
+  published) and `crates/sol-cli/src/recording.rs` (tempfile, a recovered segment).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the
