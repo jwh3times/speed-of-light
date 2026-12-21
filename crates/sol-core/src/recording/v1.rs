@@ -1,8 +1,9 @@
 //! Schema 1. Keep domain aggregates and free-form driver messages off the wire.
+use super::replay::Operation;
 use crate::{
-    BackendError, Capabilities, Celsius, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading, Mhz,
-    MhzOffset, Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry, TuningState,
-    Vendor,
+    BackendError, Capabilities, Celsius, ClockDomain, DeviceError, DeviceId, DeviceInfo, FanCaps, FanReading,
+    Mhz, MhzOffset, Milliwatts, OffsetCaps, Percent, PerfLimiter, PowerLimitCaps, Rpm, Telemetry,
+    TuningState, Vendor,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -194,6 +195,129 @@ impl RuntimeFailure {
     }
 }
 
+/// A recording of one authorised selftest, as `sol selftest --record` writes it: every call the
+/// selftest made to its one GPU, in order. The writer and the reader both seal it through
+/// [`Selftest::checksum`].
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Selftest {
+    pub recording_schema: u32,
+    pub kind: Kind,
+    pub recording_id: String,
+    pub backend: String,
+    pub gpu: Info,
+    pub operations: Vec<Observation<Call>>,
+    pub stop: SelftestStop,
+    pub sha256: String,
+}
+
+/// The fields of a selftest recording that its checksum covers: all but `sha256`.
+#[derive(Serialize)]
+struct Unsealed<'a> {
+    recording_schema: u32,
+    kind: Kind,
+    recording_id: &'a str,
+    backend: &'a str,
+    gpu: &'a Info,
+    operations: &'a [Observation<Call>],
+    stop: SelftestStop,
+}
+
+impl Selftest {
+    /// The SHA-256 of the recording's compact JSON without its `sha256` field.
+    pub fn checksum(&self) -> serde_json::Result<String> {
+        // Every field but the checksum itself, named so a field added later can't go unsealed.
+        let Self { recording_schema, kind, recording_id, backend, gpu, operations, stop, sha256: _ } = self;
+        let unsealed = Unsealed {
+            recording_schema: *recording_schema,
+            kind: *kind,
+            recording_id,
+            backend,
+            gpu,
+            operations,
+            stop: *stop,
+        };
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &unsealed)?;
+        Ok(format!("{:x}", hash.finalize()))
+    }
+}
+
+/// What a recording holds, where it isn't a timed recording's segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    Selftest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SelftestStop {
+    /// The selftest ran every step it planned.
+    Complete,
+    /// The selftest was cancelled, as by Ctrl+C, after the step under way.
+    Interrupted,
+    /// The recording reached its cap of calls, so the selftest's later calls aren't in it.
+    SizeLimit,
+    /// The selftest stopped before its first step, because reading the GPU failed.
+    Aborted,
+}
+
+/// One call to the GPU, with its exact arguments and what the driver returned.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "call", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Call {
+    Capabilities { result: Result<Limits, Failure> },
+    Telemetry { result: Result<Sample, Failure> },
+    TuningState { result: Result<Settings, Failure> },
+    FanTargets { result: Result<Vec<Option<Percent>>, Failure> },
+    SetPowerLimit { limit: Milliwatts, result: Result<(), Failure> },
+    SetClockOffset { domain: ClockDomain, offset: MhzOffset, result: Result<(), Failure> },
+    SetFanDuty { duty: Percent, result: Result<(), Failure> },
+    SetFansAuto { result: Result<(), Failure> },
+}
+
+impl From<&Operation> for Call {
+    fn from(operation: &Operation) -> Self {
+        fn wire<T: Clone, W: From<T>>(r: &crate::DeviceResult<T>) -> Result<W, Failure> {
+            r.clone().map(Into::into).map_err(Into::into)
+        }
+        let done = |r: &crate::DeviceResult<()>| r.clone().map_err(Failure::from);
+        match operation {
+            Operation::Capabilities(r) => Self::Capabilities { result: wire(r) },
+            Operation::Telemetry(r) => Self::Telemetry { result: wire(r) },
+            Operation::TuningState(r) => Self::TuningState { result: wire(r) },
+            Operation::FanTargets(r) => Self::FanTargets { result: r.clone().map_err(Into::into) },
+            Operation::SetPowerLimit(limit, r) => Self::SetPowerLimit { limit: *limit, result: done(r) },
+            Operation::SetClockOffset(domain, offset, r) => {
+                Self::SetClockOffset { domain: *domain, offset: *offset, result: done(r) }
+            }
+            Operation::SetFanDuty(duty, r) => Self::SetFanDuty { duty: *duty, result: done(r) },
+            Operation::SetFansAuto(r) => Self::SetFansAuto { result: done(r) },
+        }
+    }
+}
+
+impl From<Call> for Operation {
+    fn from(call: Call) -> Self {
+        fn domain<W, T: From<W>>(r: Result<W, Failure>) -> crate::DeviceResult<T> {
+            r.map(Into::into).map_err(Into::into)
+        }
+        match call {
+            Call::Capabilities { result } => Self::Capabilities(domain(result)),
+            Call::Telemetry { result } => Self::Telemetry(domain(result)),
+            Call::TuningState { result } => Self::TuningState(domain(result)),
+            Call::FanTargets { result } => Self::FanTargets(result.map_err(Into::into)),
+            Call::SetPowerLimit { limit, result } => Self::SetPowerLimit(limit, result.map_err(Into::into)),
+            Call::SetClockOffset { domain: d, offset, result } => {
+                Self::SetClockOffset(d, offset, result.map_err(Into::into))
+            }
+            Call::SetFanDuty { duty, result } => Self::SetFanDuty(duty, result.map_err(Into::into)),
+            Call::SetFansAuto { result } => Self::SetFansAuto(result.map_err(Into::into)),
+        }
+    }
+}
+
 /// The SHA-256 of a segment's compact JSON without its `sha256` field. The writer feeds it as
 /// it streams; the reader feeds it the parsed document.
 pub(super) struct Checksum {
@@ -230,7 +354,7 @@ impl Checksum {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Observation<T> {
     pub start_ns: u64,

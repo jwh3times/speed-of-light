@@ -12,6 +12,7 @@ use std::{fmt, ops::RangeInclusive, time::Duration};
 mod check;
 mod recover;
 mod script;
+mod selftest;
 mod sequence;
 mod summary;
 
@@ -19,6 +20,10 @@ use check::*;
 pub use recover::{Recovered, Rest};
 pub use script::BackendScript;
 use script::*;
+pub use selftest::{
+    Full, SELFTEST_CALLS, SelftestEnd, SelftestRecorder, SelftestRecording, SelftestStop, SelftestSummary,
+    WriteSummary, is_selftest,
+};
 pub use sequence::Link;
 pub use sequence::Sequence;
 use summary::*;
@@ -47,6 +52,11 @@ fn all_problems(doc: &v1::Timed) -> Vec<String> {
     check_references(doc, &mut problems);
     check_timings(doc, &mut problems);
     check_privacy(doc, &mut problems);
+    capped(problems)
+}
+
+/// `problems`, past [`MOST_PROBLEMS`] counted rather than listed.
+fn capped(mut problems: Vec<String>) -> Vec<String> {
     if problems.len() > MOST_PROBLEMS {
         let more = problems.len() - MOST_PROBLEMS;
         problems.truncate(MOST_PROBLEMS);
@@ -169,6 +179,13 @@ impl Recording {
                 ));
             }
             Ok(_) => {}
+        }
+        if selftest::is_selftest(bytes) {
+            return refuse(
+                "this is a selftest recording, which `sol selftest --record` writes: check it on its own, not \
+                 as a timed recording"
+                    .into(),
+            );
         }
         if !sealed {
             return refuse(

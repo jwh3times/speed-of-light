@@ -1,8 +1,9 @@
 //! `sol recording`: check a recording before sharing it, or before trusting one.
 use anyhow::{Context as _, Result, anyhow, ensure};
 use sol_core::recording::{
-    Context, Origin, ReadSummary, Recording, Rest, Retention, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, Sequence,
-    Stop, Summarizer, Summary,
+    Context, Origin, ReadSummary, Recording, Rest, Retention, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB,
+    SELFTEST_CALLS, SelftestRecording, SelftestStop, SelftestSummary, Sequence, Stop, Summarizer, Summary,
+    is_selftest,
 };
 use std::{
     fmt::Write,
@@ -48,9 +49,25 @@ pub enum Command {
 pub fn run(command: Command) -> Result<()> {
     match command {
         Command::Inspect { files } => {
+            if let Some(s) = selftest(&files)? {
+                print!("{}", inspect_selftest(&s));
+                return Ok(());
+            }
             print!("{}", inspect(&summary(&files)?));
         }
         Command::Validate { files } => {
+            if let Some(s) = selftest(&files)? {
+                println!(
+                    "{}: valid selftest recording {}, schema {}, {} calls, {}.",
+                    files[0].display(),
+                    s.recording_id,
+                    s.schema,
+                    s.calls,
+                    selftest_stop(s.stop)
+                );
+                println!("{INTEGRITY}");
+                return Ok(());
+            }
             let s = summary(&files)?;
             let name = match files.as_slice() {
                 [file] => file.display().to_string(),
@@ -272,6 +289,87 @@ fn stop(stop: Stop) -> String {
                             complete samples it had written; what came after them is lost"
             .into(),
     }
+}
+
+/// The summary of `files` when they are one selftest recording, which stands alone. A selftest
+/// recording among several files is refused when they're read as segments.
+fn selftest(files: &[PathBuf]) -> Result<Option<SelftestSummary>> {
+    let [path] = files else { return Ok(None) };
+    let bytes = read_bytes(path)?;
+    if !is_selftest(&bytes) {
+        return Ok(None);
+    }
+    let recording = SelftestRecording::from_json(&bytes).map_err(|invalid| {
+        listing(&format!("{} isn't a valid selftest recording:", path.display()), &invalid.problems)
+    })?;
+    Ok(Some(recording.summary()))
+}
+
+fn selftest_stop(stop: SelftestStop) -> String {
+    match stop {
+        SelftestStop::Complete => "complete".into(),
+        SelftestStop::Interrupted => {
+            "interrupted: the selftest was cancelled, as by Ctrl+C, once the step under way was put back"
+                .into()
+        }
+        SelftestStop::SizeLimit => format!(
+            "stopped short: it holds its most, {SELFTEST_CALLS} calls, so the selftest's later calls aren't in it"
+        ),
+        SelftestStop::Aborted => "aborted: the selftest stopped before its first step, because reading the \
+                                  GPU failed; it changed nothing, and the failed read is its last call"
+            .into(),
+    }
+}
+
+fn inspect_selftest(s: &SelftestSummary) -> String {
+    let mut out = String::new();
+    let origin = match s.origin {
+        Origin::Simulated => "simulated GPUs",
+        Origin::Hardware => "hardware",
+    };
+    let unknown = |v: &Option<String>| v.clone().unwrap_or_else(|| "unknown".into());
+    // Writing to a String can't fail.
+    let _ = writeln!(
+        out,
+        "Selftest recording {}: schema {}, {origin}, {}",
+        s.recording_id,
+        s.schema,
+        selftest_stop(s.stop)
+    );
+    let _ = writeln!(out, "GPU: {} (backend {}, vendor {})", s.name, s.backend, s.vendor);
+    let _ = writeln!(
+        out,
+        "  architecture {}, driver {}, VBIOS {}",
+        unknown(&s.architecture),
+        unknown(&s.driver_version),
+        unknown(&s.vbios_version)
+    );
+    let _ = writeln!(out, "Calls: {} over {}", s.calls, duration(s.span));
+    out.push_str("Changes:\n");
+    if s.writes.is_empty() {
+        out.push_str("  none\n");
+    }
+    for w in &s.writes {
+        let outcome = match w.outcome {
+            Ok(()) => "accepted".to_owned(),
+            Err(why) => format!("refused ({why})"),
+        };
+        let _ = writeln!(out, "  {}: {outcome}, {}", w.call, duration(w.took));
+    }
+    if s.failed_reads.is_empty() {
+        out.push_str("Failed reads: none\n");
+    } else {
+        out.push_str("Failed reads:\n");
+        for (call, why) in &s.failed_reads {
+            let _ = writeln!(out, "  {call}: {why}");
+        }
+    }
+    out.push_str(
+        "A change the driver accepted can still not take: the read-back after it, in the selftest's \
+         report, says whether it did.\n",
+    );
+    let _ = writeln!(out, "{INTEGRITY}");
+    out
 }
 
 fn duration(d: Duration) -> String {

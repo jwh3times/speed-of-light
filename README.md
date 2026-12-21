@@ -125,6 +125,12 @@ shows the file is intact, not who made it. Recordings made with v0.15 or v0.16 h
 those made with v0.17 aren't split into segments, and those made with v0.18 can't hold a search
 for a lost GPU. All of them are refused, so record them again.
 
+`inspect` and `validate` also read the recording `sol selftest --write --record` makes (see
+[Help verify your GPU](#help-verify-your-gpu)), one file on its own, never as a segment.
+`inspect` shows the GPU, how many calls the selftest made, each change with whether the driver
+accepted it, the reads that failed, and how the selftest ended: complete, interrupted, stopped
+at the recording's 1,000-call limit, or aborted because the GPU couldn't be read.
+
 A long recording rotates into numbered segments of at most 32 MiB beside the file you named:
 `readings.json`, then `readings.2.json`, `readings.3.json` and so on. Every segment carries the
 recording's identifier and its number, and each one after the first carries the checksum of the
@@ -345,8 +351,19 @@ Hardware reports are the most valuable contribution, and they don't need any cod
    already run near 60 %), verifies it, and restores the original. Ctrl+C stops it early, once
    the test under way has put its setting back; closing the window instead could leave a test
    setting applied. Only a finished run prints the compatibility-matrix entries.
+   Add `--record selftest.json` to also save every call the selftest makes to the GPU: each
+   change and its exact value, each read-back, what the driver returned and how long it took.
+   That shows a maintainer whether the driver refused a change or accepted one it didn't
+   apply. Recording needs `--write` and changes nothing itself; it's redacted like
+   `sol record`'s files, and `sol recording inspect selftest.json` shows what it holds before
+   you share it. The file must be new: the selftest stops before its first change if it isn't.
+   The report on screen is the same with or without it. The recording is saved however the
+   selftest ends, even when it stops at once because the driver refused to be read. If the
+   recording can't be saved, the selftest still puts every setting back and says why on stderr,
+   and exits 3 when no test or restore failed; a file that couldn't take the recording's name is
+   kept beside it, under the name stderr gives.
 4. [Open a hardware report](https://github.com/jwh3times/speed-of-light/issues/new?template=hardware-report.yml)
-   with both outputs.
+   with both outputs, and the selftest's recording if you made one.
 
 ## How it's built
 

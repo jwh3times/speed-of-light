@@ -277,6 +277,38 @@ retention, the stop `recovered` and its own checksum. Nothing may follow a `reco
 recovered one to a new file through a temporary file in its folder without replacing anything,
 leaves the partial file untouched, and says what was left out.
 
+## Selftest recordings
+
+`sol selftest --write --record <path>` records every call the selftest makes to the GPU under
+test: each read, each change with its exact arguments, what the driver returned and how long it
+took, and each restore. The selftest's calls pass through `selftest::Observed` in `sol-cli`,
+which hands each one to a `recording::SelftestRecorder` in `sol-core`. When it starts, the
+recorder redacts the GPU's details as `sol record` does; it drops driver messages from each call
+as it arrives, and holds the calls in memory, at most `SELFTEST_CALLS` (1,000) of them, many
+times what a selftest makes. Recording observes the calls and makes none: a full recorder records
+no more, and the calls go ahead regardless.
+
+The selftest reserves its destination before its first change: the name must be new, and a
+temporary `.sol-selftest-*` file beside it holds the place. When the selftest ends, finished,
+cancelled, or stopped before its first step by a read that failed, `SelftestRecorder::finish`
+seals the calls into one pretty-printed schema-1 document, `"kind": "selftest"` (the `v1`
+`Selftest` type), with the GPU, the `operations`, a `stop` of `complete`, `interrupted`,
+`size_limit` or `aborted`, and a `sha256` over the rest, as a segment's is. The CLI writes it to
+the temporary file, syncs it and names it without replacing anything; a file that took the name
+meanwhile leaves the recording under its temporary name, which stderr gives. It is written once,
+not flushed as it goes, so a crash of `sol` loses it and can leave the empty temporary file
+([ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md#selftest-recordings)). A
+recording that can't be saved changes nothing the selftest does or reports: every restore still
+runs, the reason goes to stderr, and `sol selftest` exits 3, unless a step failed or the settings
+aren't known to be back (2); 3 outranks a cancel (130).
+
+`recording::SelftestRecording::from_json` checks a selftest recording as untrusted, with the same
+size limit, checksum, redaction and timing checks as a segment, plus the call cap, and
+`SelftestRecording::script` replays it as one GPU found at once followed by every recorded call.
+`recording::is_selftest` tells the two kinds apart: `sol recording inspect` and `validate` read a
+single selftest recording through it, and `Recording::from_json`, the timed reader, refuses one,
+so a selftest recording is never taken for a segment.
+
 ## Why Rust
 
 - The service runs elevated and parses input from other processes. Memory safety matters there.

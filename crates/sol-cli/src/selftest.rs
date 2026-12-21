@@ -7,18 +7,21 @@
 //! step or changing what it found.
 
 use crate::signals;
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 use serde::Serialize;
 use sol_core::backend::{DeviceResult, GpuDevice};
 use sol_core::compat::Feature;
 use sol_core::device::{Capabilities, ClockDomain, DeviceInfo, Telemetry, TuningState, Vendor};
 use sol_core::recording::replay::Operation;
+use sol_core::recording::{SelftestEnd, SelftestRecorder};
 use sol_core::tuner::{self, Action, Outcome};
 use sol_core::units::{MhzOffset, Milliwatts, Percent};
 use sol_service::backends;
 use sol_service::conflicts::{self, Conflict};
 use std::cell::RefCell;
+use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -105,6 +108,11 @@ pub struct Run {
 impl Run {
     pub fn cancelled(&self) -> bool {
         self.not_run > 0
+    }
+
+    /// How the selftest ended, as its recording says.
+    pub fn end(&self) -> SelftestEnd {
+        if self.cancelled() { SelftestEnd::Cancelled } else { SelftestEnd::Finished }
     }
 
     /// Whether the settings are back where they started: `None` when they couldn't be read.
@@ -294,19 +302,156 @@ impl GpuDevice for Observed<'_> {
 /// running.
 const FAILED: i32 = 2;
 const CANCELLED: i32 = 130;
+/// The selftest passed, or was cancelled, but its recording couldn't be saved.
+const NOT_RECORDED: i32 = 3;
+
+/// The selftest of one GPU, as `sol selftest` runs it: read what it can do and where it stands,
+/// plan the steps, and run them.
+pub fn test_gpu(dev: &mut Observed<'_>, settle: Duration, cancelled: &dyn Fn() -> bool) -> DeviceResult<Run> {
+    let caps = dev.capabilities()?;
+    let before = dev.tuning_state()?;
+    let steps = plan(dev, &caps, &before);
+    Ok(run_steps(dev, before, steps, settle, cancelled))
+}
+
+/// The recorder observes each call the selftest makes. Once it holds its most, it records no
+/// more and keeps that to itself: the calls go ahead regardless, and the selftest's own report
+/// is the same. [`Recorded`] says the recording stopped short, apart from it.
+impl Observer for SelftestRecorder {
+    fn observe(&mut self, operation: &Operation, started: Instant, took: Duration) -> Result<(), String> {
+        let _full = self.record(operation, started, took);
+        Ok(())
+    }
+}
+
+/// Where a finished recording is saved.
+pub trait Store {
+    fn save(self: Box<Self>, bytes: &[u8]) -> Result<()>;
+}
+
+/// A recording's file: checked to be new and reserved before the selftest's first change, and
+/// written when the selftest ends, without ever replacing a file.
+#[derive(Debug)]
+pub struct Destination {
+    path: PathBuf,
+    file: tempfile::NamedTempFile,
+}
+
+impl Destination {
+    pub fn reserve(path: &Path) -> Result<Self> {
+        let exists = path.try_exists().with_context(|| format!("checking {}", path.display()))?;
+        ensure!(
+            !exists,
+            "{} already exists: record to a new file, so no recording is replaced",
+            path.display()
+        );
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        let file = tempfile::Builder::new()
+            .prefix(".sol-selftest-")
+            .tempfile_in(dir)
+            .with_context(|| format!("can't write the recording in {}", dir.display()))?;
+        Ok(Self { path: path.to_owned(), file })
+    }
+}
+
+impl Store for Destination {
+    fn save(self: Box<Self>, bytes: &[u8]) -> Result<()> {
+        let Self { path, mut file } = *self;
+        let writing = || format!("writing {}", path.display());
+        file.write_all(bytes).with_context(writing)?;
+        file.as_file().sync_all().with_context(writing)?;
+        // Named without replacing anything. A recording whose name was taken while the selftest
+        // ran is whole, and may be all there is of a real GPU's test: it's kept, never deleted.
+        let Err(taken) = file.persist_noclobber(&path) else { return Ok(()) };
+        let why = anyhow::Error::new(taken.error);
+        Err(match taken.file.keep() {
+            Ok((_, kept)) => why.context(format!(
+                "{} can't be written, so the recording is kept as {}: rename it to keep it",
+                path.display(),
+                kept.display()
+            )),
+            Err(_) => why.context(writing()),
+        })
+    }
+}
+
+/// What was saved of a selftest's recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recorded {
+    /// How many calls it holds.
+    pub calls: usize,
+    /// It reached its most, so the selftest's later calls aren't in it.
+    pub stopped_short: bool,
+}
+
+/// Seal `recorder`'s recording of a selftest that ended as `end`, and save it.
+pub fn save(recorder: SelftestRecorder, end: SelftestEnd, store: Box<dyn Store>) -> Result<Recorded> {
+    let recorded = Recorded { calls: recorder.calls(), stopped_short: recorder.is_full() };
+    let bytes = recorder.finish(end).context("sealing the recording")?;
+    store.save(&bytes)?;
+    Ok(recorded)
+}
+
+/// The selftest of `gpu`, recorded into `store` when there is one. The recording is saved
+/// however the selftest ends: finished, cancelled, or stopped before its first step by a read
+/// that failed, whose error is in the recording too. Its fate is returned beside the selftest's,
+/// and never changes it.
+pub fn test_and_record(
+    gpu: &mut dyn GpuDevice,
+    store: Option<Box<dyn Store>>,
+    settle: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> (DeviceResult<Run>, Option<Result<Recorded>>) {
+    let Some(store) = store else {
+        return (test_gpu(&mut Observed::new(gpu, &mut Unobserved), settle, cancelled), None);
+    };
+    let mut recorder = SelftestRecorder::new(gpu.info(), Instant::now());
+    let tested = test_gpu(&mut Observed::new(gpu, &mut recorder), settle, cancelled);
+    let end = tested.as_ref().map_or(SelftestEnd::Aborted, Run::end);
+    let saved = save(recorder, end, store);
+    (tested, Some(saved))
+}
+
+/// Say on stderr what became of the recording at `path`, apart from the selftest's report, and
+/// whether it was saved.
+fn tell_recorded(saved: &Result<Recorded>, path: &Path) -> bool {
+    match saved {
+        Ok(Recorded { calls, stopped_short: false }) => {
+            eprintln!("recorded the selftest's {calls} calls to {}", path.display());
+            true
+        }
+        Ok(Recorded { calls, stopped_short: true }) => {
+            eprintln!(
+                "recorded the selftest's first {calls} calls to {}: it holds no more, so the \
+                 selftest's later calls aren't in it",
+                path.display()
+            );
+            true
+        }
+        Err(e) => {
+            eprintln!("the selftest's recording couldn't be saved: {e:#}");
+            false
+        }
+    }
+}
 
 pub fn selftest(
     simulate: Option<u32>,
     device: Option<String>,
     write: bool,
     ignore_conflicts: bool,
+    record: Option<PathBuf>,
     json: bool,
 ) -> Result<()> {
     if !write {
+        let recording = if record.is_some() { " Recording it (--record) doesn't confirm it." } else { "" };
         bail!(
             "selftest changes GPU settings (power limit -10 %, core +15 MHz, memory +50 MHz, fans 60 %, \
              or 75 % when they already run near 60 %) for a few seconds each and restores them. \
-             Re-run with --write to confirm."
+             Re-run with --write to confirm.{recording}"
         );
     }
     if simulate.is_none() {
@@ -336,14 +481,24 @@ pub fn selftest(
         }
     })?;
 
-    let mut observer = Unobserved;
-    let mut dev = Observed::new(opened.devices[idx].as_mut(), &mut observer);
-    let info = dev.info().clone();
-    let caps = dev.capabilities()?;
-    let before = dev.tuning_state()?;
+    // Before the first change: a destination that can't be used stops the selftest here.
+    let destination = record.as_deref().map(Destination::reserve).transpose()?;
+    let gpu = opened.devices[idx].as_mut();
+    let info = gpu.info().clone();
     let settle = if info.vendor == Vendor::Simulated { Duration::ZERO } else { Duration::from_secs(3) };
-    let steps = plan(&dev, &caps, &before);
-    let run = run_steps(&mut dev, before, steps, settle, &|| cancel.load(Ordering::Relaxed));
+    let store = destination.map(|d| Box::new(d) as Box<dyn Store>);
+    let (tested, saved) = test_and_record(gpu, store, settle, &|| cancel.load(Ordering::Relaxed));
+    let told = |saved: &Option<Result<Recorded>>| match (saved, &record) {
+        (Some(saved), Some(path)) => tell_recorded(saved, path),
+        _ => true,
+    };
+    let run = match tested {
+        Ok(run) => run,
+        Err(e) => {
+            told(&saved);
+            return Err(e.into());
+        }
+    };
 
     if json {
         #[derive(Serialize)]
@@ -371,7 +526,9 @@ pub fn selftest(
     } else {
         report(&mut std::io::stdout().lock(), &info, &run)?;
     }
-    if let Some(code) = exit_code(&run) {
+    // The selftest's own output is above, unchanged; what became of its recording goes apart.
+    let recorded = told(&saved);
+    if let Some(code) = exit_code(&run, recorded) {
         std::process::exit(code);
     }
     Ok(())
@@ -389,10 +546,13 @@ fn stop_key_pressed(cancel: &AtomicBool) -> &'static str {
 }
 
 /// How the selftest ends, beyond success: a failure, or settings not known to be back, outranks a
-/// cancel.
-fn exit_code(run: &Run) -> Option<i32> {
+/// recording that couldn't be saved, which outranks a cancel. `recorded` is false only when a
+/// recording was asked for and couldn't be saved.
+fn exit_code(run: &Run, recorded: bool) -> Option<i32> {
     if run.restored() != Some(true) || run.results.iter().any(|r| !r.passed()) {
         Some(FAILED)
+    } else if !recorded {
+        Some(NOT_RECORDED)
     } else if run.cancelled() {
         Some(CANCELLED)
     } else {
