@@ -87,8 +87,20 @@ function checkAssets(root) {
   }
 }
 
+function activeMarkup(source) {
+  const [first, ...comments] = source.split("<!--");
+  const parts = [first];
+  for (const comment of comments) {
+    const end = comment.indexOf("-->");
+    if (end === -1) throw new Error("index.html: unterminated or nested HTML comment");
+    parts.push(comment.slice(end + 3));
+  }
+  // A comment boundary must never turn two fragments into a tag or stamp marker.
+  return parts.join("\n");
+}
+
 function check(root) {
-  const html = readFileSync(path.join(root, "index.html"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  const html = activeMarkup(readFileSync(path.join(root, "index.html"), "utf8"));
   // Pin the policy before any resource can be fetched, including during disk preview.
   const head = html.match(/<head>\s*(?:<meta charset="utf-8">\s*)?(<meta [^>]*>)/i);
   if (head?.[1] !== `<meta http-equiv="Content-Security-Policy" content="${policy}">`) {

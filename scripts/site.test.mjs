@@ -54,6 +54,20 @@ test("names a missing local asset and its referring page", (t) => {
   rejects(t, { "index.html": page.replace("main.css", "missing.css") }, /index\.html.*missing\.css/);
 });
 
+test("ignores HTML comments without joining text across them", (t) => {
+  const html = page.replace("<meta", '<!-- <img src="missing.png"> --><!--\nlatest release\n--><meta');
+  const result = check(t, { "index.html": html });
+  assert.equal(result.status, 0, result.stderr);
+  rejects(t, { "index.html": page.replace("latest release", "lat<!-- note -->est release") },
+    /index\.html.*version placeholder/);
+});
+
+test("rejects unterminated or nested HTML comments", (t) => {
+  for (const comment of ["<!-- unfinished", "<!-- outer <!-- inner --> -->"]) {
+    rejects(t, { "index.html": page + comment }, /index\.html.*HTML comment/);
+  }
+});
+
 test("rejects a missing or wider content security policy", (t) => {
   for (const html of [
     page.replace(/<meta.*>/, ""),
