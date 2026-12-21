@@ -139,9 +139,9 @@ validated and replayed on its own. Give several segments to `inspect` or `valida
 them as one recording: `sol recording validate readings.json readings.2.json readings.3.json`.
 That also checks that they are consecutive segments of the same recording, and refuses a gap or
 a segment from another recording. A single segment, or a run that misses the start or the end,
-is reported as part of a recording, never as the whole run. When `sol record` writes several
-segments, it prints the command that checks them. Name each file: `sol` doesn't expand
-wildcards, and neither do PowerShell and Command Prompt.
+is reported as part of a recording, never as the whole run. When `sol record` ends normally
+or on Ctrl+C with several segments left, it prints the command that checks them. Name each
+file explicitly because `sol`, PowerShell and Command Prompt don't expand wildcards here.
 
 Ctrl+C (or Ctrl+Break) ends a recording early: the segment being written is saved, marked as
 interrupted, and `sol record` prints what it saved. Until a segment is finished, `sol record`
@@ -150,8 +150,8 @@ getting each sample onto the disk before it reads the next. It publishes each se
 own name once it's full, and the last one at the end, and never overwrites an existing file. A
 second Ctrl+C stops it at once, for a capture stuck waiting on the driver, and leaves the segment
 being written as its `.partial` file. So does a crash of `sol` or of Windows, with every sample
-written before it. If the disk fills, it stops with a storage error that names the segments it
-kept and the `.partial` file (one that holds nothing is removed). It refuses to start if any file
+written before it. If the disk fills, the storage error names the first and last completed
+segments still on disk and any nonempty `.partial` file. It refuses to start if any file
 is already named as one of the recording's segments or their `.partial` files, such as one left
 from an earlier run.
 
