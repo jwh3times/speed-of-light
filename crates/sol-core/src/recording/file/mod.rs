@@ -135,6 +135,69 @@ pub enum Origin {
     Hardware,
 }
 
+/// Keep complete polls from checked segments in [`Sequence::order`], on the original timeline.
+/// Like [`Summarizer`], this only needs one input segment at a time.
+#[derive(Debug)]
+pub struct Extractor {
+    seconds: std::ops::Range<u64>,
+    fixture: Option<v1::Timed>,
+    last_segment: u32,
+    sample_bytes: usize,
+}
+
+impl Extractor {
+    pub fn new(seconds: std::ops::Range<u64>) -> Result<Self, Invalid> {
+        check_range(&seconds)?;
+        Ok(Self { seconds, fixture: None, last_segment: 0, sample_bytes: 0 })
+    }
+
+    pub fn add(&mut self, segment: Recording) -> Result<(), Invalid> {
+        let mut doc = segment.0;
+        if doc.selection.is_some() {
+            return Err(Invalid {
+                problems: vec!["extract from the original segments, not a selection".into()],
+            });
+        }
+        doc.samples.retain(|p| selected(p, &self.seconds));
+        for poll in &doc.samples {
+            self.sample_bytes += super::timed::sample_text(poll).map_err(encoding)?.len();
+            if self.sample_bytes > SEGMENT_LIMIT {
+                return Err(Invalid {
+                    problems: vec!["selection exceeds one segment, choose a shorter interval".into()],
+                });
+            }
+        }
+        self.last_segment = doc.segment;
+        if let Some(first) = &mut self.fixture {
+            first.samples.append(&mut doc.samples);
+            first.stop = doc.stop;
+            first.sha256 = doc.sha256;
+        } else {
+            self.fixture = Some(doc);
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<String, Invalid> {
+        let mut doc = self.fixture.ok_or_else(|| Invalid { problems: vec!["no source segments".into()] })?;
+        doc.context = v1::Context::Inherited;
+        doc.selection = Some(v1::Selection {
+            from_seconds: self.seconds.start,
+            to_seconds: self.seconds.end,
+            last_segment: self.last_segment,
+            source_sha256: std::mem::take(&mut doc.sha256),
+        });
+        doc.sha256 = doc.checksum().map_err(encoding)?;
+        let json = serde_json::to_string_pretty(&doc).map_err(encoding)?;
+        Recording::from_json(json.as_bytes())?;
+        Ok(json)
+    }
+}
+
+fn encoding(e: serde_json::Error) -> Invalid {
+    Invalid { problems: vec![e.to_string()] }
+}
+
 impl Recording {
     /// Check a timed recording as `sol record` writes it.
     pub fn from_json(bytes: &[u8]) -> Result<Self, Invalid> {

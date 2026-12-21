@@ -263,7 +263,13 @@ protected behaviour empty, gives another schema, is marked simulated where it is
 round), or names a test that doesn't load it, and when a row names no fixture. To add a
 regression:
 
-1. Reduce the evidence to the few samples that show the fault. A recording a user shared is
+1. Reduce the evidence to the few samples that show the fault. For example, run
+   `sol recording extract readings.json readings.2.json --from 45 --to 52 --out fault.json`
+   to keep whole polls starting at or after 45 seconds and before 52 seconds. Give one timed
+   segment or consecutive segments in any order. The fixture keeps the original clock, GPU
+   pseudonyms, inherited discovery, source recording ID, segment range, final source checksum
+   and stop reason (including recovery). Its own checksum covers the selection. Use
+   `sol recording validate fault.json` before replay. A recording a user shared is
    redacted by `sol record`; check it with `sol recording inspect` before committing it, and
    keep large captures out of Git. Without one, add a scenario to
    `crates/sol-core/examples/record-fixture.rs`, which records a simulated GPU with the

@@ -22,6 +22,7 @@ pub struct Sequence {
 pub struct Link {
     recording_id: String,
     segment: u32,
+    selection: bool,
     previous_sha256: Option<String>,
     sha256: String,
     stop: v1::Stop,
@@ -38,6 +39,7 @@ impl Link {
         Self {
             recording_id: doc.recording_id.clone(),
             segment: doc.segment,
+            selection: doc.selection.is_some(),
             previous_sha256: doc.previous_sha256.clone(),
             sha256: doc.sha256.clone(),
             stop: doc.stop,
@@ -80,6 +82,11 @@ impl Sequence {
         let Some((first_name, first)) = links.first() else {
             return Err(Invalid { problems: vec!["there are no segments to check".into()] });
         };
+        if links.len() > 1 && links.iter().any(|(_, link)| link.selection) {
+            return Err(Invalid {
+                problems: vec!["a selection stands alone and cannot be linked to other segments".into()],
+            });
+        }
         for (name, link) in &links[1..] {
             if link.recording_id != first.recording_id {
                 problems.push(format!("{name} is from a different recording than {first_name}"));

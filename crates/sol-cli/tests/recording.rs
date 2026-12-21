@@ -5,6 +5,146 @@ mod machine;
 
 use std::{fs, path::Path, process::Command};
 
+fn timed_files(dir: &Path, limit: usize) -> Vec<std::path::PathBuf> {
+    use sol_core::{
+        recording::{Due, Stop, TimedCapture},
+        sim::{SimBackend, SimConfig, SimulatedGpu},
+    };
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::Duration,
+    };
+    let clock = Arc::new(AtomicU64::new(0));
+    let now = clock.clone();
+    let mut capture = TimedCapture::with_clock(move || Duration::from_secs(now.load(Ordering::Relaxed)));
+    let gpu = SimulatedGpu::with_id(SimConfig::default(), "private-device");
+    capture.open("simulated", || Ok(Box::new(SimBackend::new(vec![gpu]))));
+    let mut paths = Vec::new();
+    loop {
+        let path = dir.join(format!("source-{}.json", paths.len()));
+        let stop = capture
+            .write_segment(&mut fs::File::create(&path).unwrap(), limit, || {
+                if clock.fetch_add(1, Ordering::Relaxed) < 4 { Due::Sample } else { Due::Complete }
+            })
+            .unwrap();
+        paths.push(path);
+        if stop != Stop::Rotated {
+            assert_eq!(stop, Stop::Complete);
+            return paths;
+        }
+    }
+}
+
+fn extract(files: &[std::path::PathBuf], from: &str, to: &str, out: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_sol"))
+        .args(["recording", "extract"])
+        .args(files)
+        .args(["--from", from, "--to", to, "--out"])
+        .arg(out)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn extract_keeps_only_whole_polls_and_replays_at_original_times() {
+    check_fixture(false);
+}
+
+#[test]
+fn extract_spans_linked_segments_in_reverse_input_order() {
+    check_fixture(true);
+}
+
+#[test]
+fn extract_refuses_invalid_or_missing_evidence_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = timed_files(dir.path(), 100_000);
+    let out = dir.path().join("fixture.json");
+    for (from, to, reason) in [
+        ("2", "2", "--from"),
+        ("3", "1", "--from"),
+        ("6", "9", "no samples"),
+        ("bad", "4", "--from"),
+        ("0", "18446744073709551615", "--to"),
+    ] {
+        let result = extract(&files, from, to, &out);
+        assert!(!result.status.success(), "{from} to {to}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains(reason), "{result:?}");
+        assert!(!out.exists());
+    }
+    let duplicate = [files[0].clone(), files[0].clone()];
+    assert!(!extract(&duplicate, "1", "3", &out).status.success());
+    assert!(!out.exists());
+    assert!(extract(&files, "1", "3", &out).status.success());
+    let original = fs::read(&out).unwrap();
+    assert!(!extract(&files, "2", "4", &out).status.success());
+    assert_eq!(fs::read(&out).unwrap(), original);
+    let other = dir.path().join("other.json");
+    assert!(!extract(&[out], "1", "2", &other).status.success());
+    let text = fs::read_to_string(&files[0]).unwrap().replace("simulated", "private-host");
+    fs::write(&files[0], text).unwrap();
+    let result = extract(&files, "1", "3", &other);
+    assert!(!result.status.success());
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("private-host"));
+    assert!(!other.exists());
+}
+
+fn check_fixture(rotate: bool) {
+    use sol_core::{
+        Backend,
+        recording::{Recording, replay::Replay},
+    };
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let files = timed_files(dir.path(), 100_000);
+    let out = dir.path().join("fixture.json");
+    let source: serde_json::Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
+    let files = if rotate {
+        let mut two = source.clone();
+        two["samples"].as_array_mut().unwrap().truncate(2);
+        let mut paths = timed_files(dir.path(), serde_json::to_vec_pretty(&two).unwrap().len() + 200);
+        assert_eq!(paths.len(), 2);
+        paths.reverse();
+        paths
+    } else {
+        files
+    };
+    let result = extract(&files, "2", "4", &out);
+    assert!(result.status.success(), "{result:?}");
+    let text = fs::read_to_string(&out).unwrap();
+    assert!(!text.contains("private-device"));
+    let mut source: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.last().unwrap()).unwrap()).unwrap();
+    let last: serde_json::Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
+    if rotate {
+        source["samples"].as_array_mut().unwrap().extend_from_slice(last["samples"].as_array().unwrap());
+    }
+    let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(fixture["recording_id"], source["recording_id"]);
+    assert_eq!(fixture["selection"]["source_sha256"], last["sha256"]);
+    assert_eq!(fixture["selection"]["last_segment"], last["segment"]);
+    assert_eq!(fixture["samples"], serde_json::json!([source["samples"][1], source["samples"][2]]));
+    let recording = Recording::from_json(text.as_bytes()).unwrap();
+    assert!(!recording.summary().whole());
+    for command in ["inspect", "validate"] {
+        let (code, stdout, err) = sol(&["recording", command], &out);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(stdout.contains("selection [2, 4)"), "{stdout}");
+    }
+    let replay = Replay::new(recording.scripts().unwrap().remove(0).script);
+    let devices = replay.backend().devices().unwrap();
+    for second in [2, 3] {
+        devices[0].telemetry().unwrap();
+        devices[0].tuning_state().unwrap();
+        devices[0].fan_targets().unwrap();
+        assert_eq!(replay.now(), Duration::from_secs(second));
+    }
+    replay.finish().unwrap();
+}
+
 fn sol(args: &[&str], file: &Path) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_sol")).args(args).arg(file).output().unwrap();
     let text = |b: Vec<u8>| String::from_utf8(b).unwrap();

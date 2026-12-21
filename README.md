@@ -155,6 +155,14 @@ kept and the `.partial` file (one that holds nothing is removed). It refuses to 
 is already named as one of the recording's segments or their `.partial` files, such as one left
 from an earlier run.
 
+To share a shorter interval, run
+`sol recording extract readings.json --from 10 --to 15 --out clip.json`. Give one timed
+segment or several consecutive ones. Elapsed seconds count from the start of the recording.
+The new file keeps whole polls starting in seconds 10 through 14 and the discovery details
+needed to replay them. Inspect it before sharing. The interval must contain a poll and the
+fixture must fit in 32 MiB. Extract from original or recovered segments. Selftest recordings
+and existing selections stand alone.
+
 To get the samples back from a `.partial` file, recover them into a new file:
 `sol recording recover readings.3.json.partial --out readings.3.recovered.json`. It copies the
 complete samples that pass every check into a new segment of the same recording, marked

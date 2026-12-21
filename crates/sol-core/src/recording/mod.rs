@@ -10,8 +10,8 @@ mod timed;
 mod v1;
 
 pub use file::{
-    BackendScript, BackendSummary, Context, Full, GpuSummary, Invalid, Link, Origin, Polls, ReadSummary,
-    Recording, Recovered, Rest, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, SELFTEST_CALLS, SelftestEnd,
+    BackendScript, BackendSummary, Context, Extractor, Full, GpuSummary, Invalid, Link, Origin, Polls,
+    ReadSummary, Recording, Recovered, Rest, SEGMENT_LIMIT, SEGMENT_LIMIT_MIB, SELFTEST_CALLS, SelftestEnd,
     SelftestRecorder, SelftestRecording, SelftestStop, SelftestSummary, Sequence, SlowCall, Stop, Summarizer,
     Summary, WriteSummary, is_selftest,
 };

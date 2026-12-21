@@ -34,6 +34,20 @@ pub(super) fn poll_start(poll: &v1::Poll) -> Option<u64> {
     rediscovery.or_else(|| poll.readings.first().map(|r| r.telemetry.start_ns))
 }
 
+pub(super) fn check_range(seconds: &std::ops::Range<u64>) -> Result<(), Invalid> {
+    if seconds.is_empty() {
+        return Err(Invalid { problems: vec!["--from must be earlier than --to".into()] });
+    }
+    if seconds.end > u64::MAX / 1_000_000_000 + 1 {
+        return Err(Invalid { problems: vec!["--to exceeds the recording timeline".into()] });
+    }
+    Ok(())
+}
+
+pub(super) fn selected(poll: &v1::Poll, seconds: &std::ops::Range<u64>) -> bool {
+    poll_start(poll).is_some_and(|ns| seconds.contains(&(ns / 1_000_000_000)))
+}
+
 /// A segment says what it is: segment 1 alone observes discovery and links to nothing; each
 /// later one inherits discovery and links to the one before.
 pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
@@ -46,17 +60,32 @@ pub(super) fn check_segment(doc: &v1::Timed, problems: &mut Vec<String>) {
         return;
     }
     let first = n == 1;
+    if let Some(selection) = &doc.selection {
+        let seconds = selection.from_seconds..selection.to_seconds;
+        if let Err(invalid) = check_range(&seconds) {
+            problems.extend(invalid.problems);
+        }
+        if selection.last_segment < n || !crate::recording::capture::lower_hex(&selection.source_sha256, 64) {
+            problems.push("invalid selection source segment or checksum".into());
+        }
+        if doc.samples.is_empty() {
+            problems.push("no samples in the selected interval".into());
+        }
+        if doc.samples.iter().any(|poll| !selected(poll, &seconds)) {
+            problems.push("sample outside the selected interval".into());
+        }
+    }
     match (first, &doc.previous_sha256) {
         (true, Some(_)) => problems.push("segment 1 links to a segment before it".into()),
         (false, None) => problems.push(format!("segment {n} doesn't link to segment {}", n - 1)),
         _ => {}
     }
-    match (first, doc.context) {
+    match (first && doc.selection.is_none(), doc.context) {
         (true, v1::Context::Inherited) => problems
             .push("segment 1 marks its discovery inherited, but it's where discovery is observed".into()),
-        (false, v1::Context::Observed) => {
-            problems.push(format!("segment {n} marks its discovery observed, but only segment 1 observes it"))
-        }
+        (false, v1::Context::Observed) => problems.push(format!(
+            "segment {n} marks its discovery observed, but only an original segment 1 observes it"
+        )),
         _ => {}
     }
     if doc.previous_sha256.as_deref().is_some_and(|sha| !crate::recording::capture::lower_hex(sha, 64)) {
@@ -106,10 +135,7 @@ pub(super) fn check_checksum(doc: &v1::Timed, problems: &mut Vec<String>) {
         problems.push("the `sha256` field isn't a SHA-256 checksum (64 lowercase hex digits)".into());
         return;
     }
-    let computed = v1::Checksum::new(&doc.header()).and_then(|mut checksum| {
-        doc.samples.iter().try_for_each(|frame| checksum.sample(frame))?;
-        checksum.finish(doc.stop)
-    });
+    let computed = doc.checksum();
     if computed.ok().as_ref() != Some(sha) {
         problems.push(
             "the content doesn't match its SHA-256 checksum: something changed it after `sol record` \
