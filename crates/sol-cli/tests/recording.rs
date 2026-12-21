@@ -364,18 +364,7 @@ fn an_oversized_or_missing_file_is_refused() {
 fn rotated(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {
     let first = dir.join(format!("{name}.json"));
     let (code, _, err) = sol(
-        &[
-            "record",
-            "--simulate",
-            "1",
-            "--duration",
-            "2",
-            "--interval-ms",
-            "250",
-            "--segment-bytes",
-            "6000",
-            "--out",
-        ],
+        &["record", "--simulate", "1", "--simulate-samples", "8", "--segment-bytes", "6000", "--out"],
         &first,
     );
     assert_eq!(code, Some(0), "{err}");
@@ -451,6 +440,7 @@ fn a_rotated_recording_validates_whole_and_by_segment() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains(&format!("{last} files: valid recording rec:")), "{out}");
     assert!(out.contains(&format!("segments 1 to {last}")), "{out}");
+    assert!(out.contains(", 8 samples,"), "{out}");
     assert!(out.contains("complete"), "{out}");
     assert!(out.contains("links to the checksum of the one before"), "{out}");
     assert!(!out.contains("part of a recording"), "{out}");
@@ -600,17 +590,14 @@ fn a_continuous_capture_has_no_duration_and_an_unusable_budget_is_refused() {
 fn rolling_retention_keeps_the_newest_segments_which_validate_as_a_discarded_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("capture.json");
-    // 64 simulated GPUs make a sample about 100 KB and a segment holds one, so a 1 MiB budget
-    // holds about five: four seconds of polls, about 16, pass it even on a slow runner.
+    // One sample of 64 GPUs per segment. Eight samples exceed the 1 MiB budget.
     let (code, _, err) = sol(
         &[
             "record",
             "--simulate",
             "64",
-            "--duration",
-            "4",
-            "--interval-ms",
-            "250",
+            "--simulate-samples",
+            "8",
             "--segment-bytes",
             "262144",
             "--max-storage-mib",
@@ -622,7 +609,7 @@ fn rolling_retention_keeps_the_newest_segments_which_validate_as_a_discarded_pre
     assert_eq!(code, Some(0), "{err}");
     assert!(
         err.contains("capture.json to stay within the storage budget"),
-        "capture wrote too few segments to need a deletion (a slow runner skips polls): {err}"
+        "expected a deletion under the storage budget: {err}"
     );
     assert!(!first.exists(), "segment 1 was discarded");
     let mut kept: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().path()).collect();
