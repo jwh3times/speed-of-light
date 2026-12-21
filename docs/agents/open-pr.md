@@ -18,6 +18,7 @@
   `node scripts/check-cargo-version.mjs --set <VERSION's value> && cargo update --workspace`.
 - Repo root: `node scripts/check-vendored.mjs`, fixed by taking the file again from the source its
   manifest entry names, or by updating the entry when a library is deliberately changed.
+- Repo root: `node scripts/site.mjs check` for the static download page and its assets.
 - Repo root: `node --test "scripts/*.test.mjs" "assets/brand/*.test.mjs"`, only when `scripts/` or
   `assets/brand/` changed.
 

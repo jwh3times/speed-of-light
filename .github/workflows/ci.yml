@@ -89,5 +89,8 @@ jobs:
       - name: Vendored libraries match their manifest
         run: node scripts/check-vendored.mjs
 
+      - name: Download page, assets and security policy
+        run: node scripts/site.mjs check
+
       - name: Script and icon generator tests
         run: node --test "scripts/*.test.mjs" "assets/brand/*.test.mjs"
