@@ -229,7 +229,8 @@ fn reseal(text: &str) -> String {
     let key = ",\"sha256\":\"";
     let field = compact.rfind(key).unwrap();
     let old = &compact[field + key.len()..field + key.len() + 64];
-    let sha = format!("{:x}", Sha256::digest(format!("{}}}", &compact[..field])));
+    let digest = Sha256::digest(format!("{}}}", &compact[..field]));
+    let sha: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     text.replacen(old, &sha, 1)
 }
 
