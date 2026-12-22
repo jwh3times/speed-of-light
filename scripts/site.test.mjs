@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,70 @@ const page = `<!doctype html><html><head>
 <p>Compare with SHA256SUMS.txt</p>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js"></script>
 </body></html>`;
+
+const hash = "0123456789abcdef".repeat(4);
+const zip = "speed-of-light-v1.2.3-windows-x64.zip";
+const checksum = `${hash}  ${zip}\r\n`;
+
+function stampFixture(t, html = page, sums = checksum) {
+  const dir = mkdtempSync(path.join(tmpdir(), "sol-stamp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "index.html");
+  const output = path.join(dir, "out.html");
+  const checksumPath = path.join(dir, "SHA256SUMS.txt");
+  writeFileSync(input, html);
+  writeFileSync(output, "previous page");
+  writeFileSync(checksumPath, sums);
+  const run = (tag = "v1.2.3") => spawnSync(process.execPath,
+    [path.join(import.meta.dirname, "site.mjs"), "stamp", tag, checksumPath, output, dir], { encoding: "utf8" });
+  return { run, input, output };
+}
+
+test("stamp writes the release link, version and hash repeatably from the preview", (t) => {
+  const { run, input, output } = stampFixture(t, page,
+    `${hash}  notes.txt\n${checksum.replace(hash, hash.toUpperCase())}`);
+  const expected = page.replace("latest release", "v1.2.3")
+    .replace("releases/latest", `releases/download/v1.2.3/${zip}`)
+    .replace("Compare with SHA256SUMS.txt", hash);
+  for (let i = 0; i < 2; i++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8"), expected);
+    assert.equal(readFileSync(input, "utf8"), page);
+  }
+});
+
+function refusesStamp(t, html, sums, reason, tag) {
+  const { run, input, output } = stampFixture(t, html, sums);
+  const result = run(tag);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, reason);
+  assert.equal(readFileSync(input, "utf8"), html);
+  assert.equal(readFileSync(output, "utf8"), "previous page");
+}
+
+test("stamp requires exactly one valid Windows x64 ZIP for the requested release", (t) => {
+  const other = checksum.replace("v1.2.3", "v1.2.4");
+  for (const sums of ["", checksum.replace(zip, "notes.txt"), checksum + checksum,
+    checksum + other, other, checksum.replace(hash, "z".repeat(64)), checksum.slice(1)]) {
+    refusesStamp(t, page, sums, /exactly one.*windows-x64\.zip/);
+  }
+});
+
+test("stamp requires each placeholder once and outside comments", (t) => {
+  for (const marker of ["latest release", "https://github.com/jwh3times/speed-of-light/releases/latest",
+    "Compare with SHA256SUMS.txt"]) {
+    for (const replacement of ["", marker + marker, `<!-- ${marker} -->`, `<!-- ${marker} -->${marker}`]) {
+      refusesStamp(t, page.replace(marker, replacement), checksum, /placeholder.*once/);
+    }
+  }
+});
+
+test("stamp accepts only three-part release tags even with a matching checksum", (t) => {
+  for (const tag of ["1.2.3", "v1x2x3", "v1.2.3-beta", "other-v1.2.3"]) {
+    refusesStamp(t, page, checksum.replace("v1.2.3", tag), /release tag/, tag);
+  }
+});
 
 function check(t, files = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "sol-site-"));

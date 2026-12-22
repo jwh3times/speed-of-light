@@ -1,5 +1,6 @@
 // node scripts/site.mjs check [site directory]
-import { readdirSync, readFileSync, statSync } from "node:fs";
+// node scripts/site.mjs stamp TAG CHECKSUMS OUTPUT [site directory]
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; font-src 'self'; style-src 'self'; manifest-src 'self'; script-src https://static.cloudflareinsights.com/beacon.min.js; connect-src https://cloudflareinsights.com/cdn-cgi/rum";
@@ -106,19 +107,45 @@ function check(root) {
   if (head?.[1] !== `<meta http-equiv="Content-Security-Policy" content="${policy}">`) {
     throw new Error("index.html: missing or changed CSP");
   }
+  checkPlaceholders(html);
+  checkMarkup(root, "index.html", html);
+  checkAssets(root);
+}
+
+function checkPlaceholders(html) {
   for (const [name, marker] of Object.entries(placeholders)) {
     if (html.split(marker).length !== 2) {
       throw new Error(`index.html: ${name} placeholder must appear exactly once`);
     }
   }
-  checkMarkup(root, "index.html", html);
-  checkAssets(root);
+}
+
+function stamp(tag, sums, output, root) {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error("Expected release tag vX.Y.Z");
+  const zip = `speed-of-light-${tag}-windows-x64.zip`;
+  const rows = readFileSync(sums, "utf8").split(/\r?\n/)
+    .map(line => line.trim()).filter(line => line.endsWith("-windows-x64.zip"));
+  const match = rows[0]?.match(/^([a-f0-9]{64})[ \t]+\*?(.+)$/i);
+  if (rows.length !== 1 || match?.[2] !== zip) {
+    throw new Error("Expected exactly one SHA-256 checksum for " + zip);
+  }
+  const hash = match[1].toLowerCase();
+  const url = `https://github.com/jwh3times/speed-of-light/releases/download/${tag}/${zip}`;
+  const html = readFileSync(path.join(root, "index.html"), "utf8");
+  // A literal replacement must select the same occurrence the browser sees.
+  checkPlaceholders(activeMarkup(html));
+  checkPlaceholders(html);
+  writeFileSync(output, html.replace(placeholders.version, tag)
+    .replace(placeholders.zip, url).replace(placeholders.sha256, hash));
 }
 
 try {
-  const [command, root = path.join(import.meta.dirname, "../site")] = process.argv.slice(2);
-  if (command !== "check") throw new Error("Usage: node scripts/site.mjs check [directory]");
-  check(path.resolve(root));
+  const [command, ...args] = process.argv.slice(2);
+  const site = path.join(import.meta.dirname, "../site");
+  if (command === "check" && args.length <= 1) check(path.resolve(args[0] ?? site));
+  else if (command === "stamp" && (args.length === 3 || args.length === 4)) {
+    stamp(args[0], args[1], args[2], args[3] ?? site);
+  } else throw new Error("Usage: site.mjs check [directory] | stamp TAG CHECKSUMS OUTPUT [directory]");
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

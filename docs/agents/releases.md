@@ -16,6 +16,23 @@ environment's deployment-branch policy admits only `main`, so a workflow on anot
 read the key, as it could a repository secret. The environment, its policy and the secret are set
 in repository settings, not in code.
 
+## Download site
+
+After the Windows package matrix finishes, the `site` job checks out the newest tag this run
+published if its ZIP uploaded successfully, even if an older package failed. Only the newest
+entry sets the [matrix output](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idoutputs).
+The job downloads that release's `SHA256SUMS.txt`, stamps a temporary page, replaces
+the preview in the runner checkout and runs the pinned Wrangler CLI. `wrangler.jsonc`
+publishes only `site/` as Workers Static Assets on workers.dev, with no Worker script.
+Only pushes to main trigger Release. Site jobs queue separately and skip superseded tags
+so a late build or retry cannot roll back a newer deployment.
+
+Configure the GitHub `site` environment to allow only the `main` branch before deployment.
+Keep `CLOUDFLARE_API_TOKEN` (Workers Scripts edit on the chosen account) and
+`CLOUDFLARE_ACCOUNT_ID` exclusively in that environment. Only the deploy step receives them.
+The Web Analytics site token in the HTML is public and separate. A site failure leaves the
+release intact. Check the site job itself and follow [the retry procedure](merging.md#deploys).
+
 ## Version file
 
 `VERSION` — the bare `<major>.<minor>.<build>` release line. `Cargo.toml`'s

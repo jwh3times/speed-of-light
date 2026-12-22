@@ -16,6 +16,8 @@ name: Release
 #   2. `package` builds each tag this run released on Windows, from the tag (the merge commit, never
 #      the stamp commit that follows it on main), and uploads the zip and its checksum to that
 #      tag's Release.
+#   3. `site` deploys the newest packaged release to workers.dev. Its failure is isolated
+#      from the release. Inspect the job summary and retry just that job if needed.
 #
 # The push uses a token from the release GitHub App, which the main ruleset lists as its one bypass
 # actor: `GITHUB_TOKEN` cannot bypass a ruleset. The App's client ID is the RELEASE_APP_CLIENT_ID
@@ -24,7 +26,7 @@ name: Release
 # workflow on any branch. `release`'s deployment-branch policy admits only `main`, so only a job
 # running on main can read the key. The environment and its policy live in repository settings,
 # not in this file. `[skip ci]` keeps the App's push from starting CI or this workflow again.
-# Nothing deploys from main, so nothing else acts on the stamp commit.
+# The separate main-only `site` environment holds the Cloudflare credentials.
 #
 # To see which release a checkout corresponds to: git describe --tags
 
@@ -52,6 +54,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       tags: ${{ steps.stamp.outputs.tags }}
+      newest: ${{ steps.stamp.outputs.newest }}
     steps:
       - name: Create release App token
         id: app-token
@@ -107,6 +110,8 @@ jobs:
           fi
           cat "$RUNNER_TEMP/push.log" >&2
           echo "result=released" >> "$GITHUB_OUTPUT"
+          # stamp-changelog prints one tag and SHA per line, oldest first.
+          echo "newest=$(tail -n 1 <<< "$tags")" >> "$GITHUB_OUTPUT"
           # The released tags as a JSON list, the `package` job's matrix.
           echo "tags=$(printf '%s\n' $tags | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
@@ -132,6 +137,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # gh release upload with GITHUB_TOKEN
+    # Only the newest matrix entry sets this output, and only after upload.
+    # Empty outputs from other entries cannot overwrite it.
+    outputs:
+      newest: ${{ steps.published.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -197,3 +206,65 @@ jobs:
           gh release upload $env:TAG "dist/$name.zip" dist/SHA256SUMS.txt --clobber
           if ($LASTEXITCODE -ne 0) { throw "gh release upload $env:TAG failed" }
           "### ``$env:TAG``: ``$name.zip`` (sha256 ``$hash``)" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Identify the site release
+        if: matrix.tag == needs.tag.outputs.newest
+        id: published
+        shell: bash
+        run: echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  site:
+    name: Deploy download site
+    needs: package
+    # A failed older package must not suppress a successful newest upload.
+    if: ${{ !cancelled() && needs.package.outputs.newest != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    environment: site
+    permissions:
+      contents: read
+    concurrency:
+      group: release-site
+      queue: max
+    env:
+      TAG: ${{ needs.package.outputs.newest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.package.outputs.newest }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Stamp the latest release
+        id: page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName)
+          if [ "$latest" != "$TAG" ]; then
+            echo "Skipped $TAG because the latest release is $latest." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          node scripts/site.mjs stamp "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt" "$RUNNER_TEMP/index.html"
+          mv "$RUNNER_TEMP/index.html" site/index.html
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy static assets
+        if: steps.page.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Missing site environment API token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing site environment account ID}"
+          npx --yes wrangler@4.176.2 deploy
+          echo "Deployed $TAG to workers.dev." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report a failed site job
+        if: failure()
+        run: echo "Site deploy failed for $TAG. Inspect the failed step and retry this job alone." >> "$GITHUB_STEP_SUMMARY"
