@@ -41,6 +41,7 @@ The GUI loads `sol-icon.ico` as its window, taskbar and tray icon (`crates/sol-g
 ## The GUI's theme
 
 The tray client's stylesheet, `crates/sol-gui/ui/style.css`, holds its own copy of the kit's colour
-tokens (`kit/system/tokens.json`), and `crates/sol-gui/ui/index.html` its own copies of the symbol
+tokens (`kit/system/tokens.json`, with the orange button's hover and pressed colours from
+`kit/system/sol.css`), and `crates/sol-gui/ui/index.html` its own copies of the symbol
 (`kit/identity/symbol-positive.svg`) and the icons it uses (`kit/system/icons/`). The GUI keeps
 Segoe UI and loads none of the kit's fonts.
