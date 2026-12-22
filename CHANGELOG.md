@@ -15,6 +15,41 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.8] - 2026-12-22
+
+### Changed
+
+- ci(deps): bump `actions/create-github-app-token` from `3.4.0` to `3.5.0` in the actions-minor-and-patch group across 1 directory (#199)
+
+## [0.24.7] - 2026-12-22
+
+### Changed
+
+- The download page now uses the Cloudflare Web Analytics registration for its workers.dev
+  hostname. The download link still works with JavaScript disabled.
+
+## [0.24.6] - 2026-12-22
+
+### Added
+
+- The release workflow can now publish a download page with the newest release's version,
+  direct Windows x64 ZIP link and SHA-256 checksum. If publishing fails, the ZIP remains
+  available on GitHub and the site job can be retried separately.
+
+## [0.24.5] - 2026-12-21
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#193)
+
+## [0.24.4] - 2026-12-21
+
+### Added
+
+- Open `site/index.html` from disk to find the latest Windows release, check the ZIP's
+  SHA-256 and follow the installation steps. The page works without JavaScript and follows
+  your system's light or dark setting.
+
 ## [0.24.3] - 2026-12-21
 
 ### Changed

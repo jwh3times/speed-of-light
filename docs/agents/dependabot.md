@@ -39,7 +39,10 @@ and in the scheduled review. These facts apply to this repository only.
 --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`), `changelog`
 (`node scripts/check-changelog.mjs`) and `agents` (the repository scripts on Node 26).
 `release.yml` runs on a push to `main`: `tag` stamps the changelog and tags the merge, and
-`package` builds the release zip on Windows.
+`package` builds the release zip on Windows. The optional `site` job stamps the newest
+packaged release into the download page and publishes it to workers.dev. Its deploy step
+pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. Check
+`wrangler.jsonc` with the pinned version's `deploy --dry-run` when updating that pin.
 
 `.github/dependabot.yml` opens updates daily; one review covers a grouped PR:
 
