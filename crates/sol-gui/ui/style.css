@@ -10,6 +10,8 @@
   --card: #ffffff;
   --muted: #50535c;
   --line: #c6c7cc;
+  --disabled: var(--muted);
+  --disabled-line: var(--line);
   --focus: #0056a0;
   --accent: #ad3700;
   --symbol: #101114;
@@ -214,37 +216,36 @@ button {
   font: inherit;
 }
 
-/* Not the kit's orange hover: orange is for the main action only. */
-button:enabled:hover {
+/* Not the kit's orange hover: orange is for the main action only. A tab's border is its underline,
+   which only the selected one has. */
+button:enabled:where(:not([role="tab"])):hover {
   border-color: var(--ink);
 }
 
 button:disabled {
-  border-color: var(--line);
-  color: var(--muted);
+  border-color: var(--disabled-line);
+  color: var(--disabled);
 }
 
-/* The main confirmation action. */
+/* The main confirmation action. Its fill shows through the border; high contrast draws one. */
 button.primary:enabled {
-  border-color: var(--signal);
+  border-color: transparent;
   background: var(--signal);
   color: var(--signal-ink);
   font-weight: 700;
 }
 
 button.primary:enabled:hover {
-  border-color: var(--signal-hover);
   background: var(--signal-hover);
 }
 
 button.primary:enabled:active {
-  border-color: var(--signal-active);
   background: var(--signal-active);
 }
 
 /* Return to stock: a filled neutral, unlike the main action and every other button. */
 button.stock:enabled {
-  border-color: var(--stock);
+  border-color: transparent;
   background: var(--stock);
   font-weight: 600;
 }
@@ -293,8 +294,8 @@ button.stock:enabled:hover {
   overflow-wrap: break-word;
 }
 
-/* A sensor the driver doesn't expose: n/a, in the kit's neutral. */
-.pair dd.unavailable {
+/* n/a, a reading there isn't, in the kit's neutral. */
+.unavailable {
   color: var(--muted);
 }
 
@@ -357,8 +358,8 @@ input[type="number"] {
 select:disabled,
 input[type="text"]:disabled,
 input[type="number"]:disabled {
-  border-color: var(--line);
-  color: var(--muted);
+  border-color: var(--disabled-line);
+  color: var(--disabled);
 }
 
 ::placeholder {
@@ -366,8 +367,7 @@ input[type="number"]:disabled {
   opacity: 1;
 }
 
-input[type="range"],
-summary {
+input[type="range"] {
   min-height: 36px;
 }
 
@@ -556,10 +556,6 @@ sol-app-rules {
   margin-top: 24px;
 }
 
-.banner > button {
-  margin-top: 8px;
-}
-
 /* The fan-curve editor: hand-written SVG, coloured only from here. */
 .fan-chart {
   display: block;
@@ -711,12 +707,12 @@ sol-app-rules {
   margin-left: -28px;
 }
 
-/* Mint for what was confirmed, amber for what needs a look, rose for a failure. */
 .status .icon {
   margin-right: 8px;
   vertical-align: -5px;
 }
 
+/* Mint for what was confirmed, amber for what needs a look, rose for a failure. */
 .item-applied .status {
   color: var(--success);
 }
@@ -876,8 +872,10 @@ dialog h2 {
     padding-right: 16px;
   }
 
-  .tabs .icon {
-    display: none;
+  .tabs [role="tab"] {
+    gap: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }
 
@@ -889,6 +887,8 @@ dialog h2 {
     --card: Canvas;
     --muted: CanvasText;
     --line: CanvasText;
+    --disabled: GrayText;
+    --disabled-line: GrayText;
     --focus: Highlight;
     --accent: Highlight;
     --symbol: CanvasText;
