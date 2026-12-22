@@ -111,7 +111,7 @@ jobs:
           cat "$RUNNER_TEMP/push.log" >&2
           echo "result=released" >> "$GITHUB_OUTPUT"
           # stamp-changelog prints one tag and SHA per line, oldest first.
-          echo "newest=$(tail -n 1 "$RUNNER_TEMP/tags.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "newest=$(tail -n 1 <<< "$tags")" >> "$GITHUB_OUTPUT"
           # The released tags as a JSON list, the `package` job's matrix.
           echo "tags=$(printf '%s\n' $tags | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
@@ -137,6 +137,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # gh release upload with GITHUB_TOKEN
+    # Only the newest matrix entry sets this output, and only after upload.
+    # Empty outputs from other entries cannot overwrite it.
+    outputs:
+      newest: ${{ steps.published.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -203,10 +207,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "gh release upload $env:TAG failed" }
           "### ``$env:TAG``: ``$name.zip`` (sha256 ``$hash``)" >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Identify the site release
+        if: matrix.tag == needs.tag.outputs.newest
+        id: published
+        shell: bash
+        run: echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   site:
     name: Deploy download site
-    needs: [tag, package]
-    if: needs.package.result == 'success' && needs.tag.outputs.newest != ''
+    needs: package
+    # A failed older package must not suppress a successful newest upload.
+    if: ${{ !cancelled() && needs.package.outputs.newest != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -217,11 +228,11 @@ jobs:
       group: release-site
       queue: max
     env:
-      TAG: ${{ needs.tag.outputs.newest }}
+      TAG: ${{ needs.package.outputs.newest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.tag.outputs.newest }}
+          ref: ${{ needs.package.outputs.newest }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

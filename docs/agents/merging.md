@@ -107,7 +107,7 @@ check fails a branch that adds, removes or renumbers a section or adds entries t
 - In `release.yml`, inspect **Deploy download site** on the merge's Release run. A green
   release alone does not confirm deployment. Read the job summary for the deployed tag
   or a stale release skip. The **Deploy static assets** log gives the workers.dev URL.
-  Expect a skipped job when nothing was released or packaging did not succeed.
+  Expect a skipped job when nothing was released or the newest package did not upload.
   On failure report the step and job URL. Once the cause is fixed, the maintainer can
   retry that job alone for the latest release with `gh run rerun --job JOB_ID` using the
   numeric job ID from the URL. Leave tagging and packaging alone.

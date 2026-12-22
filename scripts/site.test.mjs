@@ -23,12 +23,12 @@ function stampFixture(t, html = page, sums = checksum) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = path.join(dir, "index.html");
   const output = path.join(dir, "out.html");
-  const file = path.join(dir, "SHA256SUMS.txt");
+  const checksumPath = path.join(dir, "SHA256SUMS.txt");
   writeFileSync(input, html);
   writeFileSync(output, "previous page");
-  writeFileSync(file, sums);
+  writeFileSync(checksumPath, sums);
   const run = (tag = "v1.2.3") => spawnSync(process.execPath,
-    [path.join(import.meta.dirname, "site.mjs"), "stamp", tag, file, output, dir], { encoding: "utf8" });
+    [path.join(import.meta.dirname, "site.mjs"), "stamp", tag, checksumPath, output, dir], { encoding: "utf8" });
   return { run, input, output };
 }
 

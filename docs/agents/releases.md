@@ -18,8 +18,10 @@ in repository settings, not in code.
 
 ## Download site
 
-After all Windows packages succeed, the `site` job checks out the newest tag this run
-published. It downloads that release's `SHA256SUMS.txt`, stamps a temporary page, replaces
+After the Windows package matrix finishes, the `site` job checks out the newest tag this run
+published if its ZIP uploaded successfully, even if an older package failed. Only the newest
+entry sets the [matrix output](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idoutputs).
+The job downloads that release's `SHA256SUMS.txt`, stamps a temporary page, replaces
 the preview in the runner checkout and runs the pinned Wrangler CLI. `wrangler.jsonc`
 publishes only `site/` as Workers Static Assets on workers.dev, with no Worker script.
 Only pushes to main trigger Release. Site jobs queue separately and skip superseded tags
