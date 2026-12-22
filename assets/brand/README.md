@@ -36,3 +36,9 @@ then reads the `.ico` back to check it holds those PNGs. Which master renders ea
 `node --test "assets/brand/*.test.mjs"`.
 
 The GUI loads `sol-icon.ico` as its window, taskbar and tray icon (`crates/sol-gui/tauri.conf.json`).
+
+## The GUI's theme
+
+The tray client's stylesheet, `crates/sol-gui/ui/style.css`, holds its own copy of the kit's tokens
+(`kit/system/tokens.json`), and `crates/sol-gui/ui/index.html` its own copies of the symbol and the
+icons it uses (`kit/system/icons/`). It keeps Segoe UI and loads none of the kit's fonts.

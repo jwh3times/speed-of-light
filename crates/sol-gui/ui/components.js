@@ -30,9 +30,22 @@ export function command(from, name, args = {}) {
   from.dispatchEvent(new CustomEvent("command", { bubbles: true, detail: { name, args } }));
 }
 
-export function button(text, onClick) {
+/** One of the brand kit's icons, from index.html's symbols. Decorative: the text beside it says it. */
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#icon-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** A button with its text and, where the kit has one that fits, an icon before it. */
+export function button(text, onClick, iconName) {
   const b = el("button", "", text);
   b.type = "button";
+  if (iconName) b.prepend(icon(iconName));
   b.addEventListener("click", onClick);
   return b;
 }
@@ -120,7 +133,11 @@ function updatePairs(dl, pairs) {
     );
     dl.dataset.labels = labels;
   }
-  dl.querySelectorAll("dd").forEach((dd, i) => setText(dd, pairs[i][1]));
+  dl.querySelectorAll("dd").forEach((dd, i) => {
+    setText(dd, pairs[i][1]);
+    // The core's word for a sensor the driver doesn't expose.
+    dd.classList.toggle("unavailable", pairs[i][1] === "n/a");
+  });
 }
 
 /** A `<ul>` of lines, rebuilt only when they change. */
@@ -140,7 +157,7 @@ class ServiceBanner extends HTMLElement {
     this.title_ = el("p", "banner-title");
     this.fix = el("p", "banner-fix");
     // Only while the service isn't installed: one administrator prompt, then the GUI connects.
-    this.install = button("Install the service…", () => command(this, "install_service"));
+    this.install = button("Install the service…", () => command(this, "install_service"), "service");
     this.install.title = "Runs sol-service.exe install, from beside the GUI, with administrator rights.";
     this.append(this.title_, this.fix, this.install);
     this.hidden = true;
