@@ -268,9 +268,9 @@ impl Selftest {
             operations,
             stop: *stop,
         };
-        let mut hash = Sha256::new();
+        let mut hash = Hasher::default();
         serde_json::to_writer(&mut hash, &unsealed)?;
-        Ok(format!("{:x}", hash.finalize()))
+        Ok(hash.hex())
     }
 }
 
@@ -349,39 +349,61 @@ impl From<Call> for Operation {
     }
 }
 
+/// A SHA-256 that JSON can be written into: `sha2`'s hasher isn't an `io::Write`.
+#[derive(Default)]
+struct Hasher(Sha256);
+
+impl Hasher {
+    /// The digest as 64 lowercase hex digits.
+    fn hex(self) -> String {
+        self.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+impl Write for Hasher {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The SHA-256 of a segment's compact JSON without its `sha256` field. The writer feeds it as
 /// it streams; the reader feeds it the parsed document.
 pub(super) struct Checksum {
-    hash: Sha256,
+    hash: Hasher,
     samples: usize,
 }
 
 impl Checksum {
     pub fn new(header: &Header<'_>) -> serde_json::Result<Self> {
-        let mut hash = Sha256::new();
+        let mut hash = Hasher::default();
         let head = serde_json::to_vec(header)?;
         // The header's closing brace gives way to the samples.
         let fields = head.strip_suffix(b"}").ok_or_else(|| {
             serde_json::Error::io(std::io::Error::other("the segment header isn't a JSON object"))
         })?;
-        hash.update(fields);
+        hash.0.update(fields);
         write!(hash, ",\"samples\":[").map_err(serde_json::Error::io)?;
         Ok(Self { hash, samples: 0 })
     }
 
     pub fn sample(&mut self, poll: &Poll) -> serde_json::Result<()> {
         if self.samples > 0 {
-            self.hash.update(b",");
+            self.hash.0.update(b",");
         }
         self.samples += 1;
         serde_json::to_writer(&mut self.hash, poll)
     }
 
     pub fn finish(mut self, stop: Stop) -> serde_json::Result<String> {
-        self.hash.update(b"],\"stop\":");
+        self.hash.0.update(b"],\"stop\":");
         serde_json::to_writer(&mut self.hash, &stop)?;
-        self.hash.update(b"}");
-        Ok(format!("{:x}", self.hash.finalize()))
+        self.hash.0.update(b"}");
+        Ok(self.hash.hex())
     }
 }
 
