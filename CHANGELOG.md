@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.7] - 2026-12-22
+
+### Changed
+
+- The download page now uses the Cloudflare Web Analytics registration for its workers.dev
+  hostname. The download link still works with JavaScript disabled.
+
 ## [0.24.6] - 2026-12-22
 
 ### Added
