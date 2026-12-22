@@ -1,5 +1,75 @@
 # Roadmap
 
+## Done (0.24.x, pre-alpha)
+
+- The download page, <https://speed-of-light.jerryholland00.workers.dev/>: the latest Windows zip
+  with its version and SHA-256, and how to check and install it. It works without JavaScript
+  (0.24.4, #164), every release stamps and deploys it (0.24.6, #165), and page views are counted
+  without cookies (0.24.7, #197). The GUI in the same theme is #166.
+- `sol recording extract` saves a chosen interval of a timed recording as a clip that replays on its
+  own (0.24.0, #155). This completes the record/replay device (#20), built in the slices below from
+  0.14.0: a user's recording can become a CI regression test. The committed fixtures so far come
+  from simulated GPUs.
+- Long captures without a storage budget no longer keep an entry for every finished segment
+  (0.24.1, #156).
+
+## Done (0.23.0, pre-alpha)
+
+- `sol selftest --write --record <file>` saves every call an authorised selftest makes to the GPU,
+  redacted, so a write the driver refused can be told from one it accepted and didn't apply (#154).
+
+## Done (0.22.0, pre-alpha)
+
+- Ctrl+C during `sol selftest --write` finishes the step under way and puts its setting back before
+  stopping (#153).
+
+## Done (0.21.0, pre-alpha)
+
+- `sol record` syncs the segment in progress to disk after every sample, and `sol recording recover`
+  turns what a crash left into a valid segment (#152).
+
+## Done (0.20.0, pre-alpha)
+
+- `sol record --continuous` records until Ctrl+C, which saves the segment being written, and
+  `--max-storage-mib` keeps a recording within a budget by deleting its own oldest segments (#151).
+
+## Done (0.19.0, pre-alpha)
+
+- `sol record` keeps reading every GPU when one is lost, and runs discovery again until it comes
+  back (#149).
+
+## Done (0.18.x, pre-alpha)
+
+- Long recordings rotate into numbered segments of up to 32 MiB, which `sol recording validate` and
+  `inspect` check as one recording (0.18.0, #150).
+- Regression tests replay committed recordings of known failures through the tuner and the service
+  (0.18.1, #148).
+
+## Done (0.17.0, pre-alpha)
+
+- `sol recording inspect` summarises a recording before it is shared, and `sol recording validate`
+  checks it as untrusted input. `sol record` seals each file with a SHA-256 checksum (#146).
+
+## Done (0.16.0, pre-alpha)
+
+- Tests can replay recorded GPU operations, writes included, in their recorded order and under
+  virtual time ([ADR 0008](docs/adr/0008-replay-recorded-gpu-operations.md)) (#147).
+
+## Done (0.15.x, pre-alpha)
+
+- The brand kit is in the repository, and the GUI's window, taskbar and tray icon is its "split S"
+  (0.15.2, #163).
+- The project keeps the name Speed of Light
+  ([ADR 0010](docs/adr/0010-keep-the-name-speed-of-light.md)) (0.15.1, #21).
+- `sol record` captures timed, read-only observations of every GPU without the service, redacted so
+  the file can be shared ([ADR 0009](docs/adr/0009-recordings-are-shareable-diagnostics.md))
+  (0.15.0, #145).
+
+## Done (0.14.0, pre-alpha)
+
+- Tests can save a redacted snapshot of one GPU, a single observation, and replay its capabilities
+  and telemetry without a vendor driver (#144).
+
 ## Done (0.13.0, pre-alpha)
 
 - App rules: the tray GUI applies an application's profile when it starts and returns the GPUs to
@@ -104,7 +174,6 @@
 ## Next: make NVIDIA writes trustworthy
 
 - [ ] Recruit testers for Turing, Ada, Blackwell and laptops.
-- [ ] Record/replay device for turning user bug reports into CI regression tests.
 
 ## Then: the things people actually install Afterburner for
 
