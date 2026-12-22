@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.9] - 2026-12-22
+
+### Changed
+
+- build(deps): bump `sha2` from `0.10.9` to `0.11.3` (#190)
+
 ## [0.24.8] - 2026-12-22
 
 ### Changed
