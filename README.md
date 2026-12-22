@@ -252,10 +252,10 @@ saved stay when you close the window, and closing a profile or **Quit** asks bef
 them. After an apply, each item says whether it took effect, in plain words: Applied, Not
 enforced (with the value set and the one the driver reads back), Rejected, Blocked or Failed, each
 with an icon and a colour (green for Applied, red for Failed, amber for the rest). An item blocked
-because nobody has verified it on your driver offers **Apply anyway**, for that one apply, after a warning
-that names the risk; one known to be broken never does. A profile that applies to more than one
-GPU asks before it applies. **Return to stock**, at the top of every screen, resets the picked
-GPU at once.
+because nobody has verified it on your driver offers **Apply anyway**, for that one apply, after a
+warning that names the risk; one known to be broken never does. A profile that applies to more
+than one GPU asks before it applies. **Return to stock**, at the top of every screen, resets the
+picked GPU at once.
 
 The **Profiles** screen lists every file in your profile folder, with why a file can't be used
 when it isn't a valid profile, and marks the one whose name the service's startup profile has:
