@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.12] - 2026-12-22
+
+### Changed
+
+- `ROADMAP.md`'s Done list now has the tray GUI's new look, released in 0.24.11 (#166)
+
 ## [0.24.11] - 2026-12-22
 
 ### Changed
