@@ -10,8 +10,8 @@ to `SHA256SUMS.txt`. The social image paths are relative so they resolve from di
 
 The page includes one Cloudflare Web Analytics beacon for
 [manual setup](https://developers.cloudflare.com/web-analytics/get-started/).
-`CLOUDFLARE_SITE_TOKEN` stands for the public site token registered to the exact
-`workers.dev` hostname. The [beacon and reporting endpoint](https://developers.cloudflare.com/web-analytics/faq/)
+`site/index.html` contains the public site token for the exact `workers.dev` hostname.
+The [beacon and reporting endpoint](https://developers.cloudflare.com/web-analytics/faq/)
 are the only external resources the page's policy allows.
 
 Run `node scripts/site.mjs check` to validate the unstamped page and assets. Pass a directory
