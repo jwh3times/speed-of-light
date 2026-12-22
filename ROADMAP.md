@@ -3,15 +3,16 @@
 ## Done (0.24.x, pre-alpha)
 
 - The download page, <https://speed-of-light.jerryholland00.workers.dev/>: the latest Windows zip
-  with its version and SHA-256, and how to check and install it. It works without JavaScript
-  (0.24.4, #164), every release stamps and deploys it (0.24.6, #165), and page views are counted
-  without cookies (0.24.7, #197). The GUI in the same theme is #166.
+  with its version and SHA-256, and how to check and install it. The page works without JavaScript
+  and CI checks it (0.24.4, #164), the release workflow stamps and deploys it (0.24.6, #165), and
+  it first went live in 0.24.7, counting page views without cookies (#197). The GUI in the same
+  theme is #166.
+- The record/replay device is complete (#20), built in the slices below from 0.14.0: a user's
+  recording can become a CI regression test. The whole workflow, from capture to replay, is tested
+  on simulated GPUs, and the recorder's CPU and memory use is measured against a budget (0.24.1,
+  #156). The committed fixtures so far come from simulated GPUs.
 - `sol recording extract` saves a chosen interval of a timed recording as a clip that replays on its
-  own (0.24.0, #155). This completes the record/replay device (#20), built in the slices below from
-  0.14.0: a user's recording can become a CI regression test. The committed fixtures so far come
-  from simulated GPUs.
-- Long captures without a storage budget no longer keep an entry for every finished segment
-  (0.24.1, #156).
+  own (0.24.0, #155).
 
 ## Done (0.23.0, pre-alpha)
 
@@ -40,10 +41,10 @@
 
 ## Done (0.18.x, pre-alpha)
 
-- Long recordings rotate into numbered segments of up to 32 MiB, which `sol recording validate` and
-  `inspect` check as one recording (0.18.0, #150).
 - Regression tests replay committed recordings of known failures through the tuner and the service
   (0.18.1, #148).
+- Long recordings rotate into numbered segments of up to 32 MiB, which `sol recording validate` and
+  `inspect` check as one recording (0.18.0, #150).
 
 ## Done (0.17.0, pre-alpha)
 
