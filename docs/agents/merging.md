@@ -91,7 +91,7 @@ tag, with no bypass actor (`gh api repos/jwh3times/speed-of-light/rulesets/<id>`
 `gh api repos/jwh3times/speed-of-light/rulesets`), so a mis-stamped tag can't be moved or deleted.
 
 **The stamp commit runs no workflow.** Its `[skip ci]` keeps CI and `Release` off it, so its CodeQL
-analysis is the only run it shows. Nothing deploys from `main`.
+analysis is the only run it shows. The site deploy belongs to the merge's Release run.
 
 ## `CHANGELOG.md`
 
@@ -104,4 +104,10 @@ check fails a branch that adds, removes or renumbers a section or adds entries t
 
 ## Deploys
 
-none
+- In `release.yml`, inspect **Deploy download site** on the merge's Release run. A green
+  release alone does not confirm deployment. Read the job summary for the deployed tag
+  or a stale release skip. The **Deploy static assets** log gives the workers.dev URL.
+  Expect a skipped job when nothing was released or packaging did not succeed.
+  On failure report the step and job URL. Once the cause is fixed, the maintainer can
+  retry that job alone for the latest release with `gh run rerun --job JOB_ID` using the
+  numeric job ID from the URL. Leave tagging and packaging alone.

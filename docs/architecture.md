@@ -18,6 +18,12 @@ Run `node scripts/site.mjs check` to validate the unstamped page and assets. Pas
 after `check` for a fixture. The CLI tests in `scripts/site.test.mjs` check failures through
 the exit status and diagnostic. CI runs both in the agents job.
 
+`node scripts/site.mjs stamp TAG CHECKSUMS OUTPUT [directory]` reads the preview and a
+release checksum file. It validates the three placeholders and the single Windows x64 ZIP
+entry for that tag before writing a separate HTML file. Release replaces the runner's
+`site/index.html` with that output only after a successful stamp. See
+[download site deployment](agents/releases.md#download-site).
+
 ## Processes
 
 ```
