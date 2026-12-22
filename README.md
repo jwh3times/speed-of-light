@@ -222,8 +222,9 @@ command that fixes it; when an impostor holds the pipe, it names that process an
 Either way, its controls stay disabled. While the service isn't installed, it
 also offers **Install the service**: one administrator prompt, then `install` of the
 `sol-service.exe` beside the GUI, with no service config or startup profile (the defaults, with
-no caps). It
-follows the system's light or dark theme and high-contrast colours.
+no caps). The window has the project's colours, light or dark with the system, and uses your own
+colours in Windows high contrast. The one orange button is the main action: **Apply**, in the
+Tuning screen.
 
 The **History** screen graphs the picked GPU's last hour: temperature, core and memory clocks,
 power draw, utilization and each fan's duty. The GUI records a reading every second while it
@@ -249,11 +250,12 @@ folder, `%APPDATA%\SpeedOfLight\profiles\`, as the same TOML `sol apply` reads. 
 overwrites a file you edited by hand, it asks, and offers **Save as copy**. Edits you haven't
 saved stay when you close the window, and closing a profile or **Quit** asks before discarding
 them. After an apply, each item says whether it took effect, in plain words: Applied, Not
-enforced (with the value set and the one the driver reads back), Rejected, Blocked or Failed. An item blocked because nobody
-has verified it on your driver offers **Apply anyway**, for that one apply, after a warning
-that names the risk; one known to be broken never does. A profile that applies to more than one
-GPU asks before it applies. **Return to stock**, at the top of every screen, resets the picked
-GPU at once.
+enforced (with the value set and the one the driver reads back), Rejected, Blocked or Failed, each
+with an icon and a colour (green for Applied, red for Failed, amber for the rest). An item blocked
+because nobody has verified it on your driver offers **Apply anyway**, for that one apply, after a
+warning that names the risk; one known to be broken never does. A profile that applies to more
+than one GPU asks before it applies. **Return to stock**, at the top of every screen, resets the
+picked GPU at once.
 
 The **Profiles** screen lists every file in your profile folder, with why a file can't be used
 when it isn't a valid profile, and marks the one whose name the service's startup profile has:

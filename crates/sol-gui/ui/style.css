@@ -1,36 +1,61 @@
-/* The system's light or dark theme, and its forced colours (high contrast). System colours
-   (Canvas, CanvasText, ...) follow the theme by themselves; the accents below pick a pair. */
+/* The brand kit's palette (assets/brand/kit/system), light or dark with the system. Forced colours
+   (high contrast) replace every token with a system colour, in the block at the end: a new token
+   needs a line there too. Orange marks the action: --signal is only for the main confirmation
+   button, --accent for the selected tab and --symbol for the header's symbol. */
 
 :root {
   color-scheme: light dark;
-  --muted: color-mix(in srgb, CanvasText 68%, Canvas);
-  --line: color-mix(in srgb, CanvasText 18%, Canvas);
-  --card: color-mix(in srgb, CanvasText 4%, Canvas);
-  --error-bg: #fde7e9;
-  --error-line: #c42b1c;
-  --warning-bg: #fff4ce;
-  --warning-line: #9d5d00;
-  --focus: #005fb8;
+  --canvas: #f6f5f0;
+  --ink: #101114;
+  --card: #ffffff;
+  --muted: #50535c;
+  --line: #c6c7cc;
+  --disabled: var(--muted);
+  --disabled-line: var(--line);
+  --focus: #0056a0;
+  --accent: #ad3700;
+  --symbol: #101114;
+  /* Results: confirmed, to review, failed. Always beside their label. */
+  --success: #006447;
+  --warning-bg: #fff2cc;
+  --warning-line: #764900;
+  --error-bg: #ffe6ea;
+  --error-line: #a31232;
+  /* The main confirmation button, the same in both modes. */
+  --signal: #ff602f;
+  --signal-hover: #ff8059;
+  --signal-active: #e95021;
+  --signal-ink: #101114;
+  /* Return to stock's fill: Graphite's neutral, never orange. */
+  --stock: var(--line);
   /* The history graphs: a canvas takes no colour from the page, so history.js reads these. */
   --chart-text: var(--muted);
   --chart-grid: var(--line);
-  --chart-line-1: #005fb8;
-  --chart-line-2: #b44a00;
-  --chart-line-3: #0f7b0f;
-  --chart-line-4: #8239b8;
+  --chart-line-1: #ad3700;
+  --chart-line-2: #00569f;
+  --chart-line-3: #733ba1;
+  --chart-line-4: #006447;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --error-bg: #442726;
-    --error-line: #ff99a4;
-    --warning-bg: #433519;
-    --warning-line: #fce100;
-    --focus: #99ebff;
-    --chart-line-1: #60cdff;
-    --chart-line-2: #ffb77a;
-    --chart-line-3: #6ccb5f;
-    --chart-line-4: #d6a8ff;
+    --canvas: #101114;
+    --ink: #f6f5f0;
+    --card: #1c1e23;
+    --muted: #b2b6c1;
+    --line: #393c45;
+    --focus: #8ec9ff;
+    --accent: #ff602f;
+    --symbol: #ff602f;
+    --success: #69dfb3;
+    --warning-bg: #392d16;
+    --warning-line: #ffd170;
+    --error-bg: #3c2026;
+    --error-line: #ff929b;
+    --chart-line-1: #ff885e;
+    --chart-line-2: #8ec9ff;
+    --chart-line-3: #d2acff;
+    --chart-line-4: #69dfb3;
   }
 }
 
@@ -40,42 +65,80 @@
 
 body {
   margin: 0;
-  background: Canvas;
-  color: CanvasText;
-  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  background: var(--canvas);
+  color: var(--ink);
+  accent-color: var(--focus);
+  font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
 header,
 main {
-  padding: 0 20px;
+  padding: 0 24px;
+}
+
+main {
+  padding-bottom: 24px;
 }
 
 header {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 16px;
+  padding-top: 12px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The kit's smallest size for the symbol is 32 px. */
+.brand-symbol {
+  flex: none;
+  height: 32px;
+  fill: var(--symbol);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
 h1 {
-  font-size: 20px;
-  margin: 14px 0;
+  margin: 0;
 }
 
 h2 {
-  font-size: 16px;
-  margin: 20px 0 8px;
+  margin: 24px 0 8px;
 }
 
 h3 {
-  font-size: 15px;
   margin: 0;
 }
 
 h4 {
-  font-size: 13px;
   margin: 12px 0 4px;
+}
+
+/* The kit's 24-unit icons, in the colour of the text beside them. */
+.icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .quiet {
@@ -100,9 +163,9 @@ h4 {
   display: block;
   margin: 16px 0 0;
   padding: 12px 14px;
-  border: 1px solid;
+  border: 1px solid var(--line);
   border-left-width: 4px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .banner-error {
@@ -139,17 +202,56 @@ code {
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 8px;
+  padding: 7px 14px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
   font: inherit;
-  margin-top: 10px;
-  padding: 5px 14px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: ButtonFace;
-  color: ButtonText;
+}
+
+/* Not the kit's orange hover: orange is for the main action only. A tab's border is its underline,
+   which only the selected one has. */
+button:enabled:where(:not([role="tab"])):hover {
+  border-color: var(--ink);
 }
 
 button:disabled {
-  color: GrayText;
+  border-color: var(--disabled-line);
+  color: var(--disabled);
+}
+
+/* The main confirmation action. Its fill shows through the border; high contrast draws one. */
+button.primary:enabled {
+  border-color: transparent;
+  background: var(--signal);
+  color: var(--signal-ink);
+  font-weight: 700;
+}
+
+button.primary:enabled:hover {
+  background: var(--signal-hover);
+}
+
+button.primary:enabled:active {
+  background: var(--signal-active);
+}
+
+/* Return to stock: a filled neutral, unlike the main action and every other button. */
+button.stock:enabled {
+  border-color: transparent;
+  background: var(--stock);
+  font-weight: 600;
+}
+
+button.stock:enabled:hover {
+  border-color: var(--ink);
 }
 
 :focus-visible {
@@ -159,15 +261,15 @@ button:disabled {
 
 .gpus {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 16px;
 }
 
 .gpu {
   display: block;
-  padding: 12px 14px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--card);
 }
 
@@ -177,7 +279,7 @@ button:disabled {
 
 .pair {
   display: grid;
-  grid-template-columns: minmax(9em, 12em) 1fr;
+  grid-template-columns: minmax(min(9em, 45%), 12em) minmax(0, 1fr);
   gap: 8px;
   padding: 2px 0;
 }
@@ -188,6 +290,20 @@ button:disabled {
 
 .pair dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* n/a, a reading there isn't, in the kit's neutral. */
+.unavailable {
+  color: var(--muted);
+}
+
+/* Readings line up: every digit is as wide as the next. */
+.pair dd,
+.item-head,
+.control,
+.history-legend {
   font-variant-numeric: tabular-nums;
 }
 
@@ -208,12 +324,10 @@ sol-backends {
 }
 
 /* The header's tools, on every screen: the GPU picker and Return to stock. */
-header {
-  flex-wrap: wrap;
-}
-
 .header-tools {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
   margin-left: auto;
@@ -223,21 +337,67 @@ header {
   margin-top: 0;
 }
 
+#service-version {
+  margin: 0;
+}
+
 select,
 input[type="text"],
 input[type="number"] {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 7px 8px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
   font: inherit;
-  padding: 3px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: Field;
-  color: FieldText;
+}
+
+select:disabled,
+input[type="text"]:disabled,
+input[type="number"]:disabled {
+  border-color: var(--disabled-line);
+  color: var(--disabled);
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+input[type="range"] {
+  min-height: 36px;
+}
+
+input[type="file"] {
+  max-width: 100%;
+  min-height: 36px;
+  color: var(--muted);
+  font: inherit;
+}
+
+::file-selector-button {
+  min-height: 36px;
+  margin-right: 8px;
+  padding: 7px 14px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+::file-selector-button:hover {
+  border-color: var(--ink);
 }
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  padding: 0 20px;
+  padding: 0 24px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -247,12 +407,17 @@ input[type="number"] {
   border-bottom: 3px solid transparent;
   border-radius: 0;
   background: none;
-  color: CanvasText;
-  padding: 8px 12px;
+  color: var(--muted);
+  padding: 9px 12px 6px;
+}
+
+.tabs [role="tab"]:hover {
+  color: var(--ink);
 }
 
 .tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--focus);
+  border-bottom-color: var(--accent);
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -265,8 +430,10 @@ input[type="number"] {
 
 .field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .field button {
@@ -274,18 +441,19 @@ input[type="number"] {
 }
 
 .draft {
-  margin-top: 12px;
-  padding: 12px 14px;
+  margin-top: 16px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--card);
 }
 
 .control {
-  margin: 12px 0 0;
-  padding: 8px 12px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 8px 16px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .control legend {
@@ -297,8 +465,9 @@ input[type="number"] {
 .units,
 .slider-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 8px;
   margin: 4px 0;
 }
 
@@ -315,8 +484,12 @@ input[type="number"] {
   width: 6em;
 }
 
+/* A checkbox's or radio's label: as tall a target as a button. */
 label.inline {
-  margin-right: 10px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-right: 8px;
 }
 
 .warning {
@@ -330,14 +503,24 @@ label.inline {
   padding: 8px 12px;
   border: 1px solid var(--error-line);
   border-left-width: 4px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--error-bg);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  margin-top: 8px;
+}
+
+.actions button {
+  margin-top: 0;
+}
+
+.actions + .quiet {
+  margin-top: 8px;
 }
 
 /* The profile manager. */
@@ -349,9 +532,9 @@ label.inline {
 
 .profile {
   margin: 0 0 8px;
-  padding: 8px 12px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--card);
 }
 
@@ -367,12 +550,10 @@ label.inline {
   font-size: 0.9em;
 }
 
-.startup-actions {
-  margin-top: 16px;
-}
-
-.banner > button {
-  margin-top: 8px;
+.startup-actions,
+sol-app-rules {
+  display: block;
+  margin-top: 24px;
 }
 
 /* The fan-curve editor: hand-written SVG, coloured only from here. */
@@ -428,7 +609,7 @@ label.inline {
 }
 
 .fan-point {
-  fill: Canvas;
+  fill: var(--card);
   stroke: var(--focus);
   stroke-width: 2;
   cursor: grab;
@@ -447,7 +628,7 @@ label.inline {
 }
 
 .fan-point:focus-visible {
-  stroke: CanvasText;
+  stroke: var(--ink);
   stroke-width: 3;
 }
 
@@ -465,6 +646,7 @@ label.inline {
 }
 
 .fan-advanced summary {
+  padding: 8px 0;
   cursor: pointer;
   font-weight: 600;
 }
@@ -481,10 +663,11 @@ label.inline {
 .result {
   display: block;
   margin: 16px 0 0;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
+  padding: 12px 16px;
+  border: 1px solid var(--success);
   border-left-width: 4px;
-  border-radius: 4px;
+  border-radius: 6px;
+  background: var(--card);
 }
 
 .result-partial {
@@ -500,29 +683,61 @@ label.inline {
   margin-top: 8px;
 }
 
+.result-device > button {
+  margin-right: 8px;
+}
+
 .items {
+  list-style: none;
   margin: 4px 0 0;
-  padding-left: 1.2em;
+  padding: 0;
+}
+
+/* Everything under an item's label lines up with it, past the icon. */
+.item {
+  margin-top: 8px;
+  padding-left: 28px;
 }
 
 .item p {
   margin: 2px 0;
 }
 
-.item-head {
-  font-variant-numeric: tabular-nums;
+.item .item-head {
+  margin-left: -28px;
+}
+
+.status .icon {
+  margin-right: 8px;
+  vertical-align: -5px;
+}
+
+/* Mint for what was confirmed, amber for what needs a look, rose for a failure. */
+.item-applied .status {
+  color: var(--success);
+}
+
+.item-not_enforced .status,
+.item-rejected .status,
+.item-blocked .status {
+  color: var(--warning-line);
+}
+
+.item-failed .status {
+  color: var(--error-line);
 }
 
 dialog {
   max-width: 34em;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: Canvas;
-  color: CanvasText;
+  padding: 16px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
 }
 
 dialog::backdrop {
-  background: color-mix(in srgb, CanvasText 30%, transparent);
+  background: rgb(16 17 20 / 60%);
 }
 
 dialog h2 {
@@ -648,9 +863,45 @@ dialog h2 {
   display: none;
 }
 
+/* A narrow window, or a zoomed one: the four tabs still fit on one line. */
+@media (max-width: 480px) {
+  header,
+  main,
+  .tabs {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .tabs [role="tab"] {
+    gap: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+}
+
 /* High contrast: the system picks every colour. Borders stay, so the structure does too. */
 @media (forced-colors: active) {
   :root {
+    --canvas: Canvas;
+    --ink: CanvasText;
+    --card: Canvas;
+    --muted: CanvasText;
+    --line: CanvasText;
+    --disabled: GrayText;
+    --disabled-line: GrayText;
+    --focus: Highlight;
+    --accent: Highlight;
+    --symbol: CanvasText;
+    --success: CanvasText;
+    --warning-bg: Canvas;
+    --warning-line: CanvasText;
+    --error-bg: Canvas;
+    --error-line: CanvasText;
+    --signal: ButtonFace;
+    --signal-hover: ButtonFace;
+    --signal-active: ButtonFace;
+    --signal-ink: ButtonText;
+    --stock: ButtonFace;
     --chart-text: CanvasText;
     --chart-grid: GrayText;
     --chart-line-1: CanvasText;
@@ -670,8 +921,15 @@ dialog h2 {
   dialog,
   select,
   input,
-  button {
+  button,
+  button.primary:enabled,
+  button.stock:enabled {
     border-color: CanvasText;
+  }
+
+  /* A transparent border is drawn in high contrast: only the selected tab is underlined. */
+  .tabs [role="tab"] {
+    border-bottom-color: Canvas;
   }
 
   .warning {

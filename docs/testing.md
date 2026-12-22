@@ -572,11 +572,13 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
 
 **Appearance**, on every screen:
 
-17. Light and dark mode: the text reads clearly, borders and focus rings show, and the selected
-    tab is marked.
+17. Light and dark mode: the text reads clearly, borders and focus rings show, the selected tab is
+    underlined, only Tuning's *Apply* is an orange button, and each apply result's icon and colour
+    are beside its label.
 18. High contrast, in a dark and a light theme: every colour comes from the theme, the graphs and
     the fan curve are drawn in its colours and again when it changes, the lines still differ by
-    dash, the selected curve point and the focused control stand out, and nothing disappears.
+    dash, only the selected tab is underlined, the selected curve point and the focused control
+    stand out, and nothing disappears.
 
 ### Service acceptance run (manual, elevated, simulated GPUs)
 

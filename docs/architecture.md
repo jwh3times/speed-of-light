@@ -159,7 +159,9 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     user's browser.
   - **The frontend** (`crates/sol-gui/ui/`): plain HTML, CSS and JavaScript web components with
     no build step, embedded at compile time ([ADR 0005](adr/0005-the-gui-frontend-has-no-build-step.md)).
-    It only presents: it follows the system's light or dark theme and forced colours, and
+    It only presents. Its one stylesheet takes the brand kit's colours as tokens, light or dark
+    with the system, and forced colours replace each token with a system colour; the kit's icons
+    are SVG symbols in `ui/index.html`, always beside their text. It
     announces only changes to the service's state, the crash guard and apply results, never
     the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
     last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in

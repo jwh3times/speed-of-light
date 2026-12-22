@@ -105,13 +105,13 @@ class Chart {
   }
 
   updateLegend(chart) {
-    const rows = chart.series.map((s, i) => [i % LINES, `${s.label}: ${s.summary}`]);
+    const rows = chart.series.map((s, i) => [i % LINES, `${s.label}: ${s.summary}`, s.summary.startsWith("n/a")]);
     const joined = rows.map(([n, text]) => `${n}${text}`).join("\n");
     if (this.legend.dataset.rows === joined) return;
     this.legend.replaceChildren(
-      ...rows.map(([n, text]) => {
+      ...rows.map(([n, text, unavailable]) => {
         const li = el("li");
-        li.append(el("span", `history-swatch history-line-${n + 1}`), el("span", "", text));
+        li.append(el("span", `history-swatch history-line-${n + 1}`), el("span", unavailable ? "unavailable" : "", text));
         return li;
       }),
     );

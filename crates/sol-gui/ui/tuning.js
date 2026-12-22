@@ -6,7 +6,7 @@
 // Controls are updated in place, and a control the user is in is never overwritten by the poll,
 // so a drag or a half-typed number survives it.
 
-import { button, command, el, focusTrail, restoreFocus, setText, setValue, uniqueId } from "./components.js";
+import { button, command, el, focusTrail, icon, restoreFocus, setText, setValue, uniqueId } from "./components.js";
 import { FanEditor } from "./fan.js";
 
 /** One slider with its number box: the power limit, or a clock offset. */
@@ -166,7 +166,9 @@ class TuningPanel extends HTMLElement {
     });
     this.fans = new FanEditor(this);
     const actions = el("div", "actions");
-    this.apply = button("Apply", () => command(this, "apply"));
+    this.apply = button("Apply", () => command(this, "apply"), "tuning");
+    // The window's one main action, and so its only Signal orange button.
+    this.apply.classList.add("primary");
     this.save = button("Save", () => command(this, "save"));
     this.close = button("Close profile", () => command(this, "close_draft"));
     this.close.title = "Close it, discarding changes that aren't saved. Its file stays as it is.";
@@ -241,6 +243,15 @@ class TuningPanel extends HTMLElement {
   }
 }
 
+/** Each outcome's icon. Its colour is the stylesheet's, by the item's class. */
+const OUTCOME_ICONS = {
+  applied: "verified",
+  not_enforced: "warning",
+  rejected: "blocked",
+  blocked: "blocked",
+  failed: "warning",
+};
+
 /** The last apply's or return to stock's result, item by item (GUI-3). */
 class ResultPanel extends HTMLElement {
   connectedCallback() {
@@ -277,7 +288,9 @@ class ResultPanel extends HTMLElement {
     for (const i of d.items) {
       const li = el("li", `item item-${i.outcome}`);
       const head = el("p", "item-head");
-      head.append(el("strong", "", `${i.label}: `), document.createTextNode(i.item));
+      const status = el("strong", "status", `${i.label}: `);
+      status.prepend(icon(OUTCOME_ICONS[i.outcome]));
+      head.append(status, document.createTextNode(i.item));
       li.append(head, el("p", "", i.explanation));
       if (i.wanted !== null) {
         const pairs = el("dl", "pairs");
@@ -297,10 +310,10 @@ class ResultPanel extends HTMLElement {
     box.append(list);
     // Once per GPU, however many of its items were blocked.
     if (d.items.some((i) => i.hardware_report)) {
-      box.append(button("Open the hardware-report guide", () => command(this, "open_hardware_report_guide")));
+      box.append(button("Open the hardware-report guide", () => command(this, "open_hardware_report_guide"), "gpu"));
     }
     if (d.apply_anyway) {
-      const anyway = button("Apply anyway…", () => command(this, "apply_anyway", { device: d.device }));
+      const anyway = button("Apply anyway…", () => command(this, "apply_anyway", { device: d.device }), "warning");
       anyway.disabled = !enabled;
       box.append(anyway);
     }

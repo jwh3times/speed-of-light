@@ -10,7 +10,7 @@
   (`crates/sol-service/src/winsvc.rs`, `registration.rs`), when the release zip's contents change
   (`.github/workflows/release.yml`'s `package` job), when a build step or the toolchain pin
   (`rust-toolchain.toml`) changes, or when a GUI screen or feature is added or changes
-  (`crates/sol-gui/ui/index.html`, `crates/sol-gui/ui/*.js`, `crates/sol-gui/src/`).
+  (`crates/sol-gui/ui/index.html`, `style.css`, `*.js`, `crates/sol-gui/src/`).
 - `ROADMAP.md`: what is done and what comes next. Update its "Done" list when a feature lands;
   reordering or adding plans is the owner's call.
 - `CONTRIBUTING.md`: how to contribute hardware reports and code, the checks a PR passes, the
@@ -74,10 +74,11 @@
   lists (`crates/sol-gui/src/platform.rs`), or when `.claude/settings.json` changes. The `shared:`
   blocks are written by `scripts/sync-agents.mjs`; never edit them here.
 - `CLAUDE.md`: imports `AGENTS.md` for Claude Code. `owner-only`.
-- `assets/brand/README.md`: the brand kit snapshot and the app icon, its two masters, its sizes and
-  how to regenerate it. Update when the masters, the sizes or the generator change
+- `assets/brand/README.md`: the brand kit snapshot, what uses it, and the app icon, its two masters,
+  its sizes and how to regenerate it. Update when the masters, the sizes or the generator change
   (`assets/brand/make-icons.mjs`, `icons.mjs`), or the GUI's icon path does
-  (`crates/sol-gui/tauri.conf.json`).
+  (`crates/sol-gui/tauri.conf.json`), or what the GUI takes from the kit does
+  (`crates/sol-gui/ui/style.css`, `index.html`).
 - `assets/brand/kit/`: the brand kit as delivered at v0.15.0, its `README.md` and campaign
   `copy.md` included. `frozen`: a snapshot that is never edited; a new delivery replaces it whole.
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process

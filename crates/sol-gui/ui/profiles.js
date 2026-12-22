@@ -130,8 +130,8 @@ class ProfileManager extends HTMLElement {
       return li;
     }
     const actions = el("div", "actions");
-    const act = (text, name, args, usable) => {
-      const b = button(text, () => command(this, name, args));
+    const act = (text, name, args, usable, iconName) => {
+      const b = button(text, () => command(this, name, args), iconName);
       b.dataset.action = name;
       b.disabled = !usable;
       return b;
@@ -146,7 +146,7 @@ class ProfileManager extends HTMLElement {
     rename.dataset.action = "rename";
     rename.disabled = !valid;
     actions.append(
-      act("Apply", "apply_profile", { file: p.file }, enabled && valid),
+      act("Apply", "apply_profile", { file: p.file }, enabled && valid, "tuning"),
       rename,
       act("Duplicate", "duplicate_profile", { file: p.file }, valid),
       act("Delete…", "delete_profile", { file: p.file }, true),
