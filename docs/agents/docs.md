@@ -49,7 +49,7 @@
   `crates/sol-gui/tests/profiles.rs`, `core.rs` and `apps.rs`).
 - `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware
   reports) and how to add coverage. Update when a test layer, a fault in `sim::Faults` or a test
-  command changes.
+  command changes, or what the GUI accessibility pass must check does (`crates/sol-gui/ui/`).
 - `crates/sol-core/tests/fixtures/recordings/README.md` and
   `crates/sol-service/tests/fixtures/recordings/README.md`: each committed recording fixture's
   source, schema, hardware, synthetic responses, protected behaviour and test. Update in the same

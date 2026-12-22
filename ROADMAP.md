@@ -2,11 +2,12 @@
 
 ## Done (0.24.x, pre-alpha)
 
+- The tray GUI has the brand kit's look in light and dark, keeps Windows high contrast, and gives
+  each apply result an icon and a colour (0.24.11, #166).
 - The download page, <https://speed-of-light.jerryholland00.workers.dev/>: the latest Windows zip
   with its version and SHA-256, and how to check and install it. The page works without JavaScript
   and CI checks it (0.24.4, #164), the release workflow stamps and deploys it (0.24.6, #165), and
-  it first went live in 0.24.7, counting page views without cookies (#197). The GUI in the same
-  theme is #166.
+  it first went live in 0.24.7, counting page views without cookies (#197).
 - The record/replay device is complete (#20), built in the slices below from 0.14.0: a user's
   recording can become a CI regression test. The whole workflow, from capture to replay, is tested
   on simulated GPUs, and the recorder's CPU and memory use is measured against a budget (0.24.1,
