@@ -372,8 +372,9 @@ Hardware reports are the most valuable contribution, and they don't need any cod
    change and its exact value, each read-back, what the driver returned and how long it took.
    That shows a maintainer whether the driver refused a change or accepted one it didn't
    apply. Recording needs `--write` and changes nothing itself; it's redacted like
-   `sol record`'s files, and `sol recording inspect selftest.json` shows what it holds before
-   you share it. The file must be new: the selftest stops before its first change if it isn't.
+   `sol record`'s files. Before you share it, run `sol recording inspect selftest.json` for a
+   summary, and look through the file itself to check it holds nothing private.
+   The file must be new: the selftest stops before its first change if it isn't.
    The report on screen is the same with or without it. The recording is saved however the
    selftest ends, even when it stops at once because the driver refused to be read. If the
    recording can't be saved, the selftest still puts every setting back and says why on stderr,
