@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.15] - 2026-12-23
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#212)
+
 ## [0.24.14] - 2026-12-22
 
 ### Changed
