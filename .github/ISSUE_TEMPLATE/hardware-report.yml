@@ -42,8 +42,9 @@ body:
       label: Selftest recording (optional)
       description: >-
         If you ran `sol selftest --write --record selftest.json`, run
-        `sol recording inspect selftest.json` first and check it holds nothing private. Then
-        drag the file in here. If GitHub refuses `.json`, rename it to end in `.txt`.
+        `sol recording inspect selftest.json` first, and look through the file itself to check it
+        holds nothing private. Then drag it in here. If GitHub refuses `.json`, rename it to end
+        in `.txt`.
   - type: textarea
     id: notes
     attributes:
