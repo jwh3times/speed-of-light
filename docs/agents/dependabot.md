@@ -97,8 +97,9 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   change and named without replacing anything).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
-  tokio), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json` (the
-  config schema a Tauri major can change).
+  tokio), `crates/sol-gui/src/windows.rs` (windows-sys: the UAC prompt, the `Run` key and the
+  process snapshot), `crates/sol-gui/build.rs` (tauri-build) and `crates/sol-gui/tauri.conf.json`
+  (the config schema a Tauri major can change).
 - `clippy.toml` and `rustfmt.toml`, for a toolchain-adjacent change.
 - The `with:` inputs in `ci.yml` and `release.yml`.
 
