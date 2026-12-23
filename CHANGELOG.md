@@ -15,6 +15,15 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.13] - 2026-12-22
+
+### Changed
+
+- The map that tells coding agents which document to update (`docs/agents/docs.md`) now covers test
+  files, guarding tests, `sol selftest`'s options and exit codes, the stop keys, recording fixtures,
+  a dependency's new or moved uses, and the hardware-report form. A change to one of these used to
+  match no entry, so its document could go stale unnoticed (#170)
+
 ## [0.24.12] - 2026-12-22
 
 ### Changed
