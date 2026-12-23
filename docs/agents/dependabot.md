@@ -19,11 +19,12 @@ and in the scheduled review. These facts apply to this repository only.
   `serde_json` and `toml` carry the IPC wire format, the profiles, the GUI's app rules and the
   compiled-in compat matrix; `thiserror` and `anyhow` the errors; `tracing` the logs, and
   `tracing-appender` the installed service's log files. `tempfile` publishes recordings without
-  overwriting existing files (a finished segment's `.partial` file renamed through a `TempPath`
-  whose cleanup is disabled, so a failed publish never deletes it, and a recovered segment and a
-  selftest recording through a `NamedTempFile`, which `persist_noclobber` names and `keep` keeps
-  when the name was taken) and provides temporary test folders. `sha2` computes the SHA-256
-  checksum that seals each recording (`sol-core`). `proptest` is test-only.
+  overwriting existing files and provides temporary test folders. A finished segment's `.partial`
+  file is renamed through a `TempPath` whose cleanup is disabled, so a failed publish never deletes
+  it. A recovered segment, an extracted fixture and a selftest recording are each written to a
+  `NamedTempFile`, which `persist_noclobber` names. When the name was taken, `keep` keeps the
+  selftest recording; the other two are deleted, since what they were made from is still there. `sha2`
+  computes the SHA-256 checksum that seals each recording (`sol-core`). `proptest` is test-only.
   `nvml-wrapper-sys` and `libloading` are declared in `[workspace.dependencies]` for the backends
   to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the
@@ -89,7 +90,8 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   `crates/sol-cli/src/signals.rs` (tokio's `signal` feature: Ctrl+C and Ctrl+Break end a capture,
   and stop a selftest after the step under way), `crates/sol-cli/src/record.rs` (tempfile's
   `TempPath::persist_noclobber` publishes a segment, and `disable_cleanup` keeps one that can't be
-  published), `crates/sol-cli/src/recording.rs` (tempfile, a recovered segment) and
+  published), `crates/sol-cli/src/recording.rs` (tempfile: `publish` names a recovered segment or an
+  extracted fixture without replacing anything) and
   `crates/sol-cli/src/selftest.rs` (tempfile, a selftest recording reserved before the first
   change and named without replacing anything).
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
@@ -109,8 +111,15 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   the fix is never to update the pin in a dependency PR.
 - **A recording's checksum covers `serde_json`'s compact output.** `sol record` hashes the
   document as `serde_json` writes it, and `Recording::from_json` recomputes the hash from the parsed
-  document. A `serde_json` bump that changes how a value serializes (a float's digits, say) makes
-  recordings written before it fail validation, and no test notices: each one records afresh.
+  document. A `serde_json` bump that changes how a value serializes (a float's digits, say), or a
+  `sha2` bump that changes the hash, makes recordings written before it fail validation. The
+  committed fixtures (`crates/*/tests/fixtures/recordings/`) catch such a change to `sha2`, or to
+  `serde_json` for a value they hold: `every_fixture_is_valid_and_listed_with_its_provenance`, in
+  sol-core's and sol-service's `tests/regressions.rs`, loads each one through
+  `Recording::from_json`. The other tests record afresh, so none notices a change that reaches only
+  what no fixture holds: a selftest recording; a timed recording with failed reads, rediscoveries,
+  retention or an extracted selection, or a later segment; a negative float or one written with an
+  exponent; and an escaped or non-ASCII string.
 - **No test touches a GPU.** The hermetic suite uses `sol_core::sim::SimulatedGpu` and fakes; the
   live probes are `#[ignore]`d and run in no CI job. A green CI says nothing about NVML on real
   hardware (Review triggers).
