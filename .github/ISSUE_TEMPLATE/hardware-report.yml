@@ -37,6 +37,15 @@ body:
       description: Changes each setting slightly for a few seconds and restores it.
       render: text
   - type: textarea
+    id: selftest-recording
+    attributes:
+      label: Selftest recording (optional)
+      description: >-
+        If you ran `sol selftest --write --record selftest.json`, run
+        `sol recording inspect selftest.json` first, and look through the file itself to check it
+        holds nothing private. Then drag it in here. If GitHub refuses `.json`, rename it to end
+        in `.txt`.
+  - type: textarea
     id: notes
     attributes:
       label: Anything else
