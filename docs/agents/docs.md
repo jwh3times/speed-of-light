@@ -3,12 +3,11 @@
 ## Doc map
 
 - `README.md`: what Speed of Light is, how to download and run a release, the CLI's main commands,
-  building from source, and "Help verify your GPU"; for users and contributors. Update when a
-  `sol` or `sol-service` command or flag changes (`crates/sol-cli/src/main.rs`,
-  `crates/sol-cli/src/recording.rs`, `crates/sol-service/src/cli.rs`), what `install` sets up
-  changes
-  (`crates/sol-service/src/winsvc.rs`, `registration.rs`), when the release zip's contents change
-  (`.github/workflows/release.yml`'s `package` job), when a build step or the toolchain pin
+  building from source, and "Help verify your GPU"; for users and contributors. Update when a `sol`
+  or `sol-service` command, flag or exit code changes (`crates/sol-cli/src/main.rs`, `record.rs`,
+  `recording.rs`, `selftest.rs`, `crates/sol-service/src/cli.rs`, `main.rs`), what `install` sets up
+  changes (`crates/sol-service/src/winsvc.rs`, `registration.rs`), when the release zip's contents
+  change (`.github/workflows/release.yml`'s `package` job), when a build step or the toolchain pin
   (`rust-toolchain.toml`) changes, or when a GUI screen or feature is added or changes
   (`crates/sol-gui/ui/index.html`, `style.css`, `*.js`, `crates/sol-gui/src/`).
 - `ROADMAP.md`: what is done and what comes next. Update its "Done" list when a feature lands;
@@ -16,6 +15,10 @@
 - `CONTRIBUTING.md`: how to contribute hardware reports and code, the checks a PR passes, the
   licence of contributions and the DCO sign-off. Update when the checks CI runs change
   (`.github/workflows/ci.yml`) or the contribution process does.
+- `.github/ISSUE_TEMPLATE/*.yml`: the issue forms, so far the hardware report's: what a reporter
+  runs and attaches. Update when what a report asks for changes: the steps in the README's "Help
+  verify your GPU", or what `sol doctor` or `sol selftest` gives a reporter to attach
+  (`crates/sol-cli/src/direct.rs`, `selftest.rs`).
 - `SECURITY.md`: how to report a vulnerability. `owner-only`.
 - `CHANGELOG.md`: one dated section per version a merge mints, stamped by the release workflow's
   `scripts/stamp-changelog.mjs` after the merge (`docs/agents/releases.md`). `frozen`: no branch
@@ -34,22 +37,27 @@
   `host.rs`, `winsvc.rs`, `registration.rs`, `trust.rs`, `config.rs`, `startup_profile.rs`,
   `crates/sol-ipc/`), or how the GUI reaches the service or the OS, or what it does on its own
   (`crates/sol-gui/src/platform.rs`, `windows.rs`, `manager.rs`, `pipe.rs`, `core.rs`, `apps.rs`),
-  or how its frontend is built, draws or keeps the focus (`crates/sol-gui/ui/`), or how a
-  recording is written, checked or replayed (`crates/sol-core/src/recording/`,
-  `crates/sol-cli/src/record.rs`, `recording.rs`). Also update for changes to the static download
-  page's structure, release placeholders, stamping or resource policy (`site/`, `scripts/site.mjs`,
+  or how its frontend is built, draws or keeps the focus (`crates/sol-gui/ui/`), or how a recording
+  is written, checked or replayed (`crates/sol-core/src/recording/`, `crates/sol-cli/src/record.rs`,
+  `recording.rs`, `selftest.rs`), or how `sol` handles the stop keys
+  (`crates/sol-cli/src/signals.rs`). Also update for changes to the static download page's
+  structure, release placeholders, stamping or resource policy (`site/`, `scripts/site.mjs`,
   `wrangler.jsonc` and the `site` job in `.github/workflows/release.yml`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
-  that adds or changes an invariant or renames its guarding test (`crates/sol-core/src/tuner.rs`,
-  `fan.rs`, `crashguard.rs`, `crates/sol-service/tests/service.rs`, each crate's
-  `tests/regressions.rs`, and the unit tests in
-  `crates/sol-service/src/registration.rs`, `trust.rs`, `winsvc.rs`, `config.rs` and
+  that adds or changes an invariant, or adds, renames or removes its guarding test, in any crate
+  (for example `crates/sol-core/src/tuner.rs`, `fan.rs`, `crashguard.rs`, `compat.rs` and
+  `profile.rs`, `crates/sol-service/tests/service.rs`, each crate's `tests/regressions.rs`, and the
+  unit tests in `crates/sol-service/src/registration.rs`, `trust.rs`, `winsvc.rs`, `config.rs` and
   `startup_profile.rs`, `crates/sol-ipc/src/identity.rs` and `pipe.rs`, the tests in
-  `crates/sol-cli/src/main.rs`, `crates/sol-gui/src/pipe.rs` and `apps.rs`, and
-  `crates/sol-gui/tests/profiles.rs`, `core.rs` and `apps.rs`).
-- `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware
-  reports) and how to add coverage. Update when a test layer, a fault in `sim::Faults` or a test
-  command changes, or what the GUI accessibility pass must check does (`crates/sol-gui/ui/`).
+  `crates/sol-cli/src/main.rs`, `crates/sol-gui/src/pipe.rs` and `apps.rs`,
+  `crates/sol-gui/tests/profiles.rs`, `core.rs` and `apps.rs`, and the selftest's
+  `crates/sol-cli/src/selftest.rs`, `selftest/tests.rs` and `crates/sol-cli/tests/selftest.rs`).
+- `docs/testing.md`: the test layers (hermetic, simulation, live read-only probes, hardware reports)
+  and how to add coverage. Update when a test layer, a fault in `sim::Faults`, a test command or
+  what the GUI accessibility pass must check (`crates/sol-gui/ui/`) changes, when a crate gains,
+  loses or renames an integration test file (`crates/*/tests/*.rs`) or a unit-test file
+  (`crates/*/src/**/tests.rs`), or when `sol selftest`'s options or exit codes change
+  (`crates/sol-cli/src/main.rs`, `selftest.rs`).
 - `crates/sol-core/tests/fixtures/recordings/README.md` and
   `crates/sol-service/tests/fixtures/recordings/README.md`: each committed recording fixture's
   source, schema, hardware, synthetic responses, protected behaviour and test. Update in the same
@@ -91,10 +99,13 @@
   `dependabot` skill. Update when `.github/dependabot.yml`, a workflow's toolchain or install steps,
   `rust-toolchain.toml` or the workspace's main dependencies change, when an existing dependency
   gains a feature or a new use (the `features` lists in `Cargo.toml` and `crates/*/Cargo.toml`, such
-  as `sol-gui`'s `windows-sys`), or when a vendored library is added, re-vendored or removed
-  (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the
-  `-text` rule in `.gitattributes`); `docs/adr/0005-the-gui-frontend-has-no-build-step.md` too
-  when the vendoring policy itself changes.
+  as `sol-gui`'s `windows-sys`, or new calls in the code, such as `tempfile`'s in
+  `crates/sol-cli/src/selftest.rs`), when a use the guide places in a named file moves to another
+  file, new or not, when a sealed recording fixture is added or removed
+  (`crates/*/tests/fixtures/recordings/`), or when a vendored library is added, re-vendored or
+  removed (`crates/sol-gui/ui/vendor/`, its `manifest.json` and the `-text` rule in
+  `.gitattributes`); `docs/adr/0005-the-gui-frontend-has-no-build-step.md` too when the vendoring
+  policy itself changes.
 - `docs/agents/guard.md`: the commands `scripts/guard.mjs` denies or asks about here, and the
   paths it protects, on top of its universal rules. Update when a `sol` or `sol-service` command
   that writes to hardware is added or renamed, or a never-remove path in
