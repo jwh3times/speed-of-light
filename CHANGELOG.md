@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.17] - 2026-12-23
+
+### Added
+
+- The hardware-report issue form has an optional field for the recording that
+  `sol selftest --write --record` makes, which takes the file as an attachment. It asks you to
+  inspect the recording and look through the file for anything private before you share it (#185)
+
 ## [0.24.16] - 2026-12-23
 
 ### Changed
