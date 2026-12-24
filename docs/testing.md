@@ -369,8 +369,11 @@ regression:
    `Replay::finish`.
 4. Add the fixture's README row.
 
-While schema 1 is still being completed (ADR 0009), a change to it rebuilds the simulated
-fixtures rather than migrating them: delete each, run its scenario again, and review the result.
+A change that breaks an existing recording bumps `recording_schema` and ships a migration tool
+([ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md)). The same change migrates the
+committed fixtures, or rebuilds the simulated ones: delete each, run its scenario again, and
+review the result.
+
 A passing regression proves how Speed of Light responds to that evidence. It is no evidence
 about the driver: a simulated fixture, a synthetic response or a passing replay never supports a
 compatibility-matrix entry, which needs a hardware report or `selftest` output
