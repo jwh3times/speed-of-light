@@ -108,7 +108,8 @@ from working against the user.
 
 ## Known gaps
 
-These are tracked in ROADMAP.md, or in the issue named:
+A gap with work planned names its issue or says it's on the [roadmap](../ROADMAP.md). The rest are
+accepted limits:
 
 - **Killed between restarts.** If the installed service is killed while a curve or fixed duty is
   active, the fans stay at the last duty for the seconds until Windows restarts it (2 s, 2 s,

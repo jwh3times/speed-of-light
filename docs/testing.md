@@ -369,8 +369,11 @@ regression:
    `Replay::finish`.
 4. Add the fixture's README row.
 
-While schema 1 is still being completed (ADR 0009), a change to it rebuilds the simulated
-fixtures rather than migrating them: delete each, run its scenario again, and review the result.
+A change that breaks an existing recording bumps `recording_schema` and ships a migration tool
+([ADR 0009](adr/0009-recordings-are-shareable-diagnostics.md)). The same change migrates the
+committed fixtures, or rebuilds the simulated ones: delete each, run its scenario again, and
+review the result.
+
 A passing regression proves how Speed of Light responds to that evidence. It is no evidence
 about the driver: a simulated fixture, a synthetic response or a passing replay never supports a
 compatibility-matrix entry, which needs a hardware report or `selftest` output
@@ -379,16 +382,16 @@ compatibility-matrix entry, which needs a hardware report or `selftest` output
 ## Layer 2: closed-loop simulation (hermetic, every PR)
 
 `crates/sol-service/tests/service.rs` runs the real `Service` against `SimulatedGpu`. That
-covers the thermal model, firmware auto-fan, the power cap and fault injection (ignored writes,
-permission errors, dead sensors, failing fan writes, lost device), a driver that is still
-loading when the service starts, a tuning tool that starts later, policy caps binding the
-startup profile and every request, a rejected service config blocking every write but a return
-to stock, what `status` reports about the startup profile in each state and the caps in force,
-what it reports for the installed service's next start when `set-startup-profile`'s staging sets
-or clears the startup profile while the service runs, or the stored copy can't be used (and
-nothing in a console session), and uninstall's return to stock. Simulated time advances in 1 s
-steps, so a 10-minute load test runs in milliseconds. These tests assert outcomes ("the
-GPU never reaches slowdown"), not implementation details.
+covers the thermal model, firmware auto-fan, the power cap and fault injection (permission
+errors, dead sensors and failing fan writes; the GUI tests below add ignored writes and a lost
+GPU), a driver that is still loading when the service starts, a tuning tool that starts later,
+policy caps binding the startup profile and every request, a rejected service config blocking
+every write but a return to stock, what `status` reports about the startup profile in each state
+and the caps in force, what it reports for the installed service's next start when
+`set-startup-profile`'s staging sets or clears the startup profile while the service runs, or
+the stored copy can't be used (and nothing in a console session), and uninstall's return to
+stock. Simulated time advances in 1 s steps, so a 10-minute load test runs in milliseconds.
+These tests assert outcomes ("the GPU never reaches slowdown"), not implementation details.
 
 To add a fault, add a flag to `sim::Faults`, implement it in `SimulatedGpu`, and write a
 service test that asserts the safe outcome.
