@@ -36,7 +36,7 @@ them. Speed of Light competes on **trust**:
 
 | Area | Now | Planned |
 | --- | --- | --- |
-| Monitoring | Temps, clocks, power, utilization, VRAM, fans, throttle reasons (NVIDIA); the last hour as graphs in the GUI | Hotspot/memory temps, logging |
+| Monitoring | Temps, clocks, power, utilization, VRAM, fans, throttle reasons (NVIDIA); the last hour as graphs in the GUI; timed JSON recordings with `sol record` | Hotspot/memory temps, CSV logging, logging from the service or the GUI |
 | Tuning | Power limit, core/memory offsets (opt-in until verified), reset to stock | V/F curve editor, undervolt assistant |
 | Fans | Auto, fixed, curves with hysteresis, ramp limits, critical override, watchdogs | Per-fan curves, other temperature sources |
 | Profiles | Strict TOML, device targeting, startup profile, app rules (a profile while an application runs) | Hotkeys |

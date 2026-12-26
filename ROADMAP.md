@@ -77,7 +77,7 @@
 - App rules: the tray GUI applies an application's profile when it starts and returns the GPUs to
   what they had when it exits, with a manual change always winning
   ([ADR 0007](docs/adr/0007-the-gui-switches-profiles-for-applications.md)) (#19). Hotkeys, the
-  other half of the PRD's PRO-4, are #130.
+  PRD's PRO-6, are #130.
 
 ## Done (0.12.0, pre-alpha)
 
