@@ -89,15 +89,15 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 | MON-2 | Performance limiters (power, thermal, idle, …) shown as reasons, not raw bitmasks | P0 | Done (NVIDIA) |
 | MON-3 | Sensors the driver doesn't expose are reported as absent | P0 | Done |
 | MON-4 | Hotspot and memory-junction temperature where a vendor API exposes them | P1 | Planned |
-| MON-5 | Logging to CSV/JSON with a configurable interval | P1 | Planned |
+| MON-5 | Logging to CSV/JSON with a configurable interval | P1 | In part: `sol record` writes JSON at a set interval (#20); CSV, and logging from the service or the GUI, are planned (#218) |
 | MON-6 | History graphs in the GUI | P0 | Done (the GUI's History tab: each GPU's last hour, recorded even in the tray, a missing reading drawn as a gap; #68) |
 
 ### 7.2 Tuning
 
 | ID | Requirement | Pri | Status |
 | --- | --- | --- | --- |
-| TUN-1 | Power limit as a percentage of stock or as watts, within driver range | P0 | Implemented; awaiting hardware verification |
-| TUN-2 | Core and memory clock offsets within driver range | P0 | Implemented; awaiting hardware verification |
+| TUN-1 | Power limit as a percentage of stock or as watts, within driver range | P0 | Done; verified on Ampere with driver 621.47 (#14), other architectures wait on testers (#15) |
+| TUN-2 | Core and memory clock offsets within driver range | P0 | Done; verified on Ampere with driver 621.47 (#14), other architectures wait on testers (#15) |
 | TUN-3 | Reset to stock that always works, even when tuning is known broken | P0 | Done |
 | TUN-4 | User policy caps (max power %, max offsets) inside driver range | P1 | Done (the service config's `max_power_percent`, `max_core_offset_mhz` and `max_memory_offset_mhz`; they bind the startup profile and every request) |
 | TUN-5 | V/F curve editor (NVIDIA via NVAPI, AMD/Intel via their SDKs): opt-in, matrix-gated, verified | P1 | Planned (M3) |
@@ -142,9 +142,10 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 | --- | --- | --- | --- |
 | PRO-1 | Human-editable TOML profiles, strictly parsed, schema-versioned | P0 | Done |
 | PRO-2 | Device targeting by ID or name | P0 | Done |
-| PRO-3 | Startup profile | P0 | Done (`--startup-profile` on `run` and `install`; the installed service applies an administrator-owned copy) |
-| PRO-4 | Hotkeys and per-application profiles (switch on game launch) | P1 | Planned |
+| PRO-3 | Startup profile | P0 | Done (`--startup-profile` on `run` and `install`, and `sol-service set-startup-profile <file>` / `--clear` to change or clear it without reinstalling, which the GUI's *Use at startup* and *Clear startup profile* run through one administrator prompt (#67); the installed service applies an administrator-owned copy) |
+| PRO-4 | Per-application profiles (switch on game launch) | P1 | Done (app rules in the tray GUI apply an application's profile while it runs and return to what the GPUs had when it exits; #19, [ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)) |
 | PRO-5 | Import Afterburner profiles where they map cleanly | P2 | Planned |
+| PRO-6 | Hotkeys: apply a profile, return to stock, turn automatic switching on and off | P1 | Planned (#130) |
 
 ### 7.7 Overlay and frame metrics
 
@@ -160,10 +161,10 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 | ID | Requirement | Pri | Status |
 | --- | --- | --- | --- |
 | GUI-1 | Thin client over IPC that runs unelevated | P0 | Done (`sol-gui`; administrator actions go through a UAC prompt to the service's own commands; #64, #67) |
-| GUI-2 | Dashboard, tuning panel, fan curve editor (drag points), profile manager | P0 | Done (#64 to #67). The startup profile it shows lags a change until the service restarts (#106) |
+| GUI-2 | Dashboard, tuning panel, fan curve editor (drag points), profile manager | P0 | Done (#64 to #67; the startup profile lag fixed in #106) |
 | GUI-3 | Apply results shown per item, with NotEnforced and Blocked explained in plain language | P0 | Done (#65) |
 | GUI-4 | Tray icon; closes to tray; zero GPU usage when hidden | P0 | Done (0 % GPU and about 7 MiB with the window closed for an hour; #64, #68) |
-| GUI-5 | Keyboard-accessible, screen-reader labels, high-contrast support | P1 | In part: the window passes the GUI accessibility pass, Narrator and high contrast included (#69, #72); the tray menu can't be opened from the keyboard (#107) |
+| GUI-5 | Keyboard-accessible, screen-reader labels, high-contrast support | P1 | Done (the window passes the GUI accessibility pass, Narrator and high contrast included, and the tray opens by keyboard; #69, #72, #107) |
 
 ### 7.9 Integration and distribution
 
@@ -171,7 +172,7 @@ Priority: **P0** must ship for 1.0, **P1** should, **P2** later. Status reflects
 | --- | --- | --- | --- |
 | INT-1 | Documented, versioned JSON-lines protocol over a named pipe | P0 | Done |
 | INT-2 | Pipe restricted to SYSTEM, admins and interactive users; no remote clients | P0 | Done |
-| INT-3 | Clients verify the pipe server's identity | P1 | Planned |
+| INT-3 | Clients verify the pipe server's identity | P1 | Done (clients trust only a pipe SYSTEM or Administrators owns or, on a custom `--pipe`, one their own account owns; #18, [ADR 0006](adr/0006-clients-trust-only-an-admin-owned-pipe.md)) |
 | DST-1 | Signed installer and binaries | P0 | Planned |
 | DST-2 | winget package | P1 | Planned |
 | DST-3 | No telemetry by default; any future opt-in telemetry is documented and redacted | P0 | Done (none exists) |
