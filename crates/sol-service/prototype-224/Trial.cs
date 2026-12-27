@@ -112,13 +112,13 @@ static partial class Trial
         app.Run();
     }
 
-    static Process Collect(int pid, string name, int seconds, bool counters = false)
+    static Process Collect(int pid, string name, int seconds, bool counters = false, bool presentsOnly = false)
     {
         Require(pid > 0, "Missing target");
         Require(Query(name).error == 4201, "Trace occupied or cannot establish absence. No takeover.");
         return Start(ConsolePath, true, ["--process_id", pid.ToString(), "--session_name", name,
             "--output_stdout", "--no_console_stats", "--no_track_input", "--no_track_gpu",
-            "--track_frame_type", "--qpc_time_ms", "--v2_metrics", "--set_circular_buffer_size", "8192",
+            presentsOnly ? "--no_track_display" : "--track_frame_type", "--qpc_time_ms", "--v2_metrics", "--set_circular_buffer_size", "8192",
             "--timed", seconds.ToString(), "--terminate_after_timed",
             ..(counters ? new[] {"--track_etw_status"} : Array.Empty<string>())]);
     }

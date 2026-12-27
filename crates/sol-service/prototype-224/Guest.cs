@@ -198,8 +198,17 @@ static partial class Trial
             // Self-only target. The fixture's launcher holds its process handle until it exits.
             using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
+            await TrialPass(false);
+            await TrialPass(true);
+            await writer.WriteLineAsync("trace complete");
+            Console.WriteLine("ETW trial complete");
+            return;
+
+            async Task TrialPass(bool presentsOnly)
+            {
+            Console.WriteLine(presentsOnly ? "Present calls only" : "Display tracking");
             var trace = Name + "." + Guid.NewGuid().ToString("N");
-            using var pm = Collect(pid, trace, 5);
+            using var pm = Collect(pid, trace, 5, presentsOnly: presentsOnly);
             var errors = pm.StandardError.ReadToEndAsync();
             var capture = pm.StandardOutput.ReadToEndAsync();
             Rights(pm, true, "collector");
@@ -232,15 +241,15 @@ static partial class Trial
             foreach (var line in lines.Skip(1))
             {
                 var row = line.Split(',');
-                Require(id >= 0 && display >= 0 && row.Length == cols.Length && row[id] == pid.ToString(), "Unexpected row");
+                Require(id >= 0 && row.Length == cols.Length && row[id] == pid.ToString(), "Unexpected row");
+                if (presentsOnly) continue;
+                Require(display >= 0, "Missing display column");
                 if (row[display] == "NA") { drops++; continue; }
                 if (double.TryParse(row[display],out double ms) && double.IsFinite(ms) && ms > 0 && ++samples <= 3)
                     await writer.WriteLineAsync($"displayed={ms}ms");
             }
-            Console.WriteLine($"displayed={samples} undisplayed={drops}");
-            await writer.WriteLineAsync("trace complete");
-            Console.WriteLine("ETW trial complete");
-            return;
+            Console.WriteLine($"PID-matched rows={Math.Max(0, lines.Length-1)} displayed={samples} undisplayed={drops}");
+            }
         }
     }
 

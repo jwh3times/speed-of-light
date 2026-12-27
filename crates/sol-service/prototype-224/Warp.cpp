@@ -32,7 +32,7 @@ extern "C" __declspec(dllexport) HRESULT RenderTrial(int* presented, int* occlud
     ComPtr<ID3D11RenderTargetView> view;
     hr = device->CreateRenderTargetView(buffer.Get(), nullptr, &view);
     if (FAILED(hr)) return hr;
-    auto end = GetTickCount64() + 8000;
+    auto end = GetTickCount64() + 15000;
     while (GetTickCount64() < end) {
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
