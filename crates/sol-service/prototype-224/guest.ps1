@@ -24,6 +24,12 @@ Set-Location -LiteralPath $PSScriptRoot
 dotnet --version
 dotnet build "$PSScriptRoot\Trial.csproj" --nologo -o $root
 if ($LASTEXITCODE) { throw 'Build failed' }
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$vs) { throw 'Visual C++ required' }
+Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+cl.exe /nologo /EHsc /MT /LD Warp.cpp d3d11.lib user32.lib /link /OUT:C:\Sol224Trial\Warp.dll
+if ($LASTEXITCODE) { throw 'WARP workload build failed' }
 $file = "$root\PresentMon-2.6.1-x64.exe"
 Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $file
 if ((Get-FileHash $file).Hash -ne '809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A') {

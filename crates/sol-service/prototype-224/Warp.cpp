@@ -1,0 +1,48 @@
+// Throwaway guest workload. No hardware adapter or external window.
+#include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
+using Microsoft::WRL::ComPtr;
+
+extern "C" __declspec(dllexport) HRESULT RenderTrial(int* presented, int* occluded)
+{
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"STATIC", L"Trial 224",
+        WS_POPUP | WS_VISIBLE, 32, 220, 192, 128, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!hwnd) return HRESULT_FROM_WIN32(GetLastError());
+    struct Cleanup { HWND window; ~Cleanup() { DestroyWindow(window); } } cleanup{hwnd};
+    DXGI_SWAP_CHAIN_DESC desc{};
+    desc.BufferDesc.Width = 192;
+    desc.BufferDesc.Height = 128;
+    desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.OutputWindow = hwnd;
+    desc.Windowed = TRUE;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    ComPtr<IDXGISwapChain> swap;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &desc, &swap, &device, nullptr, &context);
+    if (FAILED(hr)) return hr;
+    ComPtr<ID3D11Texture2D> buffer;
+    hr = swap->GetBuffer(0, IID_PPV_ARGS(&buffer));
+    if (FAILED(hr)) return hr;
+    ComPtr<ID3D11RenderTargetView> view;
+    hr = device->CreateRenderTargetView(buffer.Get(), nullptr, &view);
+    if (FAILED(hr)) return hr;
+    auto end = GetTickCount64() + 8000;
+    while (GetTickCount64() < end) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        float color[] = {0.08f, 0.25f + (*presented % 120) / 400.f, 0.45f, 1.f};
+        context->ClearRenderTargetView(view.Get(), color);
+        hr = swap->Present(0, 0);
+        if (FAILED(hr)) return hr;
+        if (hr == S_OK) ++*presented;
+        else if (hr == DXGI_STATUS_OCCLUDED) ++*occluded;
+        Sleep(16);
+    }
+    return hr;
+}

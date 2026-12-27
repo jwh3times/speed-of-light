@@ -124,6 +124,9 @@ static partial class Trial
         finally { foreach (var g in groups) Marshal.FreeHGlobal(g.sid); }
     }
 
+    [DllImport(@"C:\Sol224Trial\Warp.dll")]
+    static extern int RenderTrial(out int presented, out int occluded);
+
     static async Task GuestClient(string name)
     {
         using var self = Process.GetCurrentProcess();
@@ -138,11 +141,16 @@ static partial class Trial
         Require(await reader.ReadLineAsync() == "refused", "PID zero accepted");
         await writer.WriteLineAsync((self.Id+1).ToString());
         Require(await reader.ReadLineAsync() == "refused", "Foreign PID accepted");
+        var render = Task.Run(() => {
+            int result = RenderTrial(out int good, out int hidden);
+            Console.WriteLine($"WARP result=0x{result:X8} successfulPresents={good} occluded={hidden}");
+            Require(result >= 0 && good > 0, "No WARP workload");
+        });
         await writer.WriteLineAsync(self.Id.ToString());
         while (await reader.ReadLineAsync() is string line)
         {
             Console.WriteLine(line);
-            if (line == "trace complete") return;
+            if (line == "trace complete") { await render; return; }
         }
         throw new IOException("No completion");
     }
