@@ -1,0 +1,249 @@
+// Throwaway #224. This fixture runs only in a disposable Windows Actions VM.
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+
+static partial class Trial
+{
+    const string GuestService = "Sol224Trial";
+    const string GuestDir = @"C:\Sol224Trial\";
+    [DllImport("advapi32.dll", SetLastError=true)]
+    static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, byte[] data, int size, out int used);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+    static extern bool LookupPrivilegeNameW(string? system, ref long luid, StringBuilder name, ref int count);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+    static extern uint StartTraceW(out ulong session, string name, [In,Out] byte[] data);
+    [DllImport("kernel32.dll")]
+    static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe, out int session);
+
+    static void Rights(Process p, bool service, string role)
+    {
+        Require(OpenProcessToken(p.SafeHandle, 10, out var token), "Cannot open trial token");
+        using (token)
+        using (var id = new WindowsIdentity(token.DangerousGetHandle()))
+        {
+            var principal = new WindowsPrincipal(id);
+            bool admin = principal.IsInRole(WindowsBuiltInRole.Administrator);
+            bool plu = principal.IsInRole(new SecurityIdentifier("S-1-5-32-559"));
+            bool local = id.User?.Value == "S-1-5-19";
+            Console.WriteLine($"{role} LocalService={local} admin={admin} PerformanceLogUsers={plu} session={p.SessionId}");
+            Require(!id.IsSystem && !admin && !plu && local == service, "Unexpected trial identity");
+            var data = new byte[4096];
+            Require(GetTokenInformation(token, 3, data, data.Length, out _), "Cannot inspect privileges");
+            for (int i = 0; i < BitConverter.ToInt32(data); i++)
+            {
+                long luid = BitConverter.ToInt64(data, 4 + 12*i);
+                int count = 128;
+                var name = new StringBuilder(count);
+                Require(LookupPrivilegeNameW(null, ref luid, name, ref count), "Unknown privilege");
+                Console.WriteLine($"{role} privilege={name} enabled={(BitConverter.ToInt32(data,12+12*i)&2)!=0}");
+                Require(name.ToString() == "SeChangeNotifyPrivilege", "Unexpected trial privilege");
+            }
+        }
+    }
+
+    // Negative control. A new real-time session, no providers, and no stop by name.
+    static void Denied()
+    {
+        var b = new byte[4224];
+        BitConverter.GetBytes(b.Length).CopyTo(b, 0);
+        BitConverter.GetBytes(1u).CopyTo(b, 40); // QPC
+        BitConverter.GetBytes(0x20000u).CopyTo(b, 44); // WNODE_FLAG_TRACED_GUID
+        BitConverter.GetBytes(0x100u).CopyTo(b, 64); // EVENT_TRACE_REAL_TIME_MODE
+        BitConverter.GetBytes(120).CopyTo(b, 116);
+        uint error = StartTraceW(out var handle, Name + ".Denied." + Guid.NewGuid().ToString("N"), b);
+        Console.WriteLine($"Client StartTrace={error} (expect 5)");
+        if (error == 0) ControlTraceW(handle, null!, b, 1);
+        Require(error == 5, "No evidence of access denial");
+    }
+
+    // Launch a filtered copy of the job user. No account changes, no added rights.
+    [StructLayout(LayoutKind.Sequential)]
+    struct Group { public IntPtr sid; public uint attrs; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Created { public IntPtr process, thread; public int pid, tid; }
+    [DllImport("advapi32.dll", SetLastError=true)]
+    static extern bool CreateRestrictedToken(SafeAccessTokenHandle original, uint flags, int count, Group[] deny,
+        int n, IntPtr privileges, int r, IntPtr restrict, out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool CreateProcessAsUserW(SafeAccessTokenHandle user, string file, StringBuilder command, IntPtr sa,
+        IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, byte[] startup, out Created result);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    static int Filtered(string pipe)
+    {
+        Require(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true", "Disposable guest required");
+        using var self = Process.GetCurrentProcess();
+        Require(OpenProcessToken(self.SafeHandle, 10, out var original), "Cannot read job token");
+        using var source = original;
+        var groups = new Group[2];
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var sid = new SecurityIdentifier(i == 0 ? "S-1-5-32-544" : "S-1-5-32-559");
+                var bytes = new byte[sid.BinaryLength];
+                sid.GetBinaryForm(bytes, 0);
+                groups[i].sid = Marshal.AllocHGlobal(bytes.Length);
+                Marshal.Copy(bytes, 0, groups[i].sid, bytes.Length);
+            }
+            if (!CreateRestrictedToken(source, 1, 2, groups, 0, IntPtr.Zero, 0, IntPtr.Zero, out var filtered))
+                throw new Win32Exception();
+            using var reduced = filtered;
+            string file = Environment.ProcessPath!;
+            var startup = new byte[104]; // x64 STARTUPINFOW
+            startup[0] = 104;
+            if (!CreateProcessAsUserW(reduced, file, new StringBuilder($"\"{file}\" guest-client {pipe}"),
+                IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, GuestDir, startup, out var child))
+                throw new Win32Exception();
+            try
+            {
+                using var process = Process.GetProcessById(child.pid);
+                Require(process.WaitForExit(35000), "Client timed out");
+                return process.ExitCode;
+            }
+            finally { CloseHandle(child.thread); CloseHandle(child.process); }
+        }
+        finally { foreach (var g in groups) Marshal.FreeHGlobal(g.sid); }
+    }
+
+    static async Task GuestClient(string name)
+    {
+        using var self = Process.GetCurrentProcess();
+        Rights(self, false, "client");
+        Denied();
+        using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+            PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        await pipe.ConnectAsync(8000);
+        using var reader = new StreamReader(pipe);
+        using var writer = new StreamWriter(pipe) { AutoFlush = true };
+        await writer.WriteLineAsync("0");
+        Require(await reader.ReadLineAsync() == "refused", "PID zero accepted");
+        await writer.WriteLineAsync((self.Id+1).ToString());
+        Require(await reader.ReadLineAsync() == "refused", "Foreign PID accepted");
+        await writer.WriteLineAsync(self.Id.ToString());
+        while (await reader.ReadLineAsync() is string line)
+        {
+            Console.WriteLine(line);
+            if (line == "trace complete") return;
+        }
+        throw new IOException("No completion");
+    }
+
+    sealed class GuestBroker(string name, string sid, int session) : ServiceBase
+    {
+        protected override void OnStart(string[] args)
+        {
+            _ = Task.Run(async () => {
+                using var log = File.CreateText(GuestDir + @"evidence\service.txt");
+                log.AutoFlush = true;
+                Console.SetOut(log);
+                Console.SetError(log);
+                try { await Observe(name, sid, session).WaitAsync(TimeSpan.FromSeconds(40)); }
+                catch (Exception e) { Console.WriteLine(e); }
+                finally { Stop(); }
+            });
+        }
+    }
+
+    static async Task Observe(string name, string sid, int session)
+    {
+        using var self = Process.GetCurrentProcess();
+        Rights(self, true, "broker");
+        var acl = new PipeSecurity();
+        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), PipeAccessRights.ReadWrite,
+            System.Security.AccessControl.AccessControlType.Allow));
+        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-19"), PipeAccessRights.FullControl,
+            System.Security.AccessControl.AccessControlType.Allow));
+        using var pipe = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous, 4096, 4096, acl);
+        await pipe.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(18));
+        Require(GetNamedPipeClientProcessId(pipe.SafePipeHandle, out int pid) && pid > 0, "Unknown client");
+        Require(GetNamedPipeClientSessionId(pipe.SafePipeHandle, out int actual) && actual == session, "Wrong session");
+        using var reader = new StreamReader(pipe);
+        using var writer = new StreamWriter(pipe) { AutoFlush = true };
+        while (int.TryParse(await reader.ReadLineAsync(), out int request))
+        {
+            if (request != pid)
+            {
+                await writer.WriteLineAsync("refused");
+                Console.WriteLine("Rejected non-self PID");
+                continue;
+            }
+            // Self-only target. The fixture's launcher holds its process handle until it exits.
+            using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
+            var trace = Name + "." + Guid.NewGuid().ToString("N");
+            using var pm = Collect(pid, trace, 5);
+            var errors = pm.StandardError.ReadToEndAsync();
+            var capture = pm.StandardOutput.ReadToEndAsync();
+            Rights(pm, true, "collector");
+            int flushes = 0, ticks = 0;
+            uint lost = 0;
+            var clock = Stopwatch.StartNew();
+            while (!pm.HasExited && clock.Elapsed.TotalSeconds < 12)
+            {
+                var q = Query(trace);
+                if (q.error == 0)
+                {
+                    lost |= q.events | q.buffers;
+                    if (!pm.HasExited && Query(trace, true).error == 0) flushes++;
+                }
+                if (clock.ElapsedMilliseconds >= ticks * 250) ticks++;
+                await Task.Delay(50);
+            }
+            Require(pm.HasExited, "Collector timeout");
+            string output = await capture, warnings = await errors;
+            var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var cols = lines.FirstOrDefault()?.Split(',') ?? [];
+            int id = Array.IndexOf(cols,"ProcessID"), display = Array.IndexOf(cols,"DisplayedTime");
+            int samples = 0, drops = 0;
+            var after = Query(trace).error;
+            Console.WriteLine($"exit={pm.ExitCode} flushes={flushes} lost={lost} after={after} mockTicks={ticks} header={display>=0}");
+            Console.WriteLine(warnings);
+            Require(pm.ExitCode == 0 && flushes > 0 && after == 4201 && lost == 0 &&
+                !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
+                !warnings.Contains("lost",StringComparison.OrdinalIgnoreCase), "No reliable ETW trace");
+            foreach (var line in lines.Skip(1))
+            {
+                var row = line.Split(',');
+                Require(id >= 0 && display >= 0 && row.Length == cols.Length && row[id] == pid.ToString(), "Unexpected row");
+                if (row[display] == "NA") { drops++; continue; }
+                if (double.TryParse(row[display],out double ms) && double.IsFinite(ms) && ms > 0 && ++samples <= 3)
+                    await writer.WriteLineAsync($"displayed={ms}ms");
+            }
+            Console.WriteLine($"displayed={samples} undisplayed={drops}");
+            await writer.WriteLineAsync("trace complete");
+            Console.WriteLine("ETW trial complete");
+            return;
+        }
+    }
+
+    static int Guest(string[] args)
+    {
+        if (args[0] == "guest-launch") return Filtered(args[1]);
+        if (args[0] == "guest-broker")
+        {
+            ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3])) { ServiceName = GuestService, AutoLog = false });
+            return 0;
+        }
+        Require(args[0] == "guest-client", "Unknown guest mode");
+        using var log = File.CreateText(GuestDir + @"client\client.txt");
+        log.AutoFlush = true;
+        Console.SetOut(log);
+        Console.SetError(log);
+        try { Scene(() => GuestClient(args[1])); }
+        catch (Exception e) { log.WriteLine(e); return 1; }
+        return Environment.ExitCode;
+    }
+}

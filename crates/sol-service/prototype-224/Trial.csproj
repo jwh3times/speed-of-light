@@ -8,6 +8,9 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.ServiceProcess.ServiceController">
+      <HintPath>$(MSBuildSDKsPath)/../runtimes/win/lib/net10.0/System.ServiceProcess.ServiceController.dll</HintPath>
+    </Reference>
     <None Include="../../../target/PresentMon-2.6.1-x64.exe" Link="PresentMon-2.6.1-x64.exe"
           Condition="Exists('../../../target/PresentMon-2.6.1-x64.exe')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

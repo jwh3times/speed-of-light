@@ -1,4 +1,4 @@
-// Throwaway #224. Windows x64. Console-hosted service, no SCM registration or GPU backend.
+// Throwaway #224. Windows x64. Only the isolated guest experiment uses the SCM.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,7 +16,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32.SafeHandles;
 
-static class Trial
+static partial class Trial
 {
     const string Pin = "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A";
     const string Name = "SpeedOfLight.Prototype224";
@@ -82,7 +82,7 @@ static class Trial
     }
 
     // Two small, non-activating windows with different update cadences. No input or external assets.
-    static void Scene()
+    static void Scene(Func<Task>? client = null)
     {
         // Request an active display once for the visible workload. No persistent power changes.
         Require(SetThreadExecutionState(2) != 0, "Cannot request an active display");
@@ -95,6 +95,12 @@ static class Trial
                 Left = 40 + 260*i, Top = 64, Topmost = true, ShowActivated = false, ShowInTaskbar = false }.Show();
         }
         var clock = Stopwatch.StartNew();
+        if (client != null)
+            app.Startup += async (_,_) => {
+                try { await client(); }
+                catch (Exception e) { Console.Error.WriteLine(e); Environment.ExitCode = 1; }
+                finally { app.Shutdown(); }
+            };
         int n = 0;
         CompositionTarget.Rendering += (_,_) => {
             labels[0].Text = $"Main surface   {++n}";
@@ -325,6 +331,7 @@ static class Trial
         try
         {
             var mode = args.FirstOrDefault() ?? "demo";
+            if (mode.StartsWith("guest-")) return Guest(args);
             if (mode == "scene") { Scene(); return 0; }
             if (mode == "off") { Console.WriteLine($"Disabled. Trace query={Query(Name).error} (4201 = absent)"); return 0; }
             using var self = Process.GetCurrentProcess();
