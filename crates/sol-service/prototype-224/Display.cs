@@ -1,0 +1,83 @@
+// Throwaway #224. Compare one hardware swap chain in every pass.
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Threading.Tasks;
+
+static partial class Trial
+{
+    [DllImport("Display224.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    static extern int Hardware(out int presents, out int occluded, out int changes, out int resets);
+
+    static async Task HardwareClient(string pipeName, int broker)
+    {
+        using var self = Process.GetCurrentProcess();
+        Rights(self, false, "client");
+        Denied();
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
+            PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        await pipe.ConnectAsync(8000);
+        Require(GetNamedPipeServerProcessId(pipe.SafePipeHandle, out int server) && server == broker,
+            "Wrong broker");
+        using var reader = new StreamReader(pipe);
+        using var writer = new StreamWriter(pipe) { AutoFlush = true };
+        foreach (int bad in new[]{0,self.Id+1})
+        {
+            await writer.WriteLineAsync(bad.ToString());
+            Require(await reader.ReadLineAsync() == "refused", "Unexpected target accepted");
+        }
+        await writer.WriteLineAsync(self.Id.ToString());
+        while (await reader.ReadLineAsync() is string line)
+        {
+            if (line == "trace complete") return;
+            if (line != "render") { Console.WriteLine("Client received " + line); continue; }
+            Require(SetThreadExecutionState(2) != 0, "Display request failed");
+            int hr = Hardware(out int presents, out int occluded, out int changes, out int resets);
+            var result = hr == 0 && presents > 1 && changes > 1 ? "verified" : "inconclusive";
+            await writer.WriteLineAsync($"DXGI {result} hr={hr:X8} presents={presents} occluded={occluded} displayAdvances={changes} resets={resets}");
+        }
+        throw new IOException("Trial ended without completion");
+    }
+
+    static void Desktop(string trial)
+    {
+        Console.WriteLine($"Interactive trial={trial}");
+        string name = "SOL224-" + Guid.NewGuid().ToString("N");
+        using var self = Process.GetCurrentProcess();
+        using var identity = WindowsIdentity.GetCurrent();
+        var observe = Observe(name, identity.User!.Value, self.SessionId, trial);
+        if (observe.IsFaulted) observe.GetAwaiter().GetResult();
+        int code = Filtered($"{name} {self.Id}", "display-client");
+        if (code != 0 && !observe.IsCompleted) throw new IOException($"Display client failed ({code})");
+        observe.GetAwaiter().GetResult();
+        Require(code == 0, "Client did not finish");
+    }
+
+    static int Display(string[] args)
+    {
+        switch (args[0])
+        {
+            case "display-desktop":
+                Desktop("reference");
+                return Filtered("local", "display-filtered", true);
+            case "display-filtered":
+                Desktop("filtered");
+                return 0;
+            case "display-client":
+                HardwareClient(args[1], int.Parse(args[2])).GetAwaiter().GetResult();
+                return 0;
+            case "display-launch":
+                Require(Guid.TryParseExact(args[1],"N",out _) && int.Parse(args[2]) > 0, "Bad guest parameters");
+                return Filtered($"{args[1]} {int.Parse(args[2])}", "display-client");
+            case "display-service":
+                System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]), true)
+                    { ServiceName = GuestService, AutoLog = false });
+                return 0;
+            default: throw new ArgumentException("Unknown display mode");
+        }
+    }
+}

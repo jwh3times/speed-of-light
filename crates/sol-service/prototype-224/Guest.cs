@@ -1,4 +1,4 @@
-// Throwaway #224. This fixture runs only in a disposable Windows Actions VM.
+// Throwaway #224. Only the isolated guest path uses the SCM.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -26,7 +26,7 @@ static partial class Trial
     [DllImport("kernel32.dll")]
     static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe, out int session);
 
-    static void Rights(Process p, bool service, string role)
+    static void Rights(Process p, bool service, string role, bool traceGroup = false)
     {
         WindowsIdentity Identity()
         {
@@ -41,7 +41,7 @@ static partial class Trial
             bool plu = principal.IsInRole(new SecurityIdentifier("S-1-5-32-559"));
             bool local = id.User?.Value == "S-1-5-19";
             Console.WriteLine($"{role} LocalService={local} admin={admin} PerformanceLogUsers={plu} session={p.SessionId}");
-            Require(!id.IsSystem && !admin && !plu && local == service, "Unexpected trial identity");
+            Require(!id.IsSystem && !admin && plu == traceGroup && local == service, "Unexpected trial identity");
             var data = new byte[4096];
             Require(GetTokenInformation(id.AccessToken, 3, data, data.Length, out _), "Cannot inspect privileges");
             for (int i = 0; i < BitConverter.ToInt32(data); i++)
@@ -85,9 +85,10 @@ static partial class Trial
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int exit);
 
-    static int Filtered(string pipe)
+    static int Filtered(string pipe, string mode = "guest-client", bool retainTrace = false)
     {
-        Require(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true", "Disposable guest required");
+        if (mode == "guest-client")
+            Require(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true", "Disposable guest required");
         using var self = Process.GetCurrentProcess();
         // The filtered handle inherits its access mask. Its launcher needs ASSIGN_PRIMARY too.
         Require(OpenProcessToken(self.SafeHandle, 0x1 | 0x2 | 0x8, out var original), "Cannot read job token");
@@ -103,14 +104,14 @@ static partial class Trial
                 groups[i].sid = Marshal.AllocHGlobal(bytes.Length);
                 Marshal.Copy(bytes, 0, groups[i].sid, bytes.Length);
             }
-            if (!CreateRestrictedToken(source, 1, 2, groups, 0, IntPtr.Zero, 0, IntPtr.Zero, out var filtered))
+            if (!CreateRestrictedToken(source, 1, retainTrace ? 1 : 2, groups, 0, IntPtr.Zero, 0, IntPtr.Zero, out var filtered))
                 throw new Win32Exception();
             using var reduced = filtered;
             string file = Environment.ProcessPath!;
             var startup = new byte[104]; // x64 STARTUPINFOW
             startup[0] = 104;
-            if (!CreateProcessAsUserW(reduced, file, new StringBuilder($"\"{file}\" guest-client {pipe}"),
-                IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, GuestDir, startup, out var child))
+            if (!CreateProcessAsUserW(reduced, file, new StringBuilder($"\"{file}\" {mode} {pipe}"),
+                IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, AppContext.BaseDirectory, startup, out var child))
                 throw new Win32Exception();
             try
             {
@@ -155,7 +156,7 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false) : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
@@ -164,22 +165,29 @@ static partial class Trial
                 log.AutoFlush = true;
                 Console.SetOut(log);
                 Console.SetError(log);
-                try { await Observe(name, sid, session).WaitAsync(TimeSpan.FromSeconds(40)); }
+                try { await Observe(name, sid, session, hardware ? "hardware" : "guest").WaitAsync(TimeSpan.FromSeconds(40)); }
                 catch (Exception e) { Console.WriteLine(e); }
                 finally { Stop(); }
             });
         }
     }
 
-    static async Task Observe(string name, string sid, int session)
+    static async Task Observe(string name, string sid, int session, string trial)
     {
         using var self = Process.GetCurrentProcess();
-        Rights(self, true, "broker");
+        bool service = trial is "guest" or "hardware";
+        void Check(Process p, string role)
+        {
+            if (trial == "reference") Verify(p, Birth(p), role, true);
+            else Rights(p, service, role, !service);
+        }
+        Check(self, "broker");
         var acl = new PipeSecurity();
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), PipeAccessRights.ReadWrite,
             System.Security.AccessControl.AccessControlType.Allow));
-        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-19"), PipeAccessRights.FullControl,
-            System.Security.AccessControl.AccessControlType.Allow));
+        if (service)
+            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-19"), PipeAccessRights.FullControl,
+                System.Security.AccessControl.AccessControlType.Allow));
         using var pipe = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous, 4096, 4096, acl);
         await pipe.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(18));
@@ -198,21 +206,28 @@ static partial class Trial
             // Self-only target. The fixture's launcher holds its process handle until it exits.
             using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
-            await TrialPass(false, true);
-            await TrialPass(false, false);
-            await TrialPass(true, false);
+            int baseline = await TrialPass(false, true);
+            if (trial == "reference") Require(baseline > 0, "No positive PresentMon display control");
+            else
+            {
+                int plain = await TrialPass(false, false);
+                int presented = await TrialPass(true, false);
+                if (trial != "guest") Console.WriteLine(
+                    $"Result: typed intervals={baseline}, plain intervals={plain}, present-only rows={presented}");
+            }
             await writer.WriteLineAsync("trace complete");
             Console.WriteLine("ETW trial complete");
             return;
 
-            async Task TrialPass(bool presentsOnly, bool frameType)
+            async Task<int> TrialPass(bool presentsOnly, bool frameType)
             {
                 Console.WriteLine($"Display tracking={!presentsOnly} frame type={frameType}");
                 var trace = Name + "." + Guid.NewGuid().ToString("N");
                 using var pm = Collect(pid, trace, 5, presentsOnly: presentsOnly, frameType: frameType);
                 var errors = pm.StandardError.ReadToEndAsync();
                 var capture = pm.StandardOutput.ReadToEndAsync();
-                Rights(pm, true, "collector");
+                Check(pm, "collector");
+                if (trial != "guest") await writer.WriteLineAsync("render");
                 int flushes = 0, ticks = 0;
                 uint lost = 0;
                 var clock = Stopwatch.StartNew();
@@ -228,6 +243,12 @@ static partial class Trial
                     await Task.Delay(50);
                 }
                 Require(pm.HasExited, "Collector timeout");
+                if (trial != "guest")
+                {
+                    var evidence = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                    Console.WriteLine(evidence);
+                    Require(evidence?.StartsWith("DXGI verified ") == true, "No independent display control");
+                }
                 string output = await capture, warnings = await errors;
                 var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 var cols = lines.FirstOrDefault()?.Split(',') ?? [];
@@ -251,6 +272,7 @@ static partial class Trial
                 }
                 Console.WriteLine($"PID-matched rows={Math.Max(0, lines.Length-1)}");
                 if (!presentsOnly) Console.WriteLine($"displayed={samples} undisplayed={drops}");
+                return presentsOnly ? Math.Max(0, lines.Length-1) : samples;
             }
         }
     }

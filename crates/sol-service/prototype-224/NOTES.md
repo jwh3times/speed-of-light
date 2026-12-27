@@ -1,6 +1,8 @@
 # Prototype 224 • Can an unelevated client see displayed frames?
 
-**Verdict — the restricted service saw presents but no displayed intervals in the VM.**
+**Verdict — a filtered desktop collector delivered displayed intervals.**
+The [Windows 11 hardware comparison](#windows-11-hardware-comparison) succeeded with
+existing tracing rights. The previous LocalService VM saw only present calls.
 See the [restricted service experiment](#restricted-service-experiment) for the follow-up.
 The original Windows 11 measurements below used an account with existing tracing rights.
 A real PresentMon 2.6.1 x64 process delivered display intervals to a separate client through a
@@ -254,3 +256,90 @@ Require a positive control for displayed intervals on that same display. Keep #2
 and #225 blocked. Neither privilege expansion nor Intel's extra service is justified by
 this result. Running this temporary broker as LocalService also leaves the installed
 product's child-launch mechanism unresolved.
+
+## Windows 11 hardware comparison
+
+**Can an unelevated client with no trace access receive displayed intervals from a
+filtered collector?** Yes on the same desktop when the collector already has Performance
+Log Users enabled. That membership is a material difference from the LocalService guest.
+The hardware-backed cross-session trial is still open.
+
+The reference uses a non-admin broker and the pinned console with existing tracing
+rights. The second broker is a filtered copy with the Administrators SID disabled and
+every privilege except traversal removed. Both its token and the console token were
+checked. Both reported only `SeChangeNotifyPrivilege` and an enabled Performance Log Users
+role. In both cases the client also had that group disabled. Its own StartTrace call
+returned 5 (access denied). The broker rejected PID zero and a different PID. The client
+and broker shared a user SID and interactive session. No user or group was changed.
+
+[Hardware.cpp](Hardware.cpp) creates a single windowed D3D11 flip-sequential swap chain
+on a hardware device. It never falls back to software. Every five-second pass contains
+about 4.25 seconds of rendering. The client samples
+[DXGI frame statistics](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ns-dxgi-dxgi_frame_statistics)
+after presenting. It counts an advance only when both PresentCount and PresentRefreshCount
+increase across consecutive valid samples. It discards the previous sample on a disjoint
+reading. Fewer than two advances make the pass inconclusive. This check detects display
+activity independently of the trace. Sampling can miss changes. These counts cannot
+measure FPS accuracy or serve as one-to-one matches for PresentMon intervals.
+
+### Observed on Windows 11 Pro build 26300
+
+RTX 3080 Ti, driver 32.0.16.2147, PresentMon 2.6.1 x64. Run A used the installed .NET 10
+runtime and run B the self-contained build. Separate passes have different timing.
+Every pass had one statistics reset, zero occlusions, no reported ETW losses and an
+absent trace after exit. The display passes delivered up to three sample intervals over
+the pipe after each trace drained. This fixture measures feasibility only.
+
+| Run | Collector and flags | Successful presents | DXGI advances | PID rows | Displayed intervals | Undisplayed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | Reference with frame type | 65 | 45 | 54 | 54 | 0 |
+| A | Filtered with frame type | 68 | 45 | 49 | 49 | 0 |
+| A | Filtered without frame type | 137 | 112 | 135 | 134 | 1 |
+| A | Filtered, presents only | 137 | 103 | 135 | n/a | n/a |
+| B | Reference with frame type | 137 | 102 | 135 | 135 | 0 |
+| B | Filtered with frame type | 136 | 97 | 134 | 134 | 0 |
+| B | Filtered without frame type | 137 | 100 | 135 | 135 | 0 |
+| B | Filtered, presents only | 137 | 93 | 135 | n/a | n/a |
+
+No process, service or trial trace remained. The same-session result establishes a
+working hardware comparison. It cannot identify why the earlier Server VM lacked display
+rows. The account, session, renderer, OS and adapter all changed.
+
+### Repeat the desktop comparison
+
+Prepare the pinned console at the path above. From this folder in PowerShell 7 with .NET
+10 and Visual C++ x64 build tools, run the following as an unelevated user who already
+has tracing rights. The build restores the .NET runtime packs. The experiment works offline.
+
+```powershell
+.\build-display.ps1
+..\..\..\target\guest224\Trial.exe display-desktop
+```
+
+### Run inside a disposable GPU-backed Windows 11 guest
+
+The [guest launcher](run-guest.ps1) is prepared and syntax-checked. The new hardware
+path has **not run as LocalService**. No suitable VM was accessible. Use a clean, unlocked
+interactive Windows 11 guest with a GPU-backed display, a trusted copy of the kit and
+no other trial running. Copy the built `target/guest224` folder or extract the local ZIP
+into a dedicated guest folder. Never run an untrusted kit as administrator.
+
+From an elevated PowerShell in that guest folder run
+
+```powershell
+.\run-guest.ps1 -DisposableGuest
+```
+
+The launcher checks the OS and VM model, stages the kit under `C:\Sol224Trial`, and
+temporarily registers only the trial broker as LocalService. The client runs with a
+filtered token. The service checks its own and each collector's rights. All three
+passes require independent DXGI activity. The log includes the actual actor roles,
+column availability, displayed intervals and cleanup. The script removes the temporary
+service and checks that processes and traces are gone. Save the summary before discarding
+the guest. Files stay in the disposable guest until it is discarded.
+
+If DXGI fails to advance, the environment is inconclusive. If it advances but both
+display passes return no intervals, retain the failure and check the present-only pass.
+Do not turn that pass into displayed FPS. If a display pass succeeds, record which flags
+worked. Separate-game identity checks and a production launch path still need proof.
+Keep #224 open and #225 blocked pending the guest evidence.

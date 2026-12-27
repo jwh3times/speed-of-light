@@ -16,14 +16,14 @@ button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:fle
 <main>
 <button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
 <h1>Can we trust this frame?</h1>
-<p>Can a player see intervals from one game without counting another window, leaking another user's activity or inventing a reading when the trace goes quiet? This simulation uses fictional events. It never reads processes or starts a Windows trace.</p>
+<p>Can a restricted collector report time on screen when the game can only tell us it submitted a frame? Try the display check, then explore missing evidence, other windows and permissions. This simulation never reads processes or starts a Windows trace.</p>
 <section aria-label="Capture state" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
 <h2>Try any action</h2><div id="actions"></div>
 <h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav>
 <section><p id="guide"></p><div id="steps"></div></section>
 </main>
 <script>
-const initial = () => ({phase:"Disabled",owned:false,peer:false,rights:true,main:0,other:0,drops:0,last:null,note:"Nothing is being captured."});
+const initial = () => ({phase:"Disabled",owned:false,peer:false,rights:true,main:0,other:0,drops:0,last:null,submitted:0,control:false,note:"Nothing is being captured."});
 function step(before,action){
   const s={...before};
   const say=note=>({...s,note});
@@ -39,20 +39,24 @@ function step(before,action){
     return {...end("Gathering","Game selected. Waiting for a completed interval."),owned:true};
   }
   if(!s.owned)return say("Select the game first. No frame was accepted.");
+  if(action==="submit"){s.submitted++;return say("The game submitted work. It could still miss the screen. Wait for a measured interval.")}
+  if(action==="control"){s.control=true;return say("The display counters advanced independently. The collector still needs to measure a duration.")}
   if(action==="fail")return end("Interrupted","Collector failed. Release our trace and leave the other tool alone.");
   if(action==="exit")return end("Waiting","The game closed. Its process number cannot carry the lock to another game.");
-  if(action==="loss"){s.last=null;s.phase="Interrupted";return say("Evidence is missing. Leave a gap and wait for a new complete interval.")}
-  if(action==="silent"){s.last=null;s.phase="Unknown";return say("No evidence of a healthy trace. Silence alone cannot prove zero FPS.")}
+  if(action==="loss"){s.last=null;s.control=false;s.phase="Interrupted";return say("Evidence is missing. Leave a gap and wait for a new complete interval.")}
+  if(action==="silent"){s.last=null;s.phase="Unknown";return say(s.control?"The display advanced but the collector supplied no interval. Report the gap.":"No evidence of a healthy trace. Silence alone cannot prove zero FPS.")}
   if(action==="drop"){s.drops++;return say("This frame never appeared. It contributes no separate display change.")}
   if(action==="other"){s.other++;return say("A second surface displayed a frame. Its cadence stays separate.")}
   s.last=action==="stall"?3000:16.67;
   s.main++;s.phase="Active";
-  return say(action==="stall"?"A complete three-second interval is a real stall. Keep it in full.":"One measured display interval. The rendering rate is still unknown.");
+  return say(action==="stall"?"A complete three-second interval is a real stall. Keep it in full.":s.control?"The collector supplied an interval and the independent display check saw activity. Accuracy still needs measurement.":"One measured display interval. The rendering rate is still unknown.");
 }
 </script>
 <script>
 const actions={start:"Select game",frame:"Display a frame",drop:"Drop a frame",other:"Second window",stall:"3-second stall",silent:"No evidence",loss:"Trace loss",peer:"Start other tool",fail:"Collector fails",exit:"Game exits",zero:"No process ID",reused:"Reused ID",foreign:"Different user",unknown:"Unknown owner",deny:"No trace rights",allow:"Rights available",stop:"Stop monitoring"};
+Object.assign(actions,{submit:"Submit frame",control:"Display counters advance"});
 const cases=[
+ ["Display check","Follow one submission through an independent display check, missing collector data and the next measured interval.",["start","submit","control","silent","frame","stop"]],
  ["Two windows","Only the main surface should contribute to the selected stream. Compare a dropped frame with a genuine stall.",["start","frame","other","drop","stall","stop"]],
  ["Missing evidence","Silence cannot prove a freeze. A loss breaks continuity. The next complete interval starts a fresh sequence.",["start","frame","silent","loss","frame"]],
  ["Refused requests","No target is safer than collecting the wrong game. Trying a different process must never broaden capture.",["zero","foreign","unknown","deny","start","allow","start","exit","reused"]],
@@ -66,6 +70,8 @@ function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
 function show(){
  const s=state;
  const fields={"State":s.phase,"Selected game":s.owned?"Sample game":"None","Trace rights":s.rights?"Available":"Unavailable","Our trace":s.owned?"Active":"Off","Other tool":s.peer?"Active":"Off","Main surface":s.main+" intervals","Second surface":s.other+" intervals","Dropped":s.drops,"Last main interval":s.last===null?"n/a":s.last+" ms","Application FPS":"Unverified","GPU settings":"Untouched"};
+ fields["Submissions observed"]=s.submitted;
+ fields["Independent display check"]=s.control?"Activity observed":"Unverified";
  el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
  el("note").textContent=s.note;
  Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
