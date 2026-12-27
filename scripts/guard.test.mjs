@@ -1057,7 +1057,11 @@ test("parsePayload rejects what is not a payload object", () => {
     input: { command: "ls" },
     cwd: "/r",
     session: "s",
+    mode: null,
   });
+  assert.equal(parsePayload('{"permission_mode":"auto"}').mode, "auto");
+  assert.equal(parsePayload('{"permission_mode":7}').mode, null);
+  assert.equal(parsePayload('{"permission_mode":""}').mode, null);
   assert.equal(parsePayload('{"session_id":""}').session, null);
   assert.equal(parsePayload('{"session_id":7}').session, null);
   assert.equal(edit("Read", { file_path: "/repo/.claude/skills/x" }), null);
@@ -1150,12 +1154,12 @@ test("the command that proves the guard is on is always denied, with the session
     const result = bash(prove, { files, session: "abc-123" });
     assert.equal(result.decision, "deny");
     assert.match(result.reason, /guard is on/);
-    assert.match(result.reason, /session id: abc-123$/);
+    assert.match(result.reason, /session id: abc-123\. /);
   }
-  assert.match(bash(prove).reason, /session id: unknown$/);
+  assert.match(bash(prove).reason, /session id: unknown\. .*--session unknown --permission-mode unknown /);
   const ps = "node.exe C:\\repo\\.agents\\skills\\deliver\\deliver.mjs prove-guard";
-  assert.match(bash(ps, { tool: "PowerShell", session: "abc" }).reason, /session id: abc$/);
-  assert.match(bash(`cd sub && ${prove}`, { session: "abc" }).reason, /session id: abc$/);
+  assert.match(bash(ps, { tool: "PowerShell", session: "abc" }).reason, /session id: abc\. /);
+  assert.match(bash(`cd sub && ${prove}`, { session: "abc" }).reason, /session id: abc\. /);
   for (const other of ["node .agents/skills/deliver/deliver.mjs status", "echo deliver.mjs prove-guard", "node x.mjs prove-guard"]) {
     assert.equal(bash(other, { session: "abc" }), null, other);
   }
