@@ -84,7 +84,8 @@ static partial class Trial
     {
         Require(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true", "Disposable guest required");
         using var self = Process.GetCurrentProcess();
-        Require(OpenProcessToken(self.SafeHandle, 10, out var original), "Cannot read job token");
+        // The filtered handle inherits its access mask. Its launcher needs ASSIGN_PRIMARY too.
+        Require(OpenProcessToken(self.SafeHandle, 0x1 | 0x2 | 0x8, out var original), "Cannot read job token");
         using var source = original;
         var groups = new Group[2];
         try

@@ -9,8 +9,8 @@ $name = 'Sol224Trial'
 $pipe = 'SOL224-' + [Guid]::NewGuid().ToString('N')
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $session = (Get-Process -Id $PID).SessionId
-Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
-Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
+Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version
+Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion
 if ((Test-Path $root) -or (Get-Service $name -ErrorAction SilentlyContinue)) { throw 'Guest already in use' }
 New-Item -ItemType Directory -Path $root, "$root\evidence", "$root\client" | Out-Null
 icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)RX' "*${sid}:(OI)(CI)RX"
