@@ -20,6 +20,8 @@ if ($LASTEXITCODE) { throw 'Evidence ACL' }
 icacls.exe "$root\client" /grant "*${sid}:(OI)(CI)M"
 if ($LASTEXITCODE) { throw 'Client ACL' }
 
+Set-Location -LiteralPath $PSScriptRoot
+dotnet --version
 dotnet build "$PSScriptRoot\Trial.csproj" --nologo -o $root
 if ($LASTEXITCODE) { throw 'Build failed' }
 $file = "$root\PresentMon-2.6.1-x64.exe"
