@@ -19,7 +19,11 @@
   runs and attaches. Update when what a report asks for changes: the steps in the README's "Help
   verify your GPU", or what `sol doctor` or `sol selftest` gives a reporter to attach
   (`crates/sol-cli/src/direct.rs`, `selftest.rs`).
-- `SECURITY.md`: how to report a vulnerability. `owner-only`.
+- `SECURITY.md`: how to report a vulnerability, the threat model (what protects the elevated
+  service, its pipe and its state) and the known gaps. `owner-only`. Report drift in it when the
+  pipe's access list or the clients' identity check changes (`crates/sol-ipc/src/pipe.rs`,
+  `identity.rs`), when the state folder's access rules or the startup profile's staging changes
+  (`crates/sol-service/src/trust.rs`, `startup_profile.rs`), or when a listed known gap is fixed.
 - `CHANGELOG.md`: one dated section per version a merge mints, stamped by the release workflow's
   `scripts/stamp-changelog.mjs` after the merge (`docs/agents/releases.md`). `frozen`: no branch
   writes its sections.
