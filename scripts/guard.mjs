@@ -15,7 +15,8 @@
 //
 // During a delivery run (the `deliver` skill), every ask becomes a denial for the session that owns
 // the run and its subagents. `node .agents/skills/deliver/deliver.mjs prove-guard` is always denied,
-// with the session id in the reason, so a run can tell that the guard is on.
+// with the session id, the permission mode and this checkout in the reason, so a run can tell that
+// the guard is on, for which clone, and whether the session could still prompt.
 //
 // Universal rules are below; each repository adds its own in `docs/agents/guard.md` (the `guard`
 // settings topic), and names there the wrappers that run Git, so the universal git rules reach
@@ -114,6 +115,7 @@ export function parsePayload(text) {
     cwd: typeof data.cwd === "string" && data.cwd ? data.cwd : null,
     // A subagent's calls carry the main session's id, in Claude Code and in Codex.
     session: typeof data.session_id === "string" && data.session_id ? data.session_id : null,
+    mode: typeof data.permission_mode === "string" && data.permission_mode ? data.permission_mode : null,
   };
 }
 
@@ -1838,7 +1840,7 @@ function repointsBranch(sub, rest) {
   return sub === "switch" && (short("C") || long("--force-create"));
 }
 
-function classifyShell({ tool, input, session }, cwd, ctx, settings) {
+function classifyShell({ tool, input, session, mode }, cwd, ctx, settings) {
   const text = input.command;
   const shell = SHELL_TOOLS.get(tool);
   let commands;
@@ -1875,7 +1877,8 @@ function classifyShell({ tool, input, session }, cwd, ctx, settings) {
     }
     if (command.program === "gh") findings.push(...classifyGh(args));
     if (provesGuard(command)) {
-      findings.push(finding("deny", "D7", `The guard is on, and this denial is the proof. session id: ${session ?? "unknown"}`));
+      const options = `--session ${session ?? "unknown"} --permission-mode ${mode ?? "unknown"} --guarded "${ctx.root}"`;
+      findings.push(finding("deny", "D7", `The guard is on, and this denial is the proof. session id: ${session ?? "unknown"}. A delivery run's plan and start take: ${options}`));
     }
     if (command.words.length > 0) {
       const line = [command.program, ...args].join(" ");
