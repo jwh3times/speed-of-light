@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frame capture • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>Can we trust this frame?</h1>
+<p>Can a player see intervals from one game without counting another window, leaking another user's activity or inventing a reading when the trace goes quiet? This simulation uses fictional events. It never reads processes or starts a Windows trace.</p>
+<section aria-label="Capture state" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Try any action</h2><div id="actions"></div>
+<h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav>
+<section><p id="guide"></p><div id="steps"></div></section>
+</main>
+<script>
+const initial = () => ({phase:"Disabled",owned:false,peer:false,rights:true,main:0,other:0,drops:0,last:null,note:"Nothing is being captured."});
+function step(before,action){
+  const s={...before};
+  const say=note=>({...s,note});
+  const end=(phase,note)=>({...initial(),phase,peer:s.peer,rights:s.rights,note});
+  if(action==="peer"){s.peer=true;return say("Another tool started its own trace. Its data stays separate.")}
+  if(action==="stop")return end("Disabled","Released only our trace. GPU control is independent.");
+  if(action==="deny"){s.rights=false;return end("Unavailable","Tracing permission is missing. No automatic elevation.")}
+  if(action==="allow"){s.rights=true;return say("The next simulated request has tracing rights. No real account changed.")}
+  if(["zero","reused","foreign","unknown"].includes(action))return say("Selection refused. A live process with a verified identity in your Windows session is required. Existing traces are unchanged.");
+  if(action==="start"){
+    if(!s.rights)return say("Cannot start. Tracing permission is missing.");
+    if(s.owned)return say("This game is already selected.");
+    return {...end("Gathering","Game selected. Waiting for a completed interval."),owned:true};
+  }
+  if(!s.owned)return say("Select the game first. No frame was accepted.");
+  if(action==="fail")return end("Interrupted","Collector failed. Release our trace and leave the other tool alone.");
+  if(action==="exit")return end("Waiting","The game closed. Its process number cannot carry the lock to another game.");
+  if(action==="loss"){s.last=null;s.phase="Interrupted";return say("Evidence is missing. Leave a gap and wait for a new complete interval.")}
+  if(action==="silent"){s.last=null;s.phase="Unknown";return say("No evidence of a healthy trace. Silence alone cannot prove zero FPS.")}
+  if(action==="drop"){s.drops++;return say("This frame never appeared. It contributes no separate display change.")}
+  if(action==="other"){s.other++;return say("A second surface displayed a frame. Its cadence stays separate.")}
+  s.last=action==="stall"?3000:16.67;
+  s.main++;s.phase="Active";
+  return say(action==="stall"?"A complete three-second interval is a real stall. Keep it in full.":"One measured display interval. The rendering rate is still unknown.");
+}
+</script>
+<script>
+const actions={start:"Select game",frame:"Display a frame",drop:"Drop a frame",other:"Second window",stall:"3-second stall",silent:"No evidence",loss:"Trace loss",peer:"Start other tool",fail:"Collector fails",exit:"Game exits",zero:"No process ID",reused:"Reused ID",foreign:"Different user",unknown:"Unknown owner",deny:"No trace rights",allow:"Rights available",stop:"Stop monitoring"};
+const cases=[
+ ["Two windows","Only the main surface should contribute to the selected stream. Compare a dropped frame with a genuine stall.",["start","frame","other","drop","stall","stop"]],
+ ["Missing evidence","Silence cannot prove a freeze. A loss breaks continuity. The next complete interval starts a fresh sequence.",["start","frame","silent","loss","frame"]],
+ ["Refused requests","No target is safer than collecting the wrong game. Trying a different process must never broaden capture.",["zero","foreign","unknown","deny","start","allow","start","exit","reused"]],
+ ["Shared desktop","The other tool's trace must outlive a capture failure and normal shutdown.",["peer","start","frame","fail","start","stop"]]
+];
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const fields={"State":s.phase,"Selected game":s.owned?"Sample game":"None","Trace rights":s.rights?"Available":"Unavailable","Our trace":s.owned?"Active":"Off","Other tool":s.peer?"Active":"Off","Main surface":s.main+" intervals","Second surface":s.other+" intervals","Dropped":s.drops,"Last main interval":s.last===null?"n/a":s.last+" ms","Application FPS":"Unverified","GPU settings":"Untouched"};
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=s.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>
