@@ -28,9 +28,13 @@ static partial class Trial
 
     static void Rights(Process p, bool service, string role)
     {
-        Require(OpenProcessToken(p.SafeHandle, 10, out var token), "Cannot open trial token");
-        using (token)
-        using (var id = new WindowsIdentity(token.DangerousGetHandle()))
+        WindowsIdentity Identity()
+        {
+            if (p.Id == Environment.ProcessId) return WindowsIdentity.GetCurrent();
+            Require(OpenProcessToken(p.SafeHandle, 10, out var child), "Cannot open collector token");
+            using (child) return new WindowsIdentity(child.DangerousGetHandle());
+        }
+        using (var id = Identity())
         {
             var principal = new WindowsPrincipal(id);
             bool admin = principal.IsInRole(WindowsBuiltInRole.Administrator);
@@ -39,7 +43,7 @@ static partial class Trial
             Console.WriteLine($"{role} LocalService={local} admin={admin} PerformanceLogUsers={plu} session={p.SessionId}");
             Require(!id.IsSystem && !admin && !plu && local == service, "Unexpected trial identity");
             var data = new byte[4096];
-            Require(GetTokenInformation(token, 3, data, data.Length, out _), "Cannot inspect privileges");
+            Require(GetTokenInformation(id.AccessToken, 3, data, data.Length, out _), "Cannot inspect privileges");
             for (int i = 0; i < BitConverter.ToInt32(data); i++)
             {
                 long luid = BitConverter.ToInt64(data, 4 + 12*i);
@@ -79,6 +83,7 @@ static partial class Trial
     static extern bool CreateProcessAsUserW(SafeAccessTokenHandle user, string file, StringBuilder command, IntPtr sa,
         IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, byte[] startup, out Created result);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int exit);
 
     static int Filtered(string pipe)
     {
@@ -111,7 +116,8 @@ static partial class Trial
             {
                 using var process = Process.GetProcessById(child.pid);
                 Require(process.WaitForExit(35000), "Client timed out");
-                return process.ExitCode;
+                Require(GetExitCodeProcess(child.process, out int code), "Cannot read client exit");
+                return code;
             }
             finally { CloseHandle(child.thread); CloseHandle(child.process); }
         }

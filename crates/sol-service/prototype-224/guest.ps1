@@ -53,6 +53,8 @@ try {
     Get-Content "$root\client\client.txt","$root\evidence\service.txt" -ErrorAction Continue
     if (Get-Process -Name Trial,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
     $sessions = logman.exe query -ets
+    if ($LASTEXITCODE) { $sessions | Select-Object -Last 3 }
+    $sessions | Select-String 'SpeedOfLight.Prototype224'
     if ($LASTEXITCODE -or ($sessions | Select-String 'SpeedOfLight.Prototype224')) { throw 'Check ETW cleanup' }
     Write-Output 'No collector, broker, client or trial traces remain'
 }
