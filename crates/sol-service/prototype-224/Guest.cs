@@ -198,57 +198,59 @@ static partial class Trial
             // Self-only target. The fixture's launcher holds its process handle until it exits.
             using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
-            await TrialPass(false);
-            await TrialPass(true);
+            await TrialPass(false, true);
+            await TrialPass(false, false);
+            await TrialPass(true, false);
             await writer.WriteLineAsync("trace complete");
             Console.WriteLine("ETW trial complete");
             return;
 
-            async Task TrialPass(bool presentsOnly)
+            async Task TrialPass(bool presentsOnly, bool frameType)
             {
-            Console.WriteLine(presentsOnly ? "Present calls only" : "Display tracking");
-            var trace = Name + "." + Guid.NewGuid().ToString("N");
-            using var pm = Collect(pid, trace, 5, presentsOnly: presentsOnly);
-            var errors = pm.StandardError.ReadToEndAsync();
-            var capture = pm.StandardOutput.ReadToEndAsync();
-            Rights(pm, true, "collector");
-            int flushes = 0, ticks = 0;
-            uint lost = 0;
-            var clock = Stopwatch.StartNew();
-            while (!pm.HasExited && clock.Elapsed.TotalSeconds < 12)
-            {
-                var q = Query(trace);
-                if (q.error == 0)
+                Console.WriteLine($"Display tracking={!presentsOnly} frame type={frameType}");
+                var trace = Name + "." + Guid.NewGuid().ToString("N");
+                using var pm = Collect(pid, trace, 5, presentsOnly: presentsOnly, frameType: frameType);
+                var errors = pm.StandardError.ReadToEndAsync();
+                var capture = pm.StandardOutput.ReadToEndAsync();
+                Rights(pm, true, "collector");
+                int flushes = 0, ticks = 0;
+                uint lost = 0;
+                var clock = Stopwatch.StartNew();
+                while (!pm.HasExited && clock.Elapsed.TotalSeconds < 12)
                 {
-                    lost |= q.events | q.buffers;
-                    if (!pm.HasExited && Query(trace, true).error == 0) flushes++;
+                    var q = Query(trace);
+                    if (q.error == 0)
+                    {
+                        lost |= q.events | q.buffers;
+                        if (!pm.HasExited && Query(trace, true).error == 0) flushes++;
+                    }
+                    if (clock.ElapsedMilliseconds >= ticks * 250) ticks++;
+                    await Task.Delay(50);
                 }
-                if (clock.ElapsedMilliseconds >= ticks * 250) ticks++;
-                await Task.Delay(50);
-            }
-            Require(pm.HasExited, "Collector timeout");
-            string output = await capture, warnings = await errors;
-            var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            var cols = lines.FirstOrDefault()?.Split(',') ?? [];
-            int id = Array.IndexOf(cols,"ProcessID"), display = Array.IndexOf(cols,"DisplayedTime");
-            int samples = 0, drops = 0;
-            var after = Query(trace).error;
-            Console.WriteLine($"exit={pm.ExitCode} flushes={flushes} lost={lost} after={after} mockTicks={ticks} header={display>=0}");
-            Console.WriteLine(warnings);
-            Require(pm.ExitCode == 0 && flushes > 0 && after == 4201 && lost == 0 &&
-                !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
-                !warnings.Contains("lost",StringComparison.OrdinalIgnoreCase), "No reliable ETW trace");
-            foreach (var line in lines.Skip(1))
-            {
-                var row = line.Split(',');
-                Require(id >= 0 && row.Length == cols.Length && row[id] == pid.ToString(), "Unexpected row");
-                if (presentsOnly) continue;
-                Require(display >= 0, "Missing display column");
-                if (row[display] == "NA") { drops++; continue; }
-                if (double.TryParse(row[display],out double ms) && double.IsFinite(ms) && ms > 0 && ++samples <= 3)
-                    await writer.WriteLineAsync($"displayed={ms}ms");
-            }
-            Console.WriteLine($"PID-matched rows={Math.Max(0, lines.Length-1)} displayed={samples} undisplayed={drops}");
+                Require(pm.HasExited, "Collector timeout");
+                string output = await capture, warnings = await errors;
+                var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                var cols = lines.FirstOrDefault()?.Split(',') ?? [];
+                int id = Array.IndexOf(cols,"ProcessID"), display = Array.IndexOf(cols,"DisplayedTime");
+                int samples = 0, drops = 0;
+                var after = Query(trace).error;
+                Console.WriteLine($"exit={pm.ExitCode} flushes={flushes} lost={lost} after={after} mockTicks={ticks} PIDcolumn={id>=0} displayColumn={display>=0}");
+                Console.WriteLine(warnings);
+                Require(pm.ExitCode == 0 && flushes > 0 && after == 4201 && lost == 0 &&
+                    !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
+                    !warnings.Contains("lost",StringComparison.OrdinalIgnoreCase), "No reliable ETW trace");
+                foreach (var line in lines.Skip(1))
+                {
+                    var row = line.Split(',');
+                    Require(id >= 0 && row.Length == cols.Length && row[id] == pid.ToString(), "Unexpected row");
+                    if (presentsOnly) continue;
+                    Require(display >= 0, "Missing display column");
+                    if (row[display] == "NA") { drops++; continue; }
+                    if (double.TryParse(row[display],out double ms) && double.IsFinite(ms) && ms > 0 && ++samples <= 3)
+                        await writer.WriteLineAsync($"displayed={ms}ms");
+                }
+                Console.WriteLine($"PID-matched rows={Math.Max(0, lines.Length-1)}");
+                if (!presentsOnly) Console.WriteLine($"displayed={samples} undisplayed={drops}");
             }
         }
     }

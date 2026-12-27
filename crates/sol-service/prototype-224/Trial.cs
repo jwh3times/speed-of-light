@@ -107,18 +107,19 @@ static partial class Trial
             if (n % 4 == 0) labels[1].Text = $"Second surface   {n/4}";
         };
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        timer.Tick += (_,_) => { if (clock.Elapsed.TotalSeconds > 23) app.Shutdown(); };
+        timer.Tick += (_,_) => { if (clock.Elapsed.TotalSeconds > (client == null ? 23 : 30)) app.Shutdown(); };
         timer.Start();
         app.Run();
     }
 
-    static Process Collect(int pid, string name, int seconds, bool counters = false, bool presentsOnly = false)
+    static Process Collect(int pid, string name, int seconds, bool counters = false, bool presentsOnly = false, bool frameType = true)
     {
         Require(pid > 0, "Missing target");
         Require(Query(name).error == 4201, "Trace occupied or cannot establish absence. No takeover.");
         return Start(ConsolePath, true, ["--process_id", pid.ToString(), "--session_name", name,
             "--output_stdout", "--no_console_stats", "--no_track_input", "--no_track_gpu",
-            presentsOnly ? "--no_track_display" : "--track_frame_type", "--qpc_time_ms", "--v2_metrics", "--set_circular_buffer_size", "8192",
+            ..(presentsOnly ? new[]{"--no_track_display"} : frameType ? new[]{"--track_frame_type"} : Array.Empty<string>()),
+            "--qpc_time_ms", "--v2_metrics", "--set_circular_buffer_size", "8192",
             "--timed", seconds.ToString(), "--terminate_after_timed",
             ..(counters ? new[] {"--track_etw_status"} : Array.Empty<string>())]);
     }
