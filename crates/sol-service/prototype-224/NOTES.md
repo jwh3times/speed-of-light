@@ -1,6 +1,8 @@
 # Prototype 224 • Can an unelevated client see displayed frames?
 
-**Verdict — feasible with existing tracing rights, still conditional for deployment.**
+**Verdict — the restricted service saw presents but no displayed intervals in the VM.**
+See the [restricted service experiment](#restricted-service-experiment) for the follow-up.
+The original Windows 11 measurements below used an account with existing tracing rights.
 A real PresentMon 2.6.1 x64 process delivered display intervals to a separate client through a
 console-hosted broker running under the same interactive account. The game substitute was a
 two-window WPF workload. The Windows service account and cold-start permissions of a default
@@ -140,7 +142,7 @@ requested period of 50 ms does not guarantee 20 requests per second.
   checks found no leftover trial process or trace. Loss handling in the walkthrough is
   simulated. No live ETW buffer loss was forced.
 
-## Decision for the maintainer
+## Initial decision before the isolated trial
 
 Keep the pinned console with a per-run trace name and early flushes (`fast`) as the
 candidate for [#225](https://github.com/jwh3times/speed-of-light/issues/225). The slower
@@ -160,3 +162,95 @@ offers `pmConsumeFrames` and a configurable ETW flush period. The
 requires Intel's service and matching API DLL. That is an extra deployment decision. Only
 the interface was evaluated. No Intel service was installed or benchmarked. Seek a maintainer
 decision before introducing it if the restricted console fails.
+
+## Restricted service experiment
+
+The follow-up isolates a different question. Can the pinned console control real ETW and
+report display events as LocalService while the client lacks tracing rights?
+
+The disposable Windows Server 2025 runner created a demand-start service in its own
+process, set the [SCM privilege list](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_required_privileges_infow)
+to `SeChangeNotifyPrivilege` and checked the configuration before starting it. The service
+also checked both its token and the PresentMon process token. The permission to operate
+ordinary traces comes from [the service identity](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew).
+No Intel service, Speed of Light installation or changes to users or groups were needed.
+
+The client used a filtered copy of the VM job token with Administrators and Performance Log
+Users disabled and all privileges except traversal removed. This approximates a standard
+client. It shares the job's user SID. It is not a separate standard-account login. A
+negative control attempted to start a new real-time trace without providers.
+The service pipe limits access to the expected user and LocalService, checks the client
+session and accepts only the pipe client's own PID. The launcher holds the client process
+handle. The experiment cannot establish separate-game authorization or a production ACL.
+
+### Reproduce and interpret
+
+See [guest.ps1](guest.ps1), [Guest.cs](Guest.cs) and [Warp.cpp](Warp.cpp). The guest script
+expects an ephemeral GitHub-hosted Windows runner on this prototype branch. To repeat, restore the
+[one-off workflow](https://github.com/jwh3times/speed-of-light/blob/5ca889073eb0c92d990aa82457c7e9a43847ca9e/.github/workflows/prototype-224.yml)
+at its original path on that branch and push the change. It checks the
+runner environment before touching the SCM. The trial pins the console digest, uses the
+.NET 10 SDK and builds the software workload with Visual C++ x64. Its service writes
+evidence only in the VM. Job logs retain the summary. No desktop or trace file is uploaded.
+
+The first three jobs exposed harness errors. The default SDK was 11, the launcher initially
+lacked assign-primary access on the filtered token handle, and the client tried to reopen its
+process for diagnostics. Selecting .NET 10, fixing the launcher handle mask and reading the
+current token directly resolved those issues without granting the collector more privileges.
+One failed client attempt also produced an inconclusive logman cleanup check before any
+collector was launched.
+
+The [WPF-only trial](https://github.com/jwh3times/speed-of-light/actions/runs/52154844124)
+on Windows Server 2025 showed the following.
+
+- The client ran in session 2. Its StartTrace call returned 5 (access denied). PID zero and a
+  different PID were refused.
+- The broker and pinned console both ran as LocalService in session 0. Each reported
+  `SeChangeNotifyPrivilege` as its only privilege. Neither had an active administrator or
+  Performance Log Users role. The client had neither role either.
+- The console exited successfully after five seconds. The broker flushed 99 times with no
+  observed ETW loss. The trace was absent afterward (4201), and the VM verified removal of
+  the service and absence of processes and trial traces.
+- No CSV header or rows arrived. That result proves control of the trace alone. It provides
+  no usable reading, including zero FPS.
+
+The [Direct3D 11 trial](https://github.com/jwh3times/speed-of-light/actions/runs/52155023866)
+added a software WARP flip-model swap chain to the same client. The VM used Microsoft
+Hyper-V Video 10.0.26100.1150. Over eight seconds the renderer counted 472 successful
+Present calls and no occlusions. The five-second trace completed 99 flushes and reported
+no loss, but produced no CSV header or rows. The durations differ. Successful calls alone
+cannot establish a physical display change.
+
+A [paired run](https://github.com/jwh3times/speed-of-light/actions/runs/52155275947)
+repeated those five seconds with display tracking on, then captured five seconds with
+`--no_track_display` in place of `--track_frame_type`. The first pass returned no rows.
+The second pass yielded 655 rows for the requesting PID. The renderer counted 884 successful
+calls across 15 seconds. The client also includes two WPF windows. The renderer count covers
+a different interval and a single surface, so these totals cannot measure accuracy.
+
+The [three-pass comparison](https://github.com/jwh3times/speed-of-light/actions/runs/52155483496)
+separated the two flags. These were consecutive five-second traces in one guest, one per
+row, using the same client and collector identity. The workload reported 1,239 successful
+WARP calls in 21 seconds, with no reported occlusions.
+
+| Display tracking | Frame type | PID-matched rows | Usable display intervals |
+| --- | --- | ---: | --- |
+| On | On | 0 | No CSV |
+| On | Off | 0 | No CSV |
+| Off | Off | 660 | Column absent by design |
+
+Each pass reported 99 flushes, no observed loss and status 4201 after exit. The client
+was denied direct tracing again. The broker and all three collectors had the same limited
+privilege list. The service was removed and no trial processes or sessions remained.
+The guest job treats ETW control and cleanup as success even if display evidence is missing.
+It inspects the output at the end of each pass. This is not a latency benchmark.
+
+**Decision.** Restricted LocalService can collect present calls across Windows sessions.
+Display tracking yielded no rows with either frame-type setting. Present calls cannot
+substitute for displayed intervals. The evidence cannot distinguish a virtual display
+limitation from missing access to graphics events or a collector limitation. Repeat the
+same comparison in an isolated Windows 11 guest with a known working GPU-backed display.
+Require a positive control for displayed intervals on that same display. Keep #224 open
+and #225 blocked. Neither privilege expansion nor Intel's extra service is justified by
+this result. Running this temporary broker as LocalService also leaves the installed
+product's child-launch mechanism unresolved.
