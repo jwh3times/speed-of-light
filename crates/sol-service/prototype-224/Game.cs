@@ -10,6 +10,10 @@ using Microsoft.Win32.SafeHandles;
 
 static partial class Trial
 {
+    const string RallyImage = "Sol224Game.exe";
+    static bool IsRally(string image) =>
+        image.Equals(Path.Combine(AppContext.BaseDirectory,RallyImage),StringComparison.OrdinalIgnoreCase);
+
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern SafeProcessHandle OpenProcess(uint rights, bool inherit, int pid);
     [DllImport("kernel32.dll", SetLastError=true)]
@@ -31,9 +35,14 @@ static partial class Trial
                 "Exited or reused game PID");
             var path = new StringBuilder(32768);
             int size = path.Capacity;
-            Require(QueryFullProcessImageNameW(p, 0, path, ref size) &&
-                Path.GetFileName(path.ToString()).Equals(standalone ? "Sol224Window.exe" : "cod.exe",StringComparison.OrdinalIgnoreCase),
-                "Unexpected game image");
+            Require(QueryFullProcessImageNameW(p, 0, path, ref size),"Unknown game image");
+            if (standalone && IsRally(path.ToString()))
+            {
+                using var pin = PinBuild(RallyImage,AppContext.BaseDirectory);
+                if (!quiet) Console.WriteLine("Verified standalone Rally build");
+            }
+            else Require(Path.GetFileName(path.ToString()).Equals(standalone ? "Sol224Window.exe" : "cod.exe",
+                StringComparison.OrdinalIgnoreCase),"Unexpected game image");
             if (!OpenProcessToken(p, 8, out var token)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Game token query denied");
             using (token)
             {

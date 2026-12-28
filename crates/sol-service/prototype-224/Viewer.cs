@@ -127,7 +127,7 @@ static partial class Trial
             CheckPeer();
             CheckRestart(name,initial ? "first" : "fresh");
             int seconds = extended ? 12 : streaming ? 6 : desktop ? (initial ? 6 : 4) : (initial ? 4 : 2);
-            var args = CaptureArgs(target,trace,seconds,presentsOnly:!display);
+            var args = CaptureArgs(target,trace,seconds,presentsOnly:!display,frameType:!displayOnly);
             var p = Properties();
             Guid id = Guid.NewGuid();
             id.ToByteArray().CopyTo(p,24);
@@ -157,7 +157,7 @@ static partial class Trial
                 Verify();
                 RefuseOccupied(name,trace,target);
                 Guid provider = id;
-                uint enabled = desktop ? DesktopProviders(control,ref provider,1) : Configure224(control,ref provider,display ? 1 : 0);
+                uint enabled = desktop ? DesktopProviders(control,ref provider,displayOnly ? 2 : 1) : Configure224(control,ref provider,display ? 1 : 0);
                 Require(enabled == 0,"Providers failed");
                 child = Start(folder+"Reader224.exe",true,args);
                 var samples = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -239,6 +239,29 @@ static partial class Trial
                 if (initial && disconnected > 0) Console.WriteLine($"Viewer EOF to absence check={Now()-disconnected:F2} ms");
                 Require(stop == 0 && after == 4201 && loss == 0,"Unconfirmed cleanup or loss. No retry.");
                 if (schedule != null) stream?.ReportPolling();
+                if (flushMode != null && errors != null)
+                {
+                    // Wait for the last iteration only after the owned trace has stopped.
+                    var transcript = await errors.WaitAsync(TimeSpan.FromSeconds(5));
+                    double previous = started;
+                    int count = 0;
+                    foreach (string line in transcript.Split('\n',StringSplitOptions.TrimEntries))
+                    {
+                        if (!line.StartsWith("SOL224 LOOP ")) continue;
+                        var fields = line.Split(' ').Skip(2).Select(long.Parse).ToArray();
+                        Require(fields.Length == 8 && fields[4] >= 0 && fields[5] >= 0 && fields[7] is >= 0 and <= 7,"Invalid dequeue snapshot");
+                        var times = fields.Take(4).Select(t=>t*1000.0/Stopwatch.Frequency).ToArray();
+                        foreach (double t in times)
+                        {
+                            Require(t >= previous,"Invalid output clock");
+                            previous = t;
+                        }
+                        Console.WriteLine($"LoopClock {times[0]-started:F4} {times[1]-started:F4} {times[2]-started:F4} {times[3]-started:F4} {fields[4]} {fields[5]} {fields[6]} {fields[7]}");
+                        Require(fields[6] == 0,"Reader ring overflow");
+                        count++;
+                    }
+                    Require(count > 0,"Missing reader loop clocks");
+                }
             }
             using (child)
             {

@@ -1,0 +1,33 @@
+--- a/PresentData/PresentMonTraceConsumer.hpp
++++ b/PresentData/PresentMonTraceConsumer.hpp
+@@ -373,0 +374,3 @@
++    uint32_t sol224Deferred = 0; // Snapshot for the sole dequeue caller.
++    uint32_t sol224LastWait = 0; // Written by the consumer while holding the ring mutex.
++    uint32_t sol224Wait = 0;
+--- a/PresentData/PresentMonTraceConsumer.cpp
++++ b/PresentData/PresentMonTraceConsumer.cpp
+@@ -2552,0 +2553,3 @@
++                sol224LastWait = (p->WaitingForPresentStop ? 1u : 0u) |
++                    (p->WaitingForFlipFrameType ? 2u : 0u) |
++                    (p->WaitingForFrameId ? 4u : 0u);
+@@ -3630,0 +3634,2 @@
++        sol224Deferred = mCompletedCount - mReadyCount;
++        sol224Wait = sol224Deferred ? sol224LastWait : 0;
+--- a/PresentMon/OutputThread.cpp
++++ b/PresentMon/OutputThread.cpp
+@@ -579,0 +580,2 @@
++        LARGE_INTEGER sol224Loop{}, sol224Before{}, sol224After{}, sol224Done{};
++        QueryPerformanceCounter(&sol224Loop);
+@@ -589,0 +592,1 @@
++        QueryPerformanceCounter(&sol224Before);
+@@ -590,0 +594,2 @@
++        QueryPerformanceCounter(&sol224After);
++        auto const sol224Ready = presentEvents.size();
+@@ -597,0 +603,7 @@
++        QueryPerformanceCounter(&sol224Done);
++        fwprintf(stderr, L"SOL224 LOOP %lld %lld %lld %lld %zu %u %u %u\n",
++            sol224Loop.QuadPart, sol224Before.QuadPart, sol224After.QuadPart,
++            sol224Done.QuadPart, sol224Ready,
++            pmSession->mPMConsumer->sol224Deferred,
++            pmSession->mPMConsumer->GetNumOverflowedPresents(), pmSession->mPMConsumer->sol224Wait);
++        fflush(stderr);

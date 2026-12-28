@@ -21,6 +21,9 @@ if ($LASTEXITCODE) { throw 'Cannot separate reader from controller' }
 git -C $upstream apply --reverse --check --unidiff-zero "$PSScriptRoot\row-clock.patch" 2>$null
 if ($LASTEXITCODE) { git -C $upstream apply --unidiff-zero "$PSScriptRoot\row-clock.patch" }
 if ($LASTEXITCODE) { throw 'Cannot instrument the v2 CSV writer' }
+git -C $upstream apply --reverse --check --unidiff-zero "$PSScriptRoot\loop-clock.patch" 2>$null
+if ($LASTEXITCODE) { git -C $upstream apply --unidiff-zero "$PSScriptRoot\loop-clock.patch" }
+if ($LASTEXITCODE) { throw 'Cannot instrument the output loop' }
 $build = Join-Path $upstream 'build224'
 # Skip the CLI framework, unrelated pipe transports and vendor reflection.
 $common = Join-Path $upstream 'IntelPresentMon\CommonUtilities\CommonUtilities.vcxproj'

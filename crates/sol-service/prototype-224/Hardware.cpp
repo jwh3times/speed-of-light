@@ -3,6 +3,9 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdio>
+#ifdef RALLY
+#include "Rally.hpp"
+#endif
 using Microsoft::WRL::ComPtr;
 
 #ifdef STANDALONE
@@ -41,14 +44,26 @@ HRESULT Hardware(int* presented, int* occluded, int* advances, int* resets)
     hr = device->CreateRenderTargetView(buffer.Get(), nullptr, &view);
     if (FAILED(hr)) return hr;
     DXGI_FRAME_STATISTICS last{};
+#ifdef RALLY
+    Rally rally;
+#endif
     bool valid = false;
     auto end = GetTickCount64() + lifetime;
     while (GetTickCount64() < end) {
         MSG msg{};
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+#ifdef RALLY
+            if (msg.hwnd == hwnd && msg.message == WM_MOUSEMOVE) rally.move(LOWORD(msg.lParam));
+#endif
+            DispatchMessageW(&msg);
+        }
         if (!IsWindow(hwnd)) break;
+#ifdef RALLY
+        rally.draw(context.Get(),buffer.Get());
+#else
         float color[] = {0.08f, 0.25f + (*presented % 120) / 400.f, 0.45f, 1.f};
         context->ClearRenderTargetView(view.Get(), color);
+#endif
         hr = swap->Present(0, 0);
         if (FAILED(hr)) return hr;
         if (hr == S_OK) ++*presented;
@@ -67,6 +82,9 @@ HRESULT Hardware(int* presented, int* occluded, int* advances, int* resets)
         }
         Sleep(16);
     }
+#ifdef RALLY
+    std::printf("Rally returns=%d manual=%d\n",rally.hits,int(rally.manual));
+#endif
     return hr;
 }
 

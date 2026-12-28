@@ -27,6 +27,12 @@ static partial class Trial
             int latency = Array.IndexOf(header,"DisplayLatency");
             int begin = Array.IndexOf(header,"Sol224BeginQpc"), end = Array.IndexOf(header,"Sol224EndQpc");
             Require(flushMode == null || (begin >= 0 && end >= 0),"Rebuild the desktop reader with row clocks");
+            if (flushMode != null)
+            {
+                bool typed = header.Contains("FrameType");
+                Require(typed != displayOnly,"Unexpected frame classification mode");
+                Console.WriteLine($"Reader frame type column={typed}");
+            }
             Require(!timing || latency >= 0,"Missing display latency");
             int pid = Array.IndexOf(header,"ProcessID"), time = Array.IndexOf(header,"CPUStartQPCTime"),
                 duration = Array.IndexOf(header,"DisplayedTime"), chain = Array.IndexOf(header,"SwapChainAddress");
@@ -70,6 +76,29 @@ static partial class Trial
         Rights(self,false,"viewer");
         Denied();
         using var game = CheckGame(target,birth,who.User!.Value,self.SessionId,true);
+        if (displayOnly)
+        {
+            // Exercise the real target token with one incorrect expectation at a time.
+            void Reject(int pid,long created,string sid,int session,string reason)
+            {
+                try
+                {
+                    using var rejected = CheckGame(pid,created,sid,session,true,quiet:true);
+                }
+                catch (InvalidOperationException e) when (e.Message == reason)
+                {
+                    Console.WriteLine($"Refused before selection: {reason}");
+                    return;
+                }
+                throw new InvalidOperationException("Invalid selection succeeded");
+            }
+            string sid = who.User.Value;
+            Reject(0,birth,sid,self.SessionId,"Missing game identity");
+            Reject(target,birth-1,sid,self.SessionId,"Exited or reused game PID");
+            Reject(self.Id,Birth(self),sid,self.SessionId,"Unexpected game image");
+            Reject(target,birth,"S-1-5-19",self.SessionId,"Game owner mismatch");
+            Reject(target,birth,sid,0,"Game session mismatch");
+        }
         if (broker == 0)
         {
             Require(AppContext.BaseDirectory == GuestDir,"Expected protected trial folder");

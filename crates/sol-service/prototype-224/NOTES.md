@@ -1,5 +1,12 @@
 # Prototype 224 • Can an unelevated client see displayed frames?
 
+**[Use display-only capture for the next measurement](#prototype-decision).**
+In [run J](#the-blocked-output-loop) a wait for flip frame type held up
+333 completed events. A burst then filled the 64-row delivery queue.
+With classification disabled, all 12 comparison streams finished without
+deferrals. [Rally](#standalone-game) added four game streams on the desktop.
+The service and game results came from different runs.
+
 **LocalService captured displayed intervals from a separate Direct3D app when a
 [desktop verifier](#desktop-verifier) checked the target with the client's rights.**
 That result depends on trusted one-time setup. LocalService alone could not verify
@@ -2031,3 +2038,147 @@ Next measure when the reader dequeues present events and how long each
 output loop takes. The [pinned output thread](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/PresentMon/OutputThread.cpp#L588-L635)
 includes a 100 ms sleep. Measure time spent waiting for completed events
 separately from time between output iterations before changing that delay.
+
+## The blocked output loop
+
+[Open the output loop replay and CSV](output-loop.html) locally. It starts
+at iteration 34 of run J. The next iteration shows the burst. The file
+contains 929 iterations in 26 streams, including failed attempts.
+
+The [loop patch](loop-clock.patch) takes a snapshot of completed events
+still deferred under the consumer's existing queue mutex. It records the
+last reason the consumer stopped advancing the ready count. The flag bits
+are 1 for present stop, 2 for flip frame type and 4 for frame ID. A blank
+means that the build did not record reasons. For every iteration the
+reader records loop start, both sides of dequeue and the end of processing.
+We matched each displayed row to the iteration that formatted it using
+the performance counter. The ready and deferred counts cover the reader's
+event queue. Only displayed rows for the selected PID enter the delivery
+queue. The two counts cannot be compared as frame totals.
+
+### A two-second gap
+
+In run J, with frame types enabled, fixed deadlines and a 300 ms reply
+delay, the controller continued flushing throughout each wait. Displayed
+rows stopped arriving for 2,073.69 ms. Output loop starts were at most
+111.52 ms apart. Each dequeue took under 0.004 ms. The longest processing
+step took 1.39 ms or less. The output thread was still running.
+
+| Iteration | Time at dequeue (ms) | Ready | Still deferred | Last wait | Displayed rows observed |
+| ---: | ---: | ---: | ---: | --- | ---: |
+| 18 | 1,881 | 0 | 42 | Flip frame type | 0 |
+| 34 | 3,626 | 0 | 333 | Flip frame type | 0 |
+| 35 | 3,734 | 346 | 1 | Flip frame type | 65 |
+
+Seventeen consecutive dequeues returned nothing while completed events
+accumulated behind a wait for flip frame type. In iteration 35, 65
+displayed rows spanning 1,994.49 ms arrived within 1.20 ms. The controller
+refused the 65th row and stopped its trace. No reader ring overflow or
+ETW loss was reported. The 64-row limit held. This locates the blockage
+for J. We cannot assign this cause to the earlier uninstrumented failures.
+
+The pinned [consumer](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/PresentData/PresentMonTraceConsumer.cpp#L2448-L2467)
+can release a stale deferral after the [two-second limit](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/PresentMon/MainThread.cpp#L385-L388).
+The timing is consistent with this mechanism. The probe did not record
+which event or timeout released the wait. We left the 100 ms output
+sleep, deferral policy and queue capacity unchanged.
+
+### Comparison runs
+
+All runs kept flushing during replies. Display-only mode removed
+`--track_frame_type` from the reader and turned off the corresponding
+provider setting. Each trial checked whether the column was present.
+The following counts exclude the separate Rally game runs.
+
+| Runs | Rule and extra delay | Frame types | Streams | Loop iterations | Highest deferred count | Confirmed intervals | Longest gap between rows (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| D, G | After reply, 200 ms | On | 4 | 152 | 2 | 421 | 112.44 |
+| E, F | After reply, 200 ms | Off | 4 | 152 | 0 | 425 | 112.28 |
+| H | Fixed, 200 ms | Off | 2 | 45 | 0 | 119 | 110.96 |
+| I | Fixed, 200 ms | On | 2 | 44 | 2 | 120 | 111.87 |
+| J | Fixed, 300 ms | On | 1 | 36 | 333 | Incomplete | 2,073.69 |
+| K, L, M | Fixed, 300 ms | Off | 6 | 243 | 0 | 695 | 112.19 |
+
+Across the six display-only comparisons, all 440 dequeues reported zero
+deferred events. The viewer confirmed 1,239 intervals. Of the remaining
+201 rows, 80 were in interrupted writes, 94 were cleared and 27 arrived
+while draining. None remained queued. The figures describe separate
+short captures. They do not establish a failure rate or validate FPS.
+
+Before adding the reason flags, A and B recorded 241 and 235 successful
+present calls but no display advances. All 112 dequeues were empty.
+Treat both as unavailable. In C, after a one-time display request, the
+renderer recorded 96 advances. The longest row gap was 1,414.41 ms.
+The reader had 204 deferred events at its last dequeue and stopped before
+confirmed withdrawal. All four incomplete attempts, including J, reported
+stop success, trace absence and zero ETW loss. J needed a second trace
+enumeration at preflight. Each launcher confirmed cleanup.
+
+### Standalone game
+
+[Rally](Rally.hpp) is a small Direct3D 11 paddle game built into a
+separate executable. Move the mouse inside its window to control the
+paddle. A demonstration player starts automatically. Both recorded runs
+used that player. The game has no tracing, service connection or GPU
+tuning code. The launcher starts it before starting the controller.
+The viewer checks the kit path and digest, process creation time, user,
+session and live handle. Only a verified test window can be asked to close.
+
+In R and S the controller ran on the desktop using existing tracing
+rights. The viewer lacked those rights. It saw access denied when it
+attempted a direct trace. It confirmed 60 displayed intervals before
+disconnect and 60 more after reconnect in each run. In S the first three
+were 30.5713, 30.5776 and 30.5335 ms. Before selection the viewer refused
+zero, a stale creation time, its own executable, a wrong expected owner
+and a wrong expected session. The last two checks used the real target
+token with mismatched expectations. No second account signed in. The
+competing trace received 73, 19 and 71 present calls before, between and
+during the fresh capture. Both trace stops reported zero loss, and the
+viewer observed target exit with no late batch.
+
+### Reproduce the comparison
+
+Use the pinned sources and desktop kit above. The optional
+[`-WakeDisplay` request](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate)
+resets the display idle timer once before launch. It leaves the power
+plan unchanged. Omit `-DisplayOnly` for the frame-type control.
+
+```powershell
+pwsh -NoProfile -File .\build-desktop-reader.ps1
+dotnet publish Trial.csproj -c Release -r win-x64 --self-contained true --no-restore -o ../../../target/desktop224/kit
+pwsh -NoProfile -File .\build-rally.ps1
+pwsh -NoProfile -File .\desktop-reconnect.ps1 -WakeDisplay -DisplayOnly -Schedule fixed300 -FlushMode during
+pwsh -NoProfile -File .\desktop-reconnect.ps1 -WakeDisplay -DisplayOnly -Schedule fixed0 -FlushMode during -Rally
+```
+
+## Prototype decision
+
+Use the pinned 2.6.1 x64 reader with the service-owned trace, display
+tracking, no frame classification, QPC milliseconds and v2 metrics.
+Keep continuous flushing, fixed 250 ms checks, one outstanding batch,
+the 64-row limit and explicit withdrawal. Only displayed intervals are
+eligible. Leave application FPS unavailable. Treat uncertain ownership,
+overflow, silence without health evidence and late loss reports as gaps.
+Measure overhead and latency in #225 before any production commitment.
+
+| #224 criterion | Evidence and limits |
+| --- | --- |
+| Pinned console and stream | [Columns and limitations](#scope-and-evidence), real desktop and [cross-session streams](#continuous-delivery-and-withdrawal). The candidate is a modified reader. |
+| Least privilege and selection | [LocalService](#windows-11-live-reconnect) had only SeChangeNotifyPrivilege. The viewer had no tracing rights. [Rally](#standalone-game) passed the negative controls. A live PID reuse and a second signed-in user were not available. |
+| Display, drops and loss | [Simultaneous surfaces](#observations), undisplayed rows, separate ETW and ring counters, and a measured delivery overflow. No live ETW loss was forced. |
+| Isolation and shutdown | [Disabled, exit and cancellation](#refusal-coexistence-and-shutdown), [reader loss](#service-owned-trace), peer continuity, and [controller loss](#controller-crash). Abrupt loss of the sole owner can leave an orphan. Refuse takeover or blind restart. |
+| Reproduction and candidate | Commands above and [SDK evaluation](#initial-decision-before-the-isolated-trial). The SDK would introduce another service. No SDK service, LocalSystem fallback or account change was used. |
+
+The final disabled command returned 4201. The [simulated service](#capture-failure-and-gpu-control)
+again matched all 600 baseline statuses across five interruptions and
+returned fans to firmware on sensor loss. That experiment did not measure
+real-time fan deadlines. The display-only comparison used the desktop.
+The previous LocalService comparison used a setup-bound viewer and the
+separate renderer. It did not run Rally. The [Call of Duty attempt](#windows-11-localservice-and-separate-game)
+refused an unverifiable game. Keep the service/game combination outstanding.
+For an approved isolated or temporary service trial, use the protected
+setup in [live reconnect](#windows-11-live-reconnect), the Rally binary
+and digest in the staged kit, and the same suffix `fixed0 during displayonly`
+on `display-stream-watch`, `display-stream-read` and `display-stream-service`.
+The viewer must be bound to the verified setup process and session.
+Do not trust a digest supplied by a caller.

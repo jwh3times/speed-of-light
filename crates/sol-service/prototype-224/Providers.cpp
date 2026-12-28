@@ -15,7 +15,7 @@ ULONG Configure224(TRACEHANDLE handle, const GUID* session, int display)
         InitializeTimestampInfo(&start, frequency);
         auto options = std::make_unique<PMTraceConsumer>(8192);
         options->mTrackDisplay = display != 0;
-        options->mTrackFrameType = display != 0;
+        options->mTrackFrameType = display == 1; // 2 = display intervals without frame classification.
         // Both guest images are build 26100 with event ID filtering.
         return EnableProvidersListing(handle, session, options.get(), true, true);
     } catch (...) {

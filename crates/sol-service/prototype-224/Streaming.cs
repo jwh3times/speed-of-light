@@ -15,10 +15,11 @@ static partial class Trial
     static bool timing, extended;
     static string? schedule;
     static string? flushMode;
+    static bool displayOnly;
     static bool fixedClock;
     static int holdMs;
     static int LiveBatches => extended ? 32 : 8;
-    static string TimingArg => schedule != null ? " " + schedule + (flushMode == null ? "" : " " + flushMode)
+    static string TimingArg => schedule != null ? " " + schedule + (flushMode == null ? "" : " " + flushMode) + (displayOnly ? " displayonly" : "")
         : extended ? " extended" : timing ? " timing" : "";
     static double ClockMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
     const int PaddedBytes = 65536;
@@ -249,6 +250,9 @@ static partial class Trial
             string stamp = timing ? $" {receipt:R}" : "";
             if (holdMs != 0) await Task.Delay(holdMs);
             await pipe.WriteAsync(Encoding.UTF8.GetBytes($"received {i} {fields.Length-2}{stamp}\n"));
+            if (displayOnly && i == 1)
+                Console.WriteLine("Viewer displayed intervals (ms): " +
+                    string.Join(", ",fields.Skip(2).Take(3).Select(f=>f.Split('/')[1])));
         }
 
         Console.WriteLine($"Viewer first={first} received={received} in {LiveBatches} batches");
@@ -271,11 +275,13 @@ static partial class Trial
         // Only the dedicated test binary may receive a normal window close request.
         var path = new StringBuilder(32768);
         int size = path.Capacity;
-        Require(QueryFullProcessImageNameW(game,0,path,ref size) &&
-            Path.GetFileName(path.ToString()) == "Sol224Window.exe","Not the trial window");
+        Require(QueryFullProcessImageNameW(game,0,path,ref size),"No trial window path");
+        bool rally = IsRally(path.ToString());
+        Require(rally || Path.GetFileName(path.ToString()) == "Sol224Window.exe","Not the trial window");
         using var file = File.Open(path.ToString(),FileMode.Open,FileAccess.Read,FileShare.Read);
-        Require(Convert.ToHexString(SHA256.HashData(file)) ==
-            "8FD216F9BBF2BB3D8CFC0B358D8F87B166D1387C92299961ED7376366C080654","Unexpected renderer build");
+        string expectedHash = rally ? File.ReadAllText(path + ".sha256") :
+            "8FD216F9BBF2BB3D8CFC0B358D8F87B166D1387C92299961ED7376366C080654";
+        Require(Convert.ToHexString(SHA256.HashData(file)) == expectedHash,"Unexpected renderer build");
         using var window = Process.GetProcessById(target);
         Require(Live(game) && window.MainWindowTitle == "Trial 224" && window.CloseMainWindow(),"Window did not close");
         var timer = Stopwatch.StartNew();

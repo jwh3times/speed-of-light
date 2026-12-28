@@ -75,24 +75,34 @@ static partial class Trial
 
     static int Display(string[] args)
     {
-        if (args[0] is "display-stream" or "display-stream-restricted" or "display-stream-read" &&
-            args[^1] is "wait" or "during")
+        bool streamMode = args[0] is "display-stream" or "display-stream-restricted" or
+            "display-stream-read" or "display-stream-watch" or "display-stream-service";
+        if (streamMode && args[^1] == "displayonly")
+        {
+            displayOnly = true;
+            args = args[..^1];
+        }
+        if (streamMode && args[^1] is "wait" or "during")
         {
             flushMode = args[^1];
             args = args[..^1];
         }
-        extended = args[0].StartsWith("display-stream") && args[^1] == "extended";
-        if (args[0] is "display-stream" or "display-stream-restricted" or "display-stream-read" &&
-            args[^1] is "ack0" or "fixed0" or "ack200" or "fixed200" or "ack300" or "fixed300")
+        extended = streamMode && args[^1] == "extended";
+        if (streamMode && args[^1] is "ack0" or "fixed0" or "ack200" or "fixed200" or "ack300" or "fixed300")
         {
             schedule = args[^1];
             fixedClock = schedule.StartsWith("fixed");
             holdMs = int.Parse(schedule[(fixedClock ? 5 : 3)..]);
         }
         Require(flushMode == null || schedule != null,"Flush comparison requires a schedule");
-        timing = schedule != null || extended || (args[0].StartsWith("display-stream") && args[^1] == "timing");
+        Require(!displayOnly || flushMode != null,"Display-only trial requires row clocks");
+        timing = schedule != null || extended || (streamMode && args[^1] == "timing");
         switch (args[0])
         {
+            case "display-awake":
+                // One display idle timer reset only. No persistent request or power plan change.
+                Require(SetThreadExecutionState(2) != 0,"Display request failed");
+                return 0;
             case "display-stream-service":
             case "display-reconnect-service":
                 System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1],args[2],int.Parse(args[3]),
