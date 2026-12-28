@@ -156,7 +156,7 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0, bool failures = false) : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
@@ -168,7 +168,11 @@ static partial class Trial
                 try
                 {
                     if (verifier > 0)
-                        await BoundService(name, sid, session, verifier).WaitAsync(TimeSpan.FromSeconds(30));
+                    {
+                        foreach (var scenario in Scenarios(failures))
+                            await BoundService(name, sid, session, verifier, scenario).WaitAsync(TimeSpan.FromSeconds(25));
+                        Console.WriteLine("All verifier rounds finished");
+                    }
                     else
                         await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth, standalone).WaitAsync(TimeSpan.FromSeconds(45));
                 }

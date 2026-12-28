@@ -79,16 +79,19 @@ static partial class Trial
         {
             case "display-authorize":
                 Require(Guid.TryParseExact(args[1],"N",out _), "Expected fresh pipe");
-                return Filtered($"{args[1]} {int.Parse(args[2])} {long.Parse(args[3])}", "display-verifier");
+                return Filtered($"{args[1]} {int.Parse(args[2])} {long.Parse(args[3])}" +
+                    (args.Length == 5 && args[4] == "failures" ? " failures" : ""), "display-verifier");
             case "display-verifier":
-                DesktopVerifier(args[1],int.Parse(args[2]),long.Parse(args[3])).GetAwaiter().GetResult();
+                foreach (var scenario in Scenarios(args.Length == 5 && args[4] == "failures"))
+                    DesktopVerifier(args[1],int.Parse(args[2]),long.Parse(args[3]),scenario).GetAwaiter().GetResult();
                 return 0;
             case "display-request":
-                RequestWindow(args[1],int.Parse(args[2]),int.Parse(args[3]),long.Parse(args[4])).GetAwaiter().GetResult();
+                RequestWindow(args[1],int.Parse(args[2]),int.Parse(args[3]),long.Parse(args[4]),args[5]).GetAwaiter().GetResult();
                 return 0;
             case "display-bound-service":
                 System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1],args[2],int.Parse(args[3]),
-                    verifier: int.Parse(args[4])) { ServiceName = GuestService, AutoLog = false });
+                    verifier: int.Parse(args[4]), failures: args.Length == 6 && args[5] == "failures")
+                    { ServiceName = GuestService, AutoLog = false });
                 return 0;
             case "display-window":
                 return GameReference(int.Parse(args[1]), long.Parse(args[2]), true);

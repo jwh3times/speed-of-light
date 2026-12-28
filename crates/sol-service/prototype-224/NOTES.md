@@ -6,7 +6,9 @@ That result depends on trusted one-time setup. LocalService alone could not veri
 either the [standalone app](#separate-direct3d-process) or the
 [game](#windows-11-localservice-and-separate-game). The verifier trial covered only
 the standalone app. Keep [#224](https://github.com/jwh3times/speed-of-light/issues/224)
-open. This branch is disposable. Earlier experiments appear first.
+open. The [interruption trial](#interruption-trial) withheld all samples after
+disconnect and target exit. Trace cleanup took about four more seconds.
+This branch is disposable. Earlier experiments appear first.
 
 ## Run it
 
@@ -494,3 +496,48 @@ despite interference from other processes under the same user, or that this
 works with an independently launched client. Before testing another game,
 establish how the service will trust the verifier and check refusal and cleanup
 for a wrong user or session, target exit and a broken connection. Keep #225 blocked.
+
+## Interruption trial
+
+**Does authorization end when the client disconnects or the separate app exits?**
+The broker released zero samples in both cases. PresentMon continued collecting
+until its five-second deadline. The verifier now checks the requester's pipe
+on each periodic check because a disconnected process can remain alive.
+
+We used the same standalone Direct3D app and temporary LocalService configuration
+as the [desktop verifier trial](#desktop-verifier). One verifier handled four
+rounds, each on a fresh pipe. The control and both interruptions used independent
+collectors and trace names.
+
+| Round | What happened | Evidence |
+| --- | --- | --- |
+| Session mismatch | The broker expected session 0 for the real desktop verifier and refused the connection before capture. The verifier separately rejected deliberately wrong expected owner and session values against the real target token. | No collector started. No second login or session switch was involved. |
+| Control | One surface, 158 displayed intervals, 21 periodic checks and zero reported loss. | The requester acknowledged three buffered samples. |
+| Client disconnect | The requester closed its pipe and stayed alive for two seconds. The broker received the refusal 14 ms after requesting the disconnect. | 157 rows discarded, zero released. Cleanup observed 4,111 ms after refusal. |
+| Target exit | The launcher closed only its own window. The broker received the refusal 254 ms after signalling the launcher. | 33 rows discarded, zero released. The requester confirmed zero samples. Cleanup observed 3,847 ms after refusal. |
+
+These are single observations. The disconnect was triggered on a probe. The
+exit time includes launcher polling and shutdown. Neither measures worst-case
+detection latency. The broker queried an active trace at both refusals and
+waited for the collector's own deadline without stopping anything by name.
+All three collectors exited successfully, reported no observed trace loss and
+returned trace status 4201 after exit. A separate check found no remaining
+trial service, registry entry, staging directory, processes or ETW session.
+The temporary setup files were removed.
+
+### Repeat the interruption trial
+
+Follow the [trusted startup procedure](#how-the-trial-bound-the-request) with
+`failures` appended to both `display-authorize` and `display-bound-service`.
+The setup must verify the same suffix on `display-verifier`. Keep the launcher
+running alongside the client and read the service log with read/write sharing.
+On the line `Launcher may close its standalone window now`, close the launcher's
+own retained window and wait for it to exit. Require both exit codes to be
+zero and the service log to end with `All verifier rounds finished`. In the
+first attempt the launcher read the signal too late. The service correctly
+reported an incomplete exit round. The same binaries passed with the live reader.
+
+**Decision.** Keep the periodic client check. Treat withholding data and ending
+tracing as separate requirements. This buffered trial leaves prompt cancellation,
+real account or session changes, production verifier trust and live delivery
+unproven. Keep #224 open and #225 blocked.

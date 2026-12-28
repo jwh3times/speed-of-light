@@ -20,7 +20,10 @@ static partial class Trial
         return line!;
     }
 
-    static async Task RequestWindow(string name, int verifier, int target, long birth)
+    static string[] Scenarios(bool failures) =>
+        failures ? ["session", "control", "disconnect", "exit"] : ["control"];
+
+    static async Task RequestWindow(string name, int verifier, int target, long birth, string scenario)
     {
         using var self = Process.GetCurrentProcess();
         Rights(self, false, "requester");
@@ -43,6 +46,23 @@ static partial class Trial
         while (true)
         {
             var line = await NextLine(input, 15);
+            if (line == "disconnect" && scenario == "disconnect")
+            {
+                Require(delivered == 0, "Unexpected early release");
+                output.Dispose();
+                pipe.Dispose();
+                Console.WriteLine("Requester closed its pipe and stays alive for two seconds");
+                await Task.Delay(2000);
+                return;
+            }
+            if (line == "alive") { await output.WriteLineAsync("here"); continue; }
+            if (line == "discarded" && scenario == "exit")
+            {
+                Require(delivered == 0, "Unexpected release on target exit");
+                Console.WriteLine("Client confirmed zero samples on target exit");
+                return;
+            }
+            Require(scenario == "control", "Unexpected reply in failure round");
             if (line == "end") break;
             Require(line.StartsWith("interval ") && double.TryParse(line.Substring(9),out double ms)
                 && double.IsFinite(ms) && ms > 0, "Invalid client sample");
@@ -53,7 +73,7 @@ static partial class Trial
         await output.WriteLineAsync("received");
     }
 
-    static async Task DesktopVerifier(string serviceName, int target, long birth)
+    static async Task DesktopVerifier(string serviceName, int target, long birth, string scenario)
     {
         using var self = Process.GetCurrentProcess();
         using var identity = WindowsIdentity.GetCurrent();
@@ -74,18 +94,38 @@ static partial class Trial
             catch (IOException) { }
         }
         Require(broker > 0, "No authenticated service startup");
-        using var upstream = new NamedPipeClientStream(".", serviceName, PipeDirection.InOut,
+        using var upstream = new NamedPipeClientStream(".", serviceName + scenario, PipeDirection.InOut,
             PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         await upstream.ConnectAsync(5000);
         Require(GetNamedPipeServerProcessId(upstream.SafePipeHandle, out int server) && server == broker,
             "Unexpected service process");
         using var commands = new StreamReader(upstream);
         using var replies = new StreamWriter(upstream) { AutoFlush = true };
+        if (scenario == "session")
+        {
+            Require(await NextLine(commands) == "refused", "Session mismatch accepted");
+            // Change only the expected owner or session. Inspect the real target token.
+            foreach (var wrong in new[]{"Game owner mismatch", "Game session mismatch"})
+            {
+                try
+                {
+                    using var unexpected = CheckGame(target,birth,
+                        wrong == "Game owner mismatch" ? "S-1-5-19" : sid,
+                        wrong == "Game session mismatch" ? 0 : session,true);
+                    throw new InvalidOperationException("Target mismatch accepted");
+                }
+                catch (InvalidOperationException error) when (error.Message == wrong)
+                {
+                    Console.WriteLine("Rejected before capture: " + wrong);
+                }
+            }
+            return;
+        }
         var clientName = Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(clientName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
         using var child = Start(Environment.ProcessPath!,false,"display-request",clientName,self.Id.ToString(),
-            target.ToString(),birth.ToString());
+            target.ToString(),birth.ToString(),scenario);
         await pipe.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(6));
         Require(!child.HasExited && GetNamedPipeClientProcessId(pipe.SafePipeHandle,out int client)
             && client == child.Id && GetNamedPipeClientSessionId(pipe.SafePipeHandle,out int actual)
@@ -119,8 +159,33 @@ static partial class Trial
                 while (true)
                 {
                     string command = await NextLine(commands, 12);
+                    if (command is "alive" or "disconnect")
+                    {
+                        string reply;
+                        if (!Live(game)) reply = "target-exited";
+                        else
+                        {
+                            Recheck();
+                            // Process liveness alone misses a caller that closed its pipe.
+                            await output.WriteLineAsync(command);
+                            var answer = await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(1));
+                            if (answer == null && !child.HasExited) reply = "pipe-closed-client-live";
+                            else
+                            {
+                                Require(answer == "here", "Requester lost");
+                                Recheck();
+                                reply = "yes";
+                            }
+                        }
+                        await replies.WriteLineAsync(reply);
+                        if (reply == "yes") continue;
+                        Require(await NextLine(commands,10) == "discarded", "Expected discard");
+                        if (reply == "target-exited") await output.WriteLineAsync("discarded");
+                        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                        Require(child.ExitCode == 0, "Failed requester");
+                        return;
+                    }
                     Recheck();
-                    if (command == "alive") { await replies.WriteLineAsync("yes"); continue; }
                     if (command == "end")
                     {
                         await output.WriteLineAsync("end");
@@ -138,31 +203,42 @@ static partial class Trial
         throw new IOException("No verified target");
     }
 
-    static async Task BoundService(string name, string sid, int session, int verifier)
+    static async Task BoundService(string name, string sid, int session, int verifier, string scenario)
     {
+        Console.WriteLine($"Round {scenario}");
         using var self = Process.GetCurrentProcess();
         Rights(self,true,"broker");
         var acl = new PipeSecurity();
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), PipeAccessRights.ReadWrite,AccessControlType.Allow));
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-19"), PipeAccessRights.FullControl,AccessControlType.Allow));
-        using var pipe = NamedPipeServerStreamAcl.Create(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+        using var pipe = NamedPipeServerStreamAcl.Create(name + scenario,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous,4096,4096,acl);
         await pipe.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(12));
-        Require(GetNamedPipeClientProcessId(pipe.SafePipeHandle,out int peer) && peer == verifier &&
-            GetNamedPipeClientSessionId(pipe.SafePipeHandle,out int actual) && actual == session,
+        Require(GetNamedPipeClientProcessId(pipe.SafePipeHandle,out int peer) && peer == verifier,
             "Unapproved verifier");
-        Console.WriteLine("Matched startup verifier PID and session on the user-restricted pipe");
+        Require(GetNamedPipeClientSessionId(pipe.SafePipeHandle,out int actual), "Unknown verifier session");
         using var input = new StreamReader(pipe);
         using var output = new StreamWriter(pipe) { AutoFlush = true };
+        int expected = scenario == "session" ? 0 : session;
+        if (actual != expected)
+        {
+            Require(scenario == "session" && actual == session, "Unexpected verifier session");
+            await output.WriteLineAsync("refused");
+            Console.WriteLine("Wrong session refused before capture");
+            return;
+        }
+        Require(scenario != "session", "Missing mismatch");
+        Console.WriteLine("Matched startup verifier PID and session on the user-restricted pipe");
         var message = (await NextLine(input,10)).Split(' ');
         Require(message.Length==3 && message[0]=="verified" && long.Parse(message[2])>0, "No verified selection");
         int pid = int.Parse(message[1]);
         Require(pid > 0 && pid != verifier, "Invalid selection");
-        async Task Confirm()
+        async Task<string> Probe(string challenge)
         {
-            await output.WriteLineAsync("alive");
-            Require(await NextLine(input,2) == "yes", "Lost target verification");
+            await output.WriteLineAsync(challenge);
+            return await NextLine(input,2);
         }
+        async Task Confirm() => Require(await Probe("alive") == "yes", "Lost target verification");
         using var pin = File.Open(ConsolePath,FileMode.Open,FileAccess.Read,FileShare.Read);
         Require(Convert.ToHexString(SHA256.HashData(pin)) == Pin,"Digest mismatch");
         string trace = Name + "." + Guid.NewGuid().ToString("N");
@@ -172,13 +248,34 @@ static partial class Trial
         var errors = pm.StandardError.ReadToEndAsync();
         uint loss = 0;
         int flushes = 0, checks = 0;
+        long requested = -1, refused = -1;
+        string reason = "";
         var clock = Stopwatch.StartNew();
         try
         {
             Rights(pm,true,"collector");
             while (!pm.HasExited && clock.Elapsed.TotalSeconds < 10)
             {
-                if (clock.ElapsedMilliseconds >= checks*250) { await Confirm(); checks++; }
+                if (clock.ElapsedMilliseconds >= checks*250)
+                {
+                    string challenge = "alive";
+                    if ((scenario is "disconnect" or "exit") && requested < 0 &&
+                        clock.ElapsedMilliseconds >= 1000 && flushes > 0 && Query(trace).error == 0)
+                    {
+                        requested = clock.ElapsedMilliseconds;
+                        if (scenario == "disconnect") challenge = "disconnect";
+                        else Console.WriteLine("Launcher may close its standalone window now");
+                    }
+                    string result = await Probe(challenge);
+                    checks++;
+                    if (result != "yes")
+                    {
+                        refused = clock.ElapsedMilliseconds;
+                        reason = result;
+                        Console.WriteLine($"Refused {reason} at {refused} ms, trace active={Query(trace).error == 0}");
+                        break;
+                    }
+                }
                 var q = Query(trace);
                 if (q.error == 0)
                 {
@@ -199,6 +296,18 @@ static partial class Trial
         Require(pm.ExitCode == 0 && flushes>0 && loss==0 && Query(trace).error==4201 &&
             !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
             !warnings.Contains("lost",StringComparison.OrdinalIgnoreCase), "Unreliable trace");
+        if (scenario is "exit" or "disconnect")
+        {
+            Require(requested >= 0 && refused >= requested &&
+                reason == (scenario == "exit" ? "target-exited" : "pipe-closed-client-live"),
+                "Expected failure not observed during capture");
+            int rows = (await csv).Split('\n',StringSplitOptions.RemoveEmptyEntries).Length - 1;
+            Require(rows > 0, "No rows to discard");
+            Console.WriteLine($"Discarded {rows} rows, released 0, request to refusal {refused-requested} ms, refusal to cleanup observed {clock.ElapsedMilliseconds-refused} ms");
+            await output.WriteLineAsync("discarded");
+            return;
+        }
+        Require(refused < 0, "Lost control during capture");
         await Confirm();
         var lines = (await csv).Split('\n',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Require(lines.Length>1, "No collector rows");
