@@ -52,6 +52,10 @@ The [timing and pending write trial](#frame-timing-and-disconnect-during-a-write
 found the next batch ready well before the scheduled check on every
 measured follow-up. The earlier 562 ms gap did not recur. All five
 interrupted writes ended without a complete receipt.
+The [offline comparison](#fixed-dispatch-deadlines) brought the median
+update gap from 264 to 250 ms with fixed deadlines. Frame latency improved
+when we delayed acknowledgements by 50 or 200 ms. At the recorded pace
+the 95th percentile rose by about 2 ms.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1660,7 +1664,7 @@ controller sets its deadline using whole elapsed milliseconds, then polls.
 The longest acknowledgement gap was 266.47 ms. These runs did not reproduce
 the earlier 562 ms gap, so its cause remains open.
 
-[Explore 1,410 intervals and download the CSV](timing-prototype.html)
+[Explore 1,410 intervals and download the CSV](timing-prototype.html#frames)
 from the standalone replay. It includes every acknowledged interval,
 with timestamps relative to each session's start. All five comparisons
 used the same Windows 11 hardware fixture as the
@@ -1752,7 +1756,74 @@ LocalService comparison append `timing` to the arguments of
 suffix on the filtered `display-stream-read` command. The peer ran for
 14 seconds in the short runs and 26 seconds in the extended runs.
 
-Keep #224 open and #225 blocked. Next compare a fixed 250 ms schedule
-against the current wait after each acknowledgement on the same recorded
-arrivals. Keep the liveness check and one outstanding write per viewer.
-Measure the cost of a slow viewer separately from waiting for frame data.
+## Fixed dispatch deadlines
+
+**A fixed clock helped keep viewer updates 250 ms apart. At the recorded
+pace it did little for the time from display to receipt.** With a slower
+acknowledgement, the fixed clock absorbed some of the delay. Once an
+acknowledgement took longer than a period, skipping busy slots could
+leave the viewer waiting half a second between updates.
+
+Open [the offline replay](timing-prototype.html) locally. Choose **Slow
+viewer** to delay each acknowledgement after the viewer reads a batch.
+Choose **Missed deadline** to see what happens when the next write would
+overlap. **Recorded frames** opens the original observations and CSV.
+
+### What changed in the replay
+
+The current rule waits 250 ms after confirmation. The alternative schedules
+checks every 250 ms from the first check in each stream. It skips a slot
+if the previous batch still awaits confirmation or fewer than three rows
+are ready. Neither rule sends a catch-up burst. Both retain the liveness
+check, 64-row limit and one outstanding batch per viewer.
+
+The inputs are the 1,410 acknowledged intervals from ten streams above.
+Each stream ends at its last recorded acknowledgement. The model assumes
+successful checks and treats the start of the write as the queue snapshot.
+It reuses the measured check, transfer and confirmation times by batch
+position, repeating the last costs for any extra batch. The signed difference
+between each recorded wait and 250 ms approximates variation in wake times.
+The replay applies that difference to the next deadline under either rule.
+It models continuous delivery up to the cutoff, without the trial's deliberate
+interruption at a specific batch number.
+
+The current rule with zero added delay reproduced all 176 batches, their
+check, dispatch, receipt and acknowledgement times, and every interval's
+batch assignment. Across delays from 0 to 500 ms in 5 ms steps, with and
+without wake variation, no check overlapped the previous outstanding batch.
+The largest modeled queue held 26 rows. No fixed slot was skipped for lack
+of rows in this sample.
+
+### Viewer results
+
+Values separated by a slash give **current / fixed**. Gaps are between
+consecutive viewer receipts within a stream. Display-to-receipt times use
+the same intervals under both rules in each row, with nearest-rank
+percentiles. All times are in milliseconds.
+
+| Added acknowledgement delay | Received by cutoff | Paired intervals | Median gap | Median display to receipt | 95th percentile | Paired over 500 ms | Busy slots skipped by fixed clock |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1,410 / 1,396 | 1,396 | 263.69 / 250.26 | 244.91 / 243.98 | 371.20 / 373.39 | 0 / 0 | 0 |
+| 50 | 1,345 / 1,396 | 1,342 | 313.65 / 250.26 | 277.70 / 245.57 | 433.90 / 374.13 | 0 / 0 | 0 |
+| 200 | 1,283 / 1,396 | 1,283 | 463.50 / 250.26 | 345.87 / 245.83 | 559.82 / 373.39 | 220 / 0 | 0 |
+| 250 | 1,308 / 1,367 | 1,300 | 513.45 / 484.51 | 373.46 / 311.67 | 615.21 / 583.89 | 337 / 215 | 59 |
+| 300 | 1,350 / 1,339 | 1,315 | 563.45 / 500.28 | 398.67 / 375.26 | 651.43 / 609.05 | 419 / 332 | 88 |
+
+With no added delay, the fixed clock sent 180 batches. In four streams,
+14 intervals arrived after the last fixed dispatch that could reach the
+viewer by cutoff. Their eventual outcome is unknown. Of the 1,396 paired
+intervals, 879 arrived earlier, 480 later and 37 at the same time. Only
+the two LocalService streams crossed sessions. On those 120 intervals,
+the 95th percentile fell from 368.93 to 362.38 ms.
+
+Removing wake variation narrowed the median gap comparison to 250.32
+versus 250.00 ms at the recorded pace. At 250 ms added delay, removing
+variation increased skipped slots from 59 to 88. Performance near this
+boundary depends on when Windows actually runs the check.
+
+Keep #224 open and #225 blocked. This simulation excludes interrupted
+and discarded rows, assumes unchanged transfer costs and cannot explain
+the earlier 562 ms gap. Next compare the two schedules live on the
+standalone Direct3D workload with normal, 200 ms and 300 ms delayed
+acknowledgements. Record actual wake times, receipt gaps, outstanding
+batches and the final queue at shutdown before choosing a schedule.

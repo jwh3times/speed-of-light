@@ -19,8 +19,53 @@ button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:fle
 input{width:100%;accent-color:#00695d;margin:14px 0}
 #summary{font-size:18px;font-weight:600}#state{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 a{color:#00695d}#stage{font-weight:600}#detail{font-size:14px}#download{display:inline-block;margin-top:14px}
+#panels{margin-bottom:22px}#panels button{font-weight:600}
+.controls,.meter{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.controls label,select{font-size:14px}select{background:white;color:inherit;border:1px solid #acb7b9;padding:6px;border-radius:6px}
+#ideal{width:auto;margin:0}#delayLabel,#finding{font-weight:650;color:#00695d}#finding{font-size:18px}
+.meter{margin-top:12px;font-size:14px;font-variant-numeric:tabular-nums}
+.meter div{flex:1;background:#edf1f0;border-radius:4px;overflow:hidden}
+.meter span{display:block;height:14px;background:#536b75}.meter:last-child span{background:#007368}
+.meter b{width:5.5em}.meter strong{width:6em;text-align:right}
+#sample,#boundary,details{font-size:14px;color:#46545b}#sample{margin-top:20px}
+table{width:100%;font-size:clamp(13px,2vw,15px);border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{border-top:1px solid #e2e7e7;padding:7px 2px;text-align:right}
+th:first-child{text-align:left}tbody th{font-weight:400}td{white-space:nowrap;width:24%}td:last-child{color:#00695d;font-weight:600}
+summary{cursor:pointer;font-weight:600}#walk button{font-variant-numeric:tabular-nums}
 </style>
 <main>
+<nav id="panels" aria-label="View"><button id="compareTab">Compare schedules</button><button id="framesTab">Recorded frames</button></nav>
+<div id="schedules">
+<small>SPEED OF LIGHT &nbsp; / &nbsp; OFFLINE REPLAY 224</small>
+<h1>Can we keep updates 250 ms apart?</h1>
+<p>Replay the same frame arrivals with two rules. One waits 250 ms after each acknowledgement. The other checks on a fixed clock and skips busy slots. Both check the target before sending and allow only one outstanding batch per viewer.</p>
+<section>
+<nav id="cases" aria-label="Walkthrough"></nav>
+<p id="hint"></p><div id="walk"></div>
+</section>
+<section>
+<div class="controls"><label for="hold">Extra time before the viewer acknowledges a receipt</label><strong id="delayLabel"></strong></div>
+<input id="hold" type="range" min="0" max="500" step="5" value="0">
+<div class="controls"><label>Recording <select id="scope"><option>All runs</option></select></label>
+<label><input id="ideal" type="checkbox"> Remove wake timing variation</label><button id="restart">Reset</button></div>
+</section>
+<div aria-live="polite">
+<p id="finding"></p>
+<section>
+<small>MEDIAN TIME BETWEEN UPDATES</small>
+<div id="meters"></div>
+<p id="sample"></p>
+<table><thead><tr><th scope="col">Viewer results</th><th scope="col">After ack</th><th scope="col">Fixed</th></tr></thead><tbody id="figures"></tbody></table>
+<p id="boundary"></p>
+</section></div>
+<details><summary>How the replay works</summary>
+<p>Each stream starts at its first recorded check and ends at its last recorded acknowledgement. Extra time delays confirmation after the viewer has read the batch. The viewer still reads at the recorded speed.</p>
+<p>Each check needs three rows. Both clocks reuse the recorded check, transfer and acknowledgement durations in batch order, repeating the last values for extra batches. Fixed slots are measured from the first check. A busy or undersupplied slot is skipped without a catch-up write.</p>
+<p>Wake variation is the signed difference between each recorded wait and 250 ms. Turn it off to test precise scheduling. Latency starts when the frame appeared and ends at viewer receipt. Its percentiles and counts use only intervals received under both rules. Update gaps use all receipts within each stream. Unreceived intervals at cutoff have an unknown outcome.</p>
+<p>Only LocalService crossed sessions. These short recordings omit interrupted and discarded intervals. A simulation cannot establish live Windows performance.</p>
+</details>
+</div>
+<div id="recorded" hidden>
 <button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
 <h1>Where did the frame wait?</h1>
 <p>Explore 1,410 intervals received by the Windows 11 viewer. The clock starts when PresentMon reports that a frame first appeared and ends when the viewer reads the batch.</p>
@@ -33,6 +78,7 @@ a{color:#00695d}#stage{font-weight:600}#detail{font-size:14px}#download{display:
 <section><p id="guide"></p><div id="steps"></div><p id="detail"></p></section>
 <p><small>All times in milliseconds. A display interval must end before its duration is known. Transfer measures the time from starting the pipe write to reading the complete line. The chart uses a 500 ms scale.</small></p>
 <a id="download" download="prototype-224-timings.csv">Download all frame timings (CSV)</a>
+</div>
 </main>
 <script type="text/plain" id="csv">
 run,stream,batch,display_start_ms,display_duration_ms,row_arrival_ms,check_ms,dispatch_ms,viewer_receipt_ms,ack_ms
@@ -1504,4 +1550,165 @@ function go(action){
 el("slider").oninput=()=>go({index:Number(el("slider").value)-1});
 el("download").href="data:text/csv;charset=utf-8,"+encodeURIComponent(el("csv").textContent.trim());
 el("reset").onclick=()=>go({run:0});go({percentile:1});
+</script>
+<script id="scheduling">
+// Timings use integer tenths of a microsecond. Each stream has its own clock.
+const ticks=10000, period=250*ticks;
+function recordings(csv){
+ const groups=new Map();
+ for(const line of csv.trim().split(/\r?\n/).slice(1)){
+  const [run,phase,...raw]=line.split(",");
+  const key=run+" / "+phase;
+  if(!groups.has(key))groups.set(key,{key,frames:[],costs:[]});
+  const {frames,costs}=groups.get(key);
+  const [screen,duration,arrival,check,dispatch,receipt,ack]=raw.slice(1).map(v=>Math.round(Number(v)*ticks));
+  const batch=Number(raw[0]);
+  if(batch===costs.length+1){
+   const last=costs.at(-1);
+   costs.push({check,dispatch,receipt,ack,wake:last?check-last.ack-period:0,
+    verify:dispatch-check,transfer:receipt-dispatch,confirm:ack-receipt});
+  }
+  frames.push({batch,screen,arrival,receipt});
+ }
+ return Array.from(groups.values());
+}
+// Replay until the final observed acknowledgement. Only the observed input prefix is available.
+function replay(source,fixed,delayMs,ideal=false){
+ const {frames,costs}=source,anchor=costs[0].check,end=costs.at(-1).ack;
+ const batches=[],latency=[],gaps=[],backlog=[];
+ let start=0,slot=0,busy=0,thin=0,peak=0,overflow=false;
+ while(start+2<frames.length){
+  const i=batches.length, prior=batches.at(-1);
+  const cost=costs[Math.min(i,costs.length-1)];
+  const wake=ideal?0:cost.wake;
+  let check=anchor;
+  if(prior && fixed){
+   // Never queue a catch-up write. The prior receipt must be confirmed before this slot.
+   check=anchor+(++slot)*period+wake;
+   if(check>end)break;
+   if(prior.ack>check){busy++;continue}
+   if(frames[start+2].arrival>check){thin++;continue}
+  }else if(prior){
+   check=Math.max(prior.ack+period+wake,frames[start+2].arrival);
+  }
+  const dispatch=check+cost.verify, receipt=dispatch+cost.transfer;
+  if(receipt>end)break;
+  const ack=receipt+cost.confirm+delayMs*ticks;
+  let stop=start;
+  while(stop<frames.length && frames[stop].arrival<=dispatch)stop++;
+  peak=Math.max(peak,stop-start);
+  if(stop-start>64){overflow=true;break}
+  if(prior)gaps.push(receipt-prior.receipt);
+  for(let j=start;j<stop;j++){
+   latency.push(receipt-frames[j].screen);
+   backlog.push(dispatch-frames[j].arrival);
+  }
+  batches.push({check,dispatch,receipt,ack,start,stop});
+  start=stop;
+ }
+ peak=Math.max(peak,frames.length-start);
+ const pending=frames.length-start;
+ return {batches,latency,gaps,backlog,busy,thin,peak,pending,overflow:overflow||peak>64,
+         inFlight:batches.length>0 && batches.at(-1).ack>end};
+}
+function percentile(values,fraction){
+ if(!values.length)return null;
+ return values.slice().sort((a,b)=>a-b)[Math.ceil(values.length*fraction)-1];
+}
+function compare(inputs,delayMs,ideal=false){
+ const pairs=inputs.map(s=>[replay(s,false,delayMs,ideal),replay(s,true,delayMs,ideal)]);
+ const streams=pairs.map(pair=>Math.min(...pair.map(r=>r.latency.length)));
+ const results=[0,1].map(i=>{
+  const all=pairs.map(pair=>pair[i]);
+  const matched=all.flatMap((r,k)=>r.latency.slice(0,streams[k]));
+  const queue=all.flatMap((r,k)=>r.backlog.slice(0,streams[k]));
+  const gaps=all.flatMap(r=>r.gaps);
+  const sum=fn=>all.reduce((s,r)=>s+fn(r),0);
+  return {count:sum(r=>r.latency.length),pending:sum(r=>r.pending),inFlight:sum(r=>Number(r.inFlight)),
+   peak:Math.max(...all.map(r=>r.peak)),overflow:all.some(r=>r.overflow),
+   busy:sum(r=>r.busy),thin:sum(r=>r.thin),batches:sum(r=>r.batches.length),
+   n:matched.length,p50:percentile(matched,.5),p95:percentile(matched,.95),max:percentile(matched,1),
+   over:matched.filter(x=>x>500*ticks).length,queue:percentile(queue,.5),
+   medianGap:percentile(gaps,.5),maxGap:percentile(gaps,1)};
+ });
+ const differences=pairs.flatMap(([a,b],k)=>a.latency.slice(0,streams[k]).map((v,i)=>v-b.latency[i]));
+ return {results,earlier:differences.filter(d=>d>0).length,later:differences.filter(d=>d<0).length};
+}
+</script>
+<script>
+const sources=recordings(el("csv").textContent);
+for(const [name] of trials){
+ const option=document.createElement("option");
+ option.textContent=name;el("scope").append(option);
+}
+const cases=[
+ ["Recorded pace","Compare the original timing with precise wake times. Watch the update gap and the slowest 5% of receipts.",[["Original timing",0,false],["Precise timer",0,true]]],
+ ["Slow viewer","Hold each acknowledgement after receipt. Watch when the current wait pushes frames over 500 ms.",[["No delay",0,false],["Add 50 ms",50,false],["Add 200 ms",200,false]]],
+ ["Missed deadline","Keep a batch outstanding across a deadline. Look for skipped slots and longer gaps when a second write would overlap.",[["Hold 200 ms",200,false],["Hold 250 ms",250,false],["Hold 300 ms",300,false]]]
+];
+function displayComparison(){
+ const selected=el("scope").selectedIndex;
+ const streams=selected?sources.slice(2*selected-2,2*selected):sources;
+ const delay=Number(el("hold").value),ideal=el("ideal").checked;
+ const {results,earlier,later}=compare(streams,delay,ideal);
+ const [wait,fixed]=results;
+ const ms=value=>(value/ticks).toFixed(2)+" ms";
+ el("delayLabel").textContent=delay+" ms";
+ el("finding").textContent=fixed.busy
+  ?"The fixed clock skipped "+fixed.busy+" busy slots. Each viewer still had at most one outstanding batch."
+  :"Every previous batch was confirmed in time for the next fixed check.";
+ el("meters").replaceChildren(...results.map((r,i)=>{
+  const line=document.createElement("div"),label=document.createElement("b"),bar=document.createElement("div");
+  const fill=document.createElement("span"),value=document.createElement("strong");
+  line.setAttribute("class","meter");label.textContent=i?"Fixed":"After ack";value.textContent=ms(r.medianGap);
+  fill.setAttribute("style","width:"+100*r.medianGap/(800*ticks)+"%");
+  bar.append(fill);line.append(label,bar,value);return line;
+ }));
+ el("sample").textContent="Of "+wait.n+" intervals received under both rules, the fixed clock delivered "+earlier+" earlier, "+later+" later and "+(wait.n-earlier-later)+" at the same time.";
+ const rows=[
+  ["Longest update gap","maxGap",ms],["Median wait in queue","queue",ms],
+  ["Median display to receipt","p50",ms],["95th percentile display to receipt","p95",ms],
+  ["Longest display to receipt","max",ms],["Intervals over 500 ms","over"],
+  ["Batches received","batches"],["Intervals received","count"],["Intervals outside window","pending"],
+  ["Receipts awaiting acknowledgement","inFlight"],["Slots skipped while busy","busy"],["Slots with too few rows","thin"]
+ ];
+ el("figures").replaceChildren(...rows.map(([name,key,format=String])=>{
+  const tr=document.createElement("tr"),th=document.createElement("th");
+  th.textContent=name;th.setAttribute("scope","row");tr.append(th);
+  for(const r of results){
+   const cell=document.createElement("td");
+   cell.textContent=r===wait && (key==="busy"||key==="thin")?"—":format(r[key]);
+   tr.append(cell);
+  }
+  return tr;
+ }));
+ el("boundary").textContent=results.some(r=>r.overflow)?"Replay stopped because the 64-row queue filled.":streams.length+" streams · "+(wait.count+wait.pending)+" recorded intervals. Each stream stops at its last original acknowledgement. Intervals outside that window may still arrive later.";
+}
+function walkthrough(index){
+ el("cases").replaceChildren(...cases.map(([title],i)=>button(title,()=>walkthrough(i),i===index)));
+ const [,hint,steps]=cases[index];
+ el("hint").textContent=hint;
+ function choose(i){
+  el("scope").selectedIndex=0;
+  el("hold").value=steps[i][1];el("ideal").checked=steps[i][2];
+  el("walk").replaceChildren(...steps.map(([label],j)=>button((j+1)+". "+label,()=>choose(j),j===i)));
+  displayComparison();
+ }
+ choose(0);
+}
+function customize(){
+ for(const b of el("walk").children)b.setAttribute("aria-pressed","false");
+ displayComparison();
+}
+function showFrames(show){
+ el("schedules").hidden=show;el("recorded").hidden=!show;
+ el("framesTab").setAttribute("aria-pressed",String(show));
+ el("compareTab").setAttribute("aria-pressed",String(!show));
+}
+el("framesTab").onclick=()=>showFrames(true);
+el("compareTab").onclick=()=>showFrames(false);
+el("hold").oninput=el("scope").onchange=el("ideal").onchange=customize;
+el("restart").onclick=()=>walkthrough(0);
+walkthrough(0);
+showFrames(location.hash==="#frames");
 </script></html>
