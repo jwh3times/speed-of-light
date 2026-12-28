@@ -243,14 +243,30 @@ static partial class Trial
         Require(Convert.ToHexString(SHA256.HashData(pin)) == Pin,"Digest mismatch");
         string trace = Name + "." + Guid.NewGuid().ToString("N");
         await Confirm();
-        using var pm = Collect(pid,trace,5);
-        var csv = pm.StandardOutput.ReadToEndAsync();
-        var errors = pm.StandardError.ReadToEndAsync();
+        Require(self.SessionId == 0 && ConsolePath == GuestDir + "PresentMon-2.6.1-x64.exe",
+            "Only the staged LocalService broker may start a group");
+        using var data = new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
+        using var diagnostics = new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
+        var command = new System.Text.StringBuilder($"\"{ConsolePath}\" " + string.Join(" ",CaptureArgs(pid,trace,5)));
+        uint launch = LaunchGroup(command,data.ClientSafePipeHandle,diagnostics.ClientSafePipeHandle,
+            out var handle,out int group);
+        using var leader = handle;
+        Require(launch == 0 && group > 0 && !leader.IsInvalid, $"Group launch failed {launch}");
+        data.DisposeLocalCopyOfClientHandle();
+        diagnostics.DisposeLocalCopyOfClientHandle();
+        using var pm = Process.GetProcessById(group);
+        using var stdout = new StreamReader(data);
+        using var stderr = new StreamReader(diagnostics);
+        var csv = stdout.ReadToEndAsync();
+        var errors = stderr.ReadToEndAsync();
         uint loss = 0;
         int flushes = 0, checks = 0;
         long requested = -1, refused = -1;
         string reason = "";
         var clock = Stopwatch.StartNew();
+        string other = Name + ".Peer." + name;
+        bool completed = false;
+        uint signal = uint.MaxValue;
         try
         {
             Rights(pm,true,"collector");
@@ -273,6 +289,7 @@ static partial class Trial
                         refused = clock.ElapsedMilliseconds;
                         reason = result;
                         Console.WriteLine($"Refused {reason} at {refused} ms, trace active={Query(trace).error == 0}");
+                        Console.WriteLine($"Peer query before cancellation={Query(other).error}");
                         break;
                     }
                 }
@@ -285,12 +302,21 @@ static partial class Trial
                 else Require(q.error == 4201,"Cannot query trace");
                 await Task.Delay(50);
             }
+            completed = pm.HasExited && refused < 0;
         }
         finally
         {
-            // On a broken connection, discard all rows and drain the bounded trace.
+            // On refusal or a failed check, ask the pinned group to shut down.
+            // If isolation cannot be proven, leave the five-second timer in charge.
+            if (!completed && !pm.HasExited)
+            {
+                signal = BreakGroup(leader,group);
+                Console.WriteLine($"Targeted Ctrl+Break result={signal}");
+            }
             Require(pm.WaitForExit(8000),"Collector timeout");
             Console.WriteLine($"exit={pm.ExitCode} rechecks={checks} flushes={flushes} loss={loss} after={Query(trace).error}");
+            if (refused >= 0)
+                Console.WriteLine($"Refusal to collector exit and trace check={clock.ElapsedMilliseconds-refused} ms, peer query after={Query(other).error}");
         }
         var warnings = await errors;
         Require(pm.ExitCode == 0 && flushes>0 && loss==0 && Query(trace).error==4201 &&
@@ -302,7 +328,7 @@ static partial class Trial
                 reason == (scenario == "exit" ? "target-exited" : "pipe-closed-client-live"),
                 "Expected failure not observed during capture");
             int rows = (await csv).Split('\n',StringSplitOptions.RemoveEmptyEntries).Length - 1;
-            Require(rows > 0, "No rows to discard");
+            Require(signal == 0 && rows > 0, "Missing cancellation or rows to discard");
             Console.WriteLine($"Discarded {rows} rows, released 0, request to refusal {refused-requested} ms, refusal to cleanup observed {clock.ElapsedMilliseconds-refused} ms");
             await output.WriteLineAsync("discarded");
             return;

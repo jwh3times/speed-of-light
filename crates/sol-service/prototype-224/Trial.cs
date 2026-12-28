@@ -112,17 +112,20 @@ static partial class Trial
         app.Run();
     }
 
-    static Process Collect(int pid, string name, int seconds, bool counters = false, bool presentsOnly = false, bool frameType = true)
+    static string[] CaptureArgs(int pid, string name, int seconds, bool counters = false, bool presentsOnly = false, bool frameType = true)
     {
         Require(pid > 0, "Missing target");
         Require(Query(name).error == 4201, "Trace occupied or cannot establish absence. No takeover.");
-        return Start(ConsolePath, true, ["--process_id", pid.ToString(), "--session_name", name,
+        return ["--process_id", pid.ToString(), "--session_name", name,
             "--output_stdout", "--no_console_stats", "--no_track_input", "--no_track_gpu",
             ..(presentsOnly ? new[]{"--no_track_display"} : frameType ? new[]{"--track_frame_type"} : Array.Empty<string>()),
             "--qpc_time_ms", "--v2_metrics", "--set_circular_buffer_size", "8192",
             "--timed", seconds.ToString(), "--terminate_after_timed",
-            ..(counters ? new[] {"--track_etw_status"} : Array.Empty<string>())]);
+            ..(counters ? new[] {"--track_etw_status"} : Array.Empty<string>())];
     }
+
+    static Process Collect(int pid, string name, int seconds, bool counters = false, bool presentsOnly = false, bool frameType = true)
+        => Start(ConsolePath, true, CaptureArgs(pid,name,seconds,counters,presentsOnly,frameType));
 
     static async Task Run(StreamWriter output, Process target, Process client, string mode)
     {

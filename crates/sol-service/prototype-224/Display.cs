@@ -77,6 +77,9 @@ static partial class Trial
     {
         switch (args[0])
         {
+            case "display-peer":
+                IndependentPeer(args[1],int.Parse(args[2]),long.Parse(args[3])).GetAwaiter().GetResult();
+                return 0;
             case "display-authorize":
                 Require(Guid.TryParseExact(args[1],"N",out _), "Expected fresh pipe");
                 return Filtered($"{args[1]} {int.Parse(args[2])} {long.Parse(args[3])}" +

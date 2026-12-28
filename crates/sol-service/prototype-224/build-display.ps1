@@ -17,5 +17,7 @@ cl.exe /nologo /EHsc /MT /LD Hardware.cpp "/Fo$root\display224.obj" d3d11.lib us
 if ($LASTEXITCODE) { throw 'Hardware workload build failed' }
 cl.exe /nologo /EHsc /MT /DSTANDALONE Hardware.cpp "/Fo$root\window224.obj" d3d11.lib user32.lib /link "/OUT:$root\Sol224Window.exe"
 if ($LASTEXITCODE) { throw 'Standalone workload build failed' }
+cl.exe /nologo /EHsc /MT /LD Group.cpp "/Fo$root\group224.obj" /link "/IMPLIB:$root\group224.lib" "/OUT:$out\Group224.dll"
+if ($LASTEXITCODE) { throw 'Collector process group build failed' }
 Copy-Item -LiteralPath "$PSScriptRoot\run-guest.ps1" -Destination $out
 Write-Output "Built $out"

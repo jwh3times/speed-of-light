@@ -6,8 +6,9 @@ That result depends on trusted one-time setup. LocalService alone could not veri
 either the [standalone app](#separate-direct3d-process) or the
 [game](#windows-11-localservice-and-separate-game). The verifier trial covered only
 the standalone app. Keep [#224](https://github.com/jwh3times/speed-of-light/issues/224)
-open. The [interruption trial](#interruption-trial) withheld all samples after
-disconnect and target exit. Trace cleanup took about four more seconds.
+open. [Targeted cancellation](#targeted-cancellation) reduced observed cleanup
+after refusal from roughly four seconds to 110 ms on disconnect and 64 ms on
+target exit. The competing desktop capture continued through both interruptions.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -90,7 +91,7 @@ the target. PID filtering applies to collector output.
   `OverflowedPresents`, before the CSV header. Collector overflow is distinct from ETW loss.
   A warning at exit can invalidate already forwarded samples. Zero queried losses cannot
   prove the target was healthy through a silent period or at the end of the trace.
-- Capture drains to PresentMon's own deadline on cancellation or failure. It does not issue
+- The original console demo drains to PresentMon's own deadline on cancellation or failure. It does not issue
   a stop command by name. This avoids stopping someone else's trace but delays cleanup.
   Abrupt termination of the entire process tree and recovery of orphaned sessions are unproven.
 
@@ -541,3 +542,62 @@ reported an incomplete exit round. The same binaries passed with the live reader
 tracing as separate requirements. This buffered trial leaves prompt cancellation,
 real account or session changes, production verifier trust and live delivery
 unproven. Keep #224 open and #225 blocked.
+
+## Targeted cancellation
+
+**Can the restricted broker end its own capture promptly and leave a second
+collector running?** Yes, in both interruption rounds on the Windows 11 host.
+This experiment used the same standalone Direct3D app as the
+[timer-only comparison](#interruption-trial). The broker and its child ran
+as LocalService in session 0 with only SeChangeNotifyPrivilege.
+
+| Trigger | Request to refusal | Refusal to exit and trace check | Previous timer-only result | Rows discarded | Samples released |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Client closed the pipe and stayed alive | 2 ms | 110 ms | 4,111 ms | 30 | 0 |
+| Launcher closed its own Direct3D window | 249 ms | 64 ms | 3,847 ms | 30 | 0 |
+
+Each timing is a single observation. The first column of timings starts at the
+broker's request to induce the fault. The second starts when the verifier
+reports the fault. It includes a successful Ctrl+Break request, normal process
+exit and the trace query returning 4201. The service confirmed its own trace was
+active before each signal. No loss was reported. The control captured 157
+displayed intervals on one swap chain and delivered three buffered samples.
+
+The [independent desktop collector](Cancellation.cs) used the interactive account's
+existing tracing rights and the same target. Its trace was active immediately
+before and after each cancellation. It recorded 412 rows and observed its trace
+288 times from 89 to 18,006 ms. It finished on its own 18-second timer with
+exit code zero, no reported loss and trace status 4201. A separate check found
+no trial service, registration, staging folder, processes or traces. The
+one-time launcher, setup and archive were removed.
+
+### How cancellation works
+
+[PresentMon 2.6.1's console handler](https://github.com/GameTechDev/PresentMon/blob/v2.6.1/PresentMon/MainThread.cpp)
+routes Ctrl+Break through normal shutdown. [Group.cpp](Group.cpp) starts the
+pinned executable as a new process group in the broker's console. It limits
+handle inheritance to the three standard streams. [Verifier.cs](Verifier.cs)
+keeps the returned process handle open. The helper checks the live group
+leader and requires exactly the broker and child on that console before
+[sending Ctrl+Break to the nonzero group](https://learn.microsoft.com/en-us/windows/console/generateconsolectrlevent).
+There is no broadcast, process kill or stop by trace name. If the guard or
+signal fails, the five-second timer remains in place and the trial reports
+failure. This run did not force that fallback.
+
+### Repeat the comparison
+
+Build with `build-display.ps1` and include `Group224.dll` in the protected
+trial payload. Follow the [interruption procedure](#repeat-the-interruption-trial).
+After the setup publishes the fresh GUID and before starting `display-authorize`,
+launch `target/guest224/Trial.exe display-peer <guid> <window-pid> <creation-filetime>`
+as the ordinary desktop user with existing tracing rights. Give it 900 ms to
+start. Leave it running throughout the four rounds and wait for its own exit.
+Check both peer query results around each signal for zero, both collector exit
+codes for zero and all final trace queries for 4201. The earlier
+[timer-only build](https://github.com/jwh3times/speed-of-light/tree/8acfb3e18bfe6291820646f1b6207a5b454493a4/crates/sol-service/prototype-224)
+provides the baseline.
+
+**Decision.** Retain targeted cancellation for further trials. The competing
+process was another PresentMon instance. Abrupt broker death, a real session
+switch, production verifier trust, live delivery and repeatable timing bounds
+remain open. We used only the standalone application for this comparison.
