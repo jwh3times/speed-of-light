@@ -39,7 +39,7 @@ static partial class Trial
         Require(self.SessionId == 0 && (ownerLoss || mode is "owned-display" or "owned-presents"),"Guest only");
         using var code = PinBuild("Providers224.dll");
         using var binary = PinBuild("Reader224.exe");
-        bool display = mode is "owned-display" or "owner-display" or "rescue-display";
+        bool display = mode is "owned-display" or "owner-display" or "rescue-display" or "gap-display";
         string trace = RecoveryTrace(name,"guard"), competing = Name + ".Peer." + name;
         if (ownerLoss && File.Exists(ExitMarker))
         {

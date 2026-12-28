@@ -1,6 +1,7 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
-param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents','rescue-display','rescue-presents')][string]$Loss)
-$rescue = $Loss -in 'rescue-display','rescue-presents'
+param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents','rescue-display','rescue-presents','gap-display','gap-presents')][string]$Loss)
+$gap = $Loss -in 'gap-display','gap-presents'
+$rescue = $gap -or $Loss -in 'rescue-display','rescue-presents'
 $owner = $rescue -or $Loss -in 'owner-display','owner-presents'
 $owned = $Loss -in 'owned-display','owned-presents'
 $crash = $Loss -in 'crash-display','crash-presents'
@@ -109,6 +110,9 @@ try {
     }
 }
 if ($owner) {
+    if ($gap -and !(Select-String -Quiet -Path "$root\evidence\helper.txt" -Pattern 'Decision replay complete, no stop sent')) {
+        throw 'Missing in-memory replay'
+    }
     if ($rescue -and ($clientCode -ne 0 -or
         !(Select-String -Quiet -Path "$root\evidence\helper.txt" -Pattern 'Stale cleanup refused') -or
         !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Restart refused replacement') -or

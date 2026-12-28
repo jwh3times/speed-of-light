@@ -13,7 +13,7 @@ static partial class Trial
     const string Replaced = GuestDir + @"evidence\replaced";
     const string Refused = GuestDir + @"evidence\refused";
 
-    static bool RescueMode(string mode) => mode is "rescue-display" or "rescue-presents";
+    static bool RescueMode(string mode) => GapMode(mode) || mode is "rescue-display" or "rescue-presents";
 
     static Process StartRescue(string name, string mode, Process self, ulong control, Guid id)
     {
@@ -73,9 +73,18 @@ static partial class Trial
                 Console.WriteLine($"Original GUID by name={named} by handle={match} handle query={status}");
                 return named && match;
             }
+            var simulation = GapMode(mode) ? new CleanupDecision() : null;
+            Guid delayed = Guid.Empty;
             bool TryClose()
             {
                 if (!Matches()) return false;
+                if (simulation != null)
+                {
+                    // Copy only the decision. The live helper still performs one ordinary close.
+                    delayed = simulation.Check(id);
+                    Require(simulation.Claim(delayed),"Missing initial claim");
+                    Console.WriteLine("Saved successful identity check for in-memory replay");
+                }
                 uint stop = ControlTraceW(control,null!,Properties(),1);
                 Require(stop == 0,$"Helper stop failed {stop}");
                 return true;
@@ -91,10 +100,24 @@ static partial class Trial
             Console.WriteLine($"Helper confirmed absence after {elapsed.ElapsedMilliseconds} ms");
             File.WriteAllText(Closed,"closed");
 
-            // Replay exactly the same cleanup decision against a live replacement.
             await Marker(Replaced,6500);
             Guid other = CurrentId(trace);
-            Require(other != id && !TryClose() && CurrentId(trace) == other,"Replacement mishandled");
+            Require(other != id,"Original unexpectedly present");
+            if (simulation != null)
+            {
+                // Read-only observation while the independent collector owns the new session.
+                var state = Properties();
+                uint status = ControlTraceW(control,null!,state,0);
+                Guid observed = new Guid(state.AsSpan(24,16));
+                Guid peer = CurrentId(Name + ".Peer." + name);
+                Require(other != Guid.Empty && other != peer,"Ambiguous replacement identity");
+                bool sameTarget = status == 0 && observed == other;
+                Console.WriteLine($"Read-only query status={status} matches original={status == 0 && observed == id} matches replacement={sameTarget} matches peer={status == 0 && observed == peer}");
+                simulation.Replay(delayed,other,sameTarget);
+                Console.WriteLine("Decision replay complete, no stop sent");
+            }
+            else Require(!TryClose(),"Replacement mishandled");
+            Require(CurrentId(trace) == other,"Replacement changed");
             Console.WriteLine("Stale cleanup refused, replacement GUID unchanged");
             File.WriteAllText(Refused,"refused");
         }
