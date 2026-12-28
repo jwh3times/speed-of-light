@@ -336,6 +336,7 @@ static partial class Trial
         {
             var mode = args.FirstOrDefault() ?? "demo";
             if (mode == "coordinate") { Coordinate().GetAwaiter().GetResult(); return 0; }
+            if (mode == "reconcile") { ReconcileTimeouts().GetAwaiter().GetResult(); return 0; }
             if (mode.StartsWith("display-")) return Display(args);
             if (mode.StartsWith("guest-")) return Guest(args);
             if (mode == "scene") { Scene(); return 0; }

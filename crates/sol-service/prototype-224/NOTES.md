@@ -28,6 +28,9 @@ check alone cannot justify a later cleanup request.
 The [single-owner simulation](#coordinating-cleanup-and-restart) grouped
 64 overlapping requests into one cleanup and one restart in each of 1,000
 mixed rounds. A missed deadline blocked further work.
+The [recovery simulation](#recovery-after-a-timeout) waited for the
+outstanding operation to finish and required a fresh observation.
+It never replayed the old restart request.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1155,7 +1158,60 @@ simulated failures. The owner stays blocked and never retries.
 Use a single owner to coordinate requests within one process. A blocked
 owner cannot establish what is running. In particular a start could finish
 after its deadline. Before resuming, the service would need fresh evidence
-of absence or ownership. The prototype has no automatic recovery path.
+of absence or ownership. The follow-up below exercises an explicit check.
 The simulation does not address a change outside this owner, loss of its
 process, or a real Windows stop during session replacement. Keep #224 open
 and #225 blocked.
+
+## Recovery after a timeout
+
+**When may the same owner resume work?** In this simulation the owner
+first waits for the timed-out operation to finish with a result. That
+result alone never authorizes another operation. A new observation can
+then establish absence or verify that the expected capture is still ours.
+
+Open the [recovery walkthrough](reconciliation-prototype.html) directly,
+or run the two in-memory commands from this directory with the Windows
+.NET 10 SDK.
+
+```powershell
+dotnet run --project Trial.csproj -c Release -r win-x64 -- reconcile
+dotnet run --project Trial.csproj -c Release -r win-x64 -- coordinate
+```
+
+### Observed decisions
+
+[Reconcile.cs](Reconcile.cs) exercised 11 cases after a cleanup timeout
+and the same 11 after a start timeout. Each case held the observation
+pending while 64 callers requested recovery. Across 1,408 requests, only
+one caller in each group started a check. Additional checks in the two
+expired-observation cases verified that a late reply could not complete a
+newer check. No check started while the original operation was pending.
+
+| Evidence after the operation finished | Decision | Cases |
+| --- | --- | ---: |
+| Confirmed absent, including a fresh check after an earlier check expired | Idle. Only a new request may start capture. | 4 |
+| Matching capture with independent proof and a consistent operation result | Active. Keep the existing capture and issue a fresh request ID. | 2 |
+| Another owner, unknown state, ID alone or wrong capture | Stay blocked. | 8 |
+| Contradictory result, outdated reply, mixed evidence or read failure | Stay blocked. | 8 |
+
+The run checks the next permitted action too. After absence, an explicit
+start succeeds once. After verified ownership, a fresh cleanup closes
+the correct capture once. Both outcomes reject old requests. The original
+nine coordination scenarios and 1,000 rounds of mixed requests still pass.
+
+### Boundaries
+
+[CaptureOwner](Coordination.cs) keeps the capture identity separate from
+the request ID, even on first use. Each observation must match a new check
+ID. A late result from a start must report success to permit recovery as
+active. After cleanup, an uncertain result allows verified ownership to
+resolve the uncertainty. A report that the old capture disappeared rules
+out resuming it under that identity.
+
+The observer supplies **simulated** proof. A check ID correlates a reply
+with a request. It cannot prove that a real evidence source is trustworthy.
+These runs never start a Windows service, trace or GPU operation. An
+operation that never returns a result leaves the owner blocked. Loss of
+the owner process and changes outside its control remain unresolved.
+Keep #224 open and #225 blocked.

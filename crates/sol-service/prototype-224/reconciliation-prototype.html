@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Timeout recovery • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+#state{grid-template-columns:repeat(3,1fr)}#steps{gap:4px}#steps button{margin-bottom:6px}
+@media(max-width:620px){#state{grid-template-columns:repeat(2,1fr)}section{padding:15px}}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>Is it safe to resume?</h1>
+<p>A capture request timed out. Try checking too early, then compare a confirmed absence with verified ownership and a name taken by someone else. This simulation runs entirely in memory.</p>
+<section aria-label="Recovery state" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav>
+<section><p id="guide"></p><div id="steps"></div></section>
+<h2>Try any action</h2><div id="actions"></div>
+</main>
+<script>
+const initial=()=>({phase:"Waiting",operation:"None",done:false,checks:0,ticket:"None",starts:0,note:"Choose a timeout to begin. Each case uses a simulated observation."});
+function step(before,a){
+ const s={...before};
+ const say=note=>({...s,note});
+ const block=note=>({...s,phase:"Blocked",note});
+ if(a==="old")return say("Old request refused. A timeout retires the previous request ID.");
+ if(s.phase==="Waiting"){
+   if(a!=="close"&&a!=="open")return say("Choose a cleanup or start timeout first.");
+   s.operation=a==="close"?"Cleanup of A":"Start of B";
+   return block("The wait expired. The operation can still change what is running.");
+ }
+ if(a==="finish"&&!s.done){
+   s.done=true;
+   return say(s.operation==="Cleanup of A"?"Cleanup ended with an uncertain result. Check the current state.":"The delayed start reported success. Check whether B is still ours.");
+ }
+ if(a==="start"&&s.phase==="Idle")
+   return {...s,phase:"Active",starts:1,ticket:"New cleanup ID",note:"One fresh request opened a capture. The earlier restart was never replayed."};
+ if(a==="stop"&&s.phase==="Active")
+   return {...s,phase:"Idle",ticket:"New start ID",note:"A fresh request closed the verified capture once. Old requests remain invalid."};
+ if(s.phase==="Active"||s.phase==="Idle")return say("Recovery is complete. Only a new request for the current state can run.");
+ if(a==="check"){
+   if(!s.done)return say("Too early. The original operation could still change the result.");
+   if(s.phase==="Checking")return say("One check is already pending. No second check started.");
+   return {...s,phase:"Checking",checks:s.checks+1,note:"Waiting for a current observation. All changes are paused."};
+ }
+ if(s.phase!=="Checking")return say("No check is pending. This action cannot change the capture.");
+ if(a==="absent")return {...s,phase:"Idle",ticket:"New start ID",note:"No capture is present. Starting again requires a fresh request."};
+ if(a==="owned")return {...s,phase:"Active",ticket:"New cleanup ID",note:"Identity and ownership are verified. The existing capture continues without another start."};
+ if(a==="other")return block("Another capture is present. Leave it alone.");
+ if(a==="id")return block("The ID matches but there is no ownership proof. Stay blocked.");
+ if(a==="unknown")return block("This check provided no usable evidence. A later check can try again.");
+ if(a==="stale")return block("This reply belongs to an earlier check and cannot authorize recovery.");
+ return say("A check is pending. No change is allowed.");
+}
+</script>
+<script>
+const actions={close:"Cleanup timed out",open:"Start timed out",finish:"Operation finishes",check:"Check now",absent:"Confirmed absent",owned:"Ownership verified",other:"Another owner",id:"ID matches only",unknown:"No evidence",stale:"Outdated reply",old:"Replay old request",start:"Request new start",stop:"Request new cleanup"};
+const cases=[
+ ["Late cleanup","Try checking before cleanup finishes. Once absence is confirmed, only a new request can start capture.",["close","check","finish","check","absent","old","start"]],
+ ["Late start","Verify the existing capture and use a fresh request to close it.",["open","finish","check","owned","old","stop"]],
+ ["Another owner","An occupied name is left alone. A later check may find it vacant.",["open","finish","check","other","start","check","absent"]],
+ ["Missing proof","A matching ID is insufficient. A new check must supply independent proof.",["close","finish","check","id","check","owned"]],
+ ["Overlapping checks","Only one check runs. Reject an old reply and keep an inconclusive result blocked.",["open","finish","check","check","stale","check","unknown"]]
+];
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const fields={"Phase":s.phase,"Timed-out operation":s.operation,"Operation finished":s.done?"Yes":"No","Checks started":s.checks,"Permission":s.ticket,"New starts":s.starts};
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=s.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>
