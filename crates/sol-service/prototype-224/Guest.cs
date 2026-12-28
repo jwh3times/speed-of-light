@@ -225,7 +225,7 @@ static partial class Trial
     static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0, bool standalone = false)
     {
         using var self = Process.GetCurrentProcess();
-        bool service = RescueMode(trial) || trial is "guest" or "hardware" or "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents";
+        bool service = ViewerMode(trial) || RescueMode(trial) || trial is "guest" or "hardware" or "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents";
         void Check(Process p, string role)
         {
             if (trial == "reference") Verify(p, Birth(p), role, true);
@@ -238,6 +238,7 @@ static partial class Trial
         if (service)
             acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-19"), PipeAccessRights.FullControl,
                 System.Security.AccessControl.AccessControlType.Allow));
+        if (ViewerMode(trial)) { await ViewerTrial(name,trial,session,acl); return; }
         using var pipe = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous, 4096, 4096, acl);
         await pipe.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(18));
@@ -361,8 +362,10 @@ static partial class Trial
 
     static int Guest(string[] args)
     {
+        if (args[0] == "guest-render") { RenderSeparate(args[1]).GetAwaiter().GetResult(); return 0; }
         if (args[0] == "guest-launch")
         {
+            if (args.Length == 3 && args[2] == "viewer") return Filtered(args[1] + " viewer");
             if (args.Length == 3 && args[2] == "owner") return CrashClient(args[1],true);
             if (args.Length == 3 && args[2] == "crash") return CrashClient(args[1]);
             return Filtered(args[1] + (args.Length == 3 && args[2] == "loss" ? " loss" : ""));
@@ -385,7 +388,7 @@ static partial class Trial
         if (args[0] == "guest-broker")
         {
             ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]),
-                guestMode: args.Length == 5 && (RescueMode(args[4]) || args[4] is "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents") ? args[4] : "guest")
+                guestMode: args.Length == 5 && (ViewerMode(args[4]) || RescueMode(args[4]) || args[4] is "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents") ? args[4] : "guest")
                 { ServiceName = GuestService, AutoLog = false });
             return 0;
         }
@@ -394,7 +397,11 @@ static partial class Trial
         log.AutoFlush = true;
         Console.SetOut(log);
         Console.SetError(log);
-        try { Scene(() => GuestClient(args[1],args.Length == 3 ? args[2] : "")); }
+        try
+        {
+            if (args.Length == 3 && args[2] == "viewer") Viewer(args[1]).GetAwaiter().GetResult();
+            else Scene(() => GuestClient(args[1],args.Length == 3 ? args[2] : ""));
+        }
         catch (Exception e) { log.WriteLine(e); return 1; }
         return Environment.ExitCode;
     }

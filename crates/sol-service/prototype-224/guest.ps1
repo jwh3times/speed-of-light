@@ -1,5 +1,6 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
-param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents','rescue-display','rescue-presents','gap-display','gap-presents')][string]$Loss)
+param([ValidateSet('viewer-display','viewer-presents','display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents','rescue-display','rescue-presents','gap-display','gap-presents')][string]$Loss)
+$viewer = $Loss -in 'viewer-display','viewer-presents'
 $gap = $Loss -in 'gap-display','gap-presents'
 $rescue = $gap -or $Loss -in 'rescue-display','rescue-presents'
 $owner = $rescue -or $Loss -in 'owner-display','owner-presents'
@@ -34,7 +35,7 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (!$vs) { throw 'Visual C++ required' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-if ($owned -or $owner) { & "$PSScriptRoot\build-reader.ps1" }
+if ($viewer -or $owned -or $owner) { & "$PSScriptRoot\build-reader.ps1" }
 cl.exe /nologo /EHsc /MT /LD Warp.cpp d3d11.lib user32.lib /link /OUT:C:\Sol224Trial\Warp.dll
 if ($LASTEXITCODE) { throw 'WARP workload build failed' }
 if ($Loss) {
@@ -75,7 +76,8 @@ try {
             $clientCode = $launcher.ExitCode
         } finally { $started.Dispose() }
     } else {
-        if ($crash -or $owned) { & "$root\Trial.exe" guest-launch $pipe crash }
+        if ($viewer) { & "$root\Trial.exe" guest-launch $pipe viewer }
+        elseif ($crash -or $owned) { & "$root\Trial.exe" guest-launch $pipe crash }
         elseif ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
         else { & "$root\Trial.exe" guest-launch $pipe }
         $clientCode = $LASTEXITCODE
@@ -92,7 +94,7 @@ try {
     if ($owner) {
         if ($rescue) { Get-Content "$root\evidence\helper.txt" -ErrorAction Continue }
         Get-Content "$root\evidence\witness.txt","$root\launcher.txt","$root\errors.txt" -ErrorAction Continue
-    } elseif ($Loss -and !$crash -and !$owned) {
+    } elseif ($Loss -and !$crash -and !$owned -and !$viewer) {
         Get-Content "$root\evidence\$Loss.txt","$root\evidence\witness.txt" -ErrorAction Continue
     }
     if (Get-Process -Name Trial,Reader224,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
@@ -124,6 +126,11 @@ if ($owner) {
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Broker lost, zero samples') -or
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Restart preflight returned')) {
         throw 'Controller crash evidence incomplete'
+    }
+} elseif ($viewer) {
+    if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Viewer trial complete, independent capture unchanged') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Confirmed stop before fresh request and completion')) {
+        throw 'Viewer trial incomplete'
     }
 } elseif ($owned) {
     if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Service ownership confirmed') -or
