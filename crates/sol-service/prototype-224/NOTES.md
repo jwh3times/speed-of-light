@@ -37,6 +37,9 @@ work from the start could recover while the child remained silent.
 The [Windows session lifetime review](../../../docs/research/etw-session-lifetime.md)
 explains which assumptions the ETW contract supports. A controller ID
 expires when its session stops. Never reuse it to identify a later capture.
+In the [GPU control trial](#capture-failure-and-gpu-control), every
+simulated device status matched the run with capture disabled, even
+when a stop was still pending at service shutdown.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1300,3 +1303,57 @@ capture unavailable unless an independent source can establish that no
 earlier work can still take effect. Never adopt a trace by name or ID.
 This trial cannot establish an equivalent to the in-memory object check
 on Windows. Keep #224 open and #225 blocked.
+
+## Capture failure and GPU control
+
+**Can uncertainty about frame capture interrupt cooling?** In this model
+the service continued through every interruption. Keep one controller
+responsible for starting and stopping its own capture. If ownership is
+uncertain, clear the displayed interval and refuse further capture work.
+Keep servicing GPU requests. An overflow with known ownership only
+invalidates the affected frame data.
+
+Open the [walkthrough](policy-prototype.html) to try each decision in memory.
+The GPU panel replays three readings from the trial. To reproduce the
+[simulator run](../examples/prototype_224.rs) from this branch with the
+workspace dependencies cached, run
+
+```powershell
+cargo run --offline --locked -p sol-service --example prototype_224
+```
+
+The baseline runs the existing `Service` with a single `SimulatedGpu` at
+full load and no capture worker. The example applies a fan curve through
+`Request::ApplyProfile`, advances one simulated second per tick and compares
+the entire `DeviceStatus` returned by `Request::Status` at every tick.
+
+For each comparison, a separate thread plays the controller. The driver
+schedules each interruption before the comparison starts. The service loop
+polls at most one control notice and eight frame intervals per tick without
+waiting. It tries another capture request on every tick. None reached the
+controller while blocked or already active.
+
+| Scripted case | Observed result |
+| --- | --- |
+| Stop missed its deadline | One stop remained pending through all 120 ticks and service shutdown. The late interval and completion could not reopen capture. |
+| Controller exited with a frame queued | The old reading disappeared. No stop or replacement start followed. |
+| 10,000 intervals arrived before a poll | Eight fit, 9,992 were dropped. The entire batch was withheld. A fresh interval restored readings. |
+| Last viewer disconnected | A request during cleanup failed. After confirmed completion and absence, a fresh request opened the next capture. |
+| Another tool took the name after that check | The second start failed. The only stop was for the original capture. |
+
+All **600 comparisons per run** matched the baseline across 30 consecutive
+runs. Fan duty rose from 30% at tick 1 to 91.4% at tick 10. The temperature
+sensor failed at tick 118. GPU load remained available and firmware had
+control at tick 120.
+
+The example drives the service directly. The frame decisions live in the
+example, outside the production service and wire protocol. A scripted
+deadline, thread exit and exclusive-start refusal cannot establish Windows
+ownership, real scheduling latency or recovery after a service restart.
+There was no live trace, service installation or hardware access.
+
+Keep #224 open and #225 blocked. The next Windows trial should check that a
+surviving restricted controller can finish its own capture when a viewer
+leaves, report the outcome and accept a fresh request while an independent
+capture continues. A lost controller still gives no successor authority to
+stop a trace.

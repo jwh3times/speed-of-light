@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Capture failure • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+#state{grid-template-columns:repeat(3,1fr)}#steps{gap:4px}#steps button{margin-bottom:6px}
+@media(max-width:620px){#state{grid-template-columns:repeat(2,1fr)}section{padding:15px}}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>What keeps working when capture fails?</h1>
+<p>Lose the frame collector, then advance the GPU simulation. Can you start another capture? Does cooling still respond? The GPU panel replays readings from the simulated service trial. All actions stay in this page.</p>
+<section aria-label="Capture and GPU" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav><section><p id="guide"></p><div id="steps"></div></section>
+<h2>Try any action</h2><div id="actions"></div></main>
+<script>
+const initial=()=>({phase:"Ready",starts:0,stops:0,interval:null,lost:0,point:0,note:"Capture is off. The service is monitoring one simulated GPU at full load."});
+function step(before,action){
+ const s={...before};
+ const finish=note=>({...s,note});
+ if(action==="advance"){
+   s.point=Math.min(3,s.point+1);
+   return finish(["","As the GPU heats up, the service increases fan duty.","The simulated temperature sensor now fails. After three missed readings the service returns cooling to firmware.","The trial ends here. Other telemetry still includes GPU load."][s.point]);
+ }
+ if(s.phase==="Blocked")return finish("The controller cannot establish exclusive ownership. Discard late data and refuse further capture requests.");
+ if(action==="start"&&s.phase==="Ready"){
+   s.starts++;s.phase="Active";
+   return finish("The controller started a new capture. Wait for the first complete interval.");
+ }
+ if(action==="collision"&&s.phase==="Ready"){
+   s.starts++;s.phase="Blocked";
+   return finish("Another tool won the start. Its capture stays untouched.");
+ }
+ if(action==="frame"&&s.phase==="Active"){
+   s.interval="16.667 ms";
+   return finish("A complete interval arrived for this capture.");
+ }
+ if(action==="burst"&&s.phase==="Active"){
+   s.interval=null;s.lost+=9992;
+   return finish("Eight intervals fit in the queue. The collector reported a gap, so the service withheld the entire batch.");
+ }
+ if(action==="disconnect"&&s.phase==="Active"){
+   s.phase="Stopping";s.interval=null;s.stops++;
+   return finish("The last viewer left. Clear the reading while the controller finishes its one stop request.");
+ }
+ if(action==="clear"&&s.phase==="Stopping"){
+   s.phase="Ready";
+   return finish("The controller confirmed completion and checked that the name was free. A new request is required.");
+ }
+ if((action==="exit"&&["Active","Stopping"].includes(s.phase))||(action==="stall"&&s.phase==="Stopping")){
+   s.interval=null;s.phase="Blocked";
+   return finish("Ownership is uncertain. Frame readings are unavailable. No second controller takes over.");
+ }
+ return finish("That action cannot change the current capture. No request was queued.");
+}
+</script>
+<script>
+const actions={start:"Request capture",frame:"Receive interval",disconnect:"Disconnect viewer",clear:"Confirm stop and absence",stall:"Miss stop deadline",exit:"Lose controller",collision:"Another tool wins start",burst:"Send 10,000 intervals",advance:"Advance GPU trial"};
+const cases=[
+ ["Stalled stop","Miss the deadline, try again and let a late reply arrive. Watch the fan setting as the GPU heats up and its sensor fails.",["start","frame","disconnect","stall","start","clear","advance","advance"]],
+ ["Controller exit","Lose the controller while a frame is in flight. A late reading cannot restore the old capture.",["start","frame","exit","frame","start","advance","advance"]],
+ ["Overflow","Queue pressure interrupts the readings. A fresh interval can resume them because the controller still owns capture.",["start","frame","burst","advance","frame"]],
+ ["Clean restart","Try to restart before the stop completes. Only a fresh request after confirmation can succeed.",["start","frame","disconnect","start","clear","start","frame"]],
+ ["Name taken","The name was free a moment ago. Another tool takes it before the next request succeeds.",["start","frame","disconnect","clear","collision","start","advance","advance"]]
+];
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const [tick,temp,fan]=[[1,"38.2 °C","30%"],[10,"72.4 °C","91.4%"],[120,"Unavailable","Firmware"],[120,"Unavailable","Firmware"]][s.point];
+ const fields={"Frame capture":s.phase,"Frame interval":s.interval??"Unavailable","Dropped intervals":s.lost,"Start attempts":s.starts,"Stop requests":s.stops,"GPU load":"100%","Simulation tick":tick,"Temperature":temp,"Fan control":fan};
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=s.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>
