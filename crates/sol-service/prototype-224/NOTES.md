@@ -17,7 +17,8 @@ removed its trace after about four more seconds in two disposable guests.
 Both disposable guests still reported a running ETW session after the workload.
 The [service-owned trace](#service-owned-trace) follow-up cleared the session
 in 2 ms after reader loss in both guests. The reader was a modified build.
-Loss of the service itself remains untested for that design.
+**[When the service crashed](#controller-crash), the trace survived.**
+The restarted service refused capture and left the occupied trace alone.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -856,8 +857,98 @@ services, processes and traces. Retire the workflow after the comparison.
 The software guest tests ownership and delivery of events to the reader.
 A DXGI present call alone cannot establish that a user saw a frame.
 Displayed-frame accuracy and live latency still require a hardware-backed
-trial. Moving control into the broker changes the failure case. If the
-service itself dies while owning the trace, the reader's timer cannot be
-relied on to remove it. Do not generalize the earlier broker-loss results
-to this design. Test owner loss only in disposable guests before a hardware trial.
-Keep #224 open and #225 blocked.
+trial. Moving control into the broker changes the failure case. The
+[controller crash trial](#controller-crash) below tests that case separately.
+
+## Controller crash
+
+**Does the session disappear when the service that created it dies and the
+attached reader reaches its own deadline?**
+
+**No.** In both modes the reader exited normally while the original
+trace remained active. Windows still listed a running trial session
+after the 21-second workload, removal of the service registration and
+exit of all trial processes. The guests were disposable. The experiment
+does not establish when the trace would disappear on a persistent host.
+
+| [Final comparison](https://github.com/jwh3times/speed-of-light/actions/runs/52222449287) | Reader exit observed | Last positive GUID check | Independent rows |
+| --- | ---: | ---: | ---: |
+| Display tracking | 3,235 ms | 8,540 ms | 1,865 |
+| Present calls only | 3,230 ms | 8,529 ms | 1,865 |
+
+Times start when the observer confirmed broker exit. Each is a single
+observation. The later launcher query and Windows listing checked the
+session name. Both jobs passed the evidence checks and emitted cleanup
+warnings. The launcher returned 42 because only the primary trace remained.
+
+The original client received zero samples across the disconnect and
+reconnect. Both checks on the restarted service refused the occupied name.
+Neither service adopted or stopped an unverified session. The independent
+collectors completed their own 14-second captures, returned rows for the
+selected PID and removed their sessions. Those rows describe present calls.
+They cannot establish displayed-frame accuracy or live latency on Windows 11.
+
+### Method
+
+In each disposable Windows Server 2025 guest, the filtered client starts
+the 21-second Direct3D 11 WARP workload. The restricted LocalService broker
+starts the trace. It waits until the modified reader reports a DXGI event
+for that client, then exits with code 73 without running its cleanup.
+The reader has a five-second deadline measured from its own launch.
+The service, reader, observer and independent collector ran in session 0
+with only `SeChangeNotifyPrivilege`. The client ran in session 2 without
+administrative or Performance Log Users rights. Windows denied the
+client's request to start a trace with error 5.
+
+[OwnerLoss.cs](OwnerLoss.cs) observes the broker and reader through process
+handles checked against their creation times. It checks the session GUID
+before the crash and polls for it for about 8.5 seconds after confirming
+broker exit. The observer runs a separate 14-second stock PresentMon capture
+of the same target. It has no copy of the reader's output pipes and sends
+no stop request to the primary session.
+
+[guest.ps1](guest.ps1) waits for Windows to report the service stopped,
+waits another 5.5 seconds and starts the same registration again. The
+original client reconnects. The broker checks the caller again and tests
+whether restart and capture are permitted. A matching GUID helps identify
+what survived. The broker never treats that match as authority to stop a
+session. The launcher checks both names after the workload. The guest
+independently lists ETW sessions after service removal.
+
+### Earlier attempts
+
+| Guest jobs | Display tracking | Present calls only |
+| --- | --- | --- |
+| [17](https://github.com/jwh3times/speed-of-light/actions/runs/52220410723) | Client closed pipe before disposing writer | Same client error |
+| [18](https://github.com/jwh3times/speed-of-light/actions/runs/52220826466) | Event wait timed out before crash | Orphan confirmed, 1,869 independent rows |
+| [19](https://github.com/jwh3times/speed-of-light/actions/runs/52221372943) | Orphan confirmed, 1,855 independent rows | Writer flushed after disconnect |
+| [20](https://github.com/jwh3times/speed-of-light/actions/runs/52221868082) | Readiness check failed before crash | Orphan confirmed, 1,906 independent rows |
+
+The client now writes each PID directly to the pipe, leaving nothing to
+flush after disconnect. The broker keeps flushing ETW for up to four
+seconds while waiting for the selected event. It cleans up normally on
+timeout. Runs without a confirmed controller exit and complete workload
+provide no evidence of final trace state after a crash.
+
+The reader originally signalled only the first DXGI event accepted by
+[PresentMon's process filter](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/PresentData/PresentMonTraceConsumer.cpp#L3609-L3618).
+That filter also accepts the desktop compositor. The updated signal
+excludes the known compositor PID. The broker still requires an exact
+match for the client's PID. The failed jobs did not record which PID
+arrived first, so the cause of those timeouts remains unconfirmed.
+
+### Reproduce in disposable guests
+
+Restore the [temporary workflow](https://github.com/jwh3times/speed-of-light/blob/0172f804b2b0d22c2298880383b382382768fe41/.github/workflows/prototype-224.yml)
+on the prototype branch. It runs `-Loss owner-display` and
+`-Loss owner-presents` in separate hosted Windows guests. Check the
+witness, client and Windows session list in each log. Remove the workflow
+afterward. Keep this fault off persistent machines.
+
+**Decision.** Keep #224 open and #225 blocked. Service ownership alone
+protects against reader loss only while the controller survives. Next,
+test whether a restricted helper can use the original controller handle
+after broker loss. Require refusal when the original session disappears
+and a different session reuses its name. If both processes die, cleanup
+still needs separate evidence. Each guest registered only the temporary
+broker. No Intel service was installed.
