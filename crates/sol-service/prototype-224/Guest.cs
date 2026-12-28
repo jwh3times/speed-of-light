@@ -197,7 +197,9 @@ static partial class Trial
                 Console.SetError(log);
                 try
                 {
-                    if (recovery)
+                    if (guestMode == "desktop-reconnect")
+                        await DesktopController(name,sid,session,game,birth,true,verifier);
+                    else if (recovery)
                     {
                         Require(verifier > 0 && args.Length == 1 && args[0] is "timer" or "guard" or "control",
                             "Missing recovery round");

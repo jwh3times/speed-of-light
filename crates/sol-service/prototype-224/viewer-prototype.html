@@ -17,8 +17,8 @@ button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:fle
 </style>
 <main>
 <button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
-<h1>Can a viewer leave without interrupting another capture?</h1>
-<p>Replay two Windows guest trials. The viewer disconnected while a separate Direct3D app kept rendering. One controller handled both requests. An independent copy of PresentMon watched the same app throughout.</p>
+<h1>Did displayed intervals reach the viewer again?</h1>
+<p>Replay the Windows 11 trials on an RTX 3080 Ti or compare them with two software-rendered guests. The viewer disconnected while a separate Direct3D app kept rendering. One controller handled both requests. An independent copy of PresentMon watched the same app throughout.</p>
 <nav id="tabs" aria-label="Trial"></nav>
 <section aria-label="Observation" aria-live="polite">
 <dl id="state"></dl><p id="note"></p></section>
@@ -29,26 +29,33 @@ button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:fle
 <p><small>Recorded observations only. This page runs in memory. The peer counted present calls in each time window. The counts do not measure displayed frames or FPS.</small></p>
 </main>
 <script>
-const trials=[["Display tracking","1.48",0,0,[69,29,102,497]],["Present calls only","1.63",65,95,[67,29,100,495]]];
+const trials=[
+ ["Windows 11 · LocalService","3.15",43,126,[48,21,132,245],[[372,"30.5883, 30.5338, 30.5675"],[366,"30.5662, 33.3457, 30.5341"]]],
+ ["Windows 11 · Desktop","2.46",42,93,[48,17,133,248],[[371,"30.5391, 33.3563, 30.5526"],[367,"25.0805, 33.2869, 30.5293"]]],
+ ["Guest · Display tracking","1.48",0,0,[69,29,102,497]],
+ ["Guest · Present calls only","1.63",65,95,[67,29,100,495]]
+];
 const initial=()=>({phase:"first"});
 function step(before,action){
  return ["first","leave","again","end"].includes(action)?{phase:action}:before;
 }
 function observation(trial,phase){
- const [name,ms,rows1,rows2,peer]=trial;
+ const [,ms,rows1,rows2,peer,batches]=trial;
  const entries={
-  first:["Original capture",rows1,peer[0],"The reader saw Direct3D events from the registered target before the viewer disconnected."],
-  leave:["Stopped",null,peer[1],"The controller confirmed absence "+ms+" ms after the pipe closed. The viewer waited for confirmation and paused another half second before asking again."],
+  first:["Original capture",rows1,peer[0],"The reader saw Direct3D events from the selected target before the viewer disconnected."],
+  leave:["Stopped",null,peer[1],"The controller confirmed absence "+ms+" ms after detecting the closed pipe. The viewer waited for confirmation and paused another half second before asking again."],
   again:["Fresh capture",rows2,peer[2],"The same controller accepted a fresh request for the same renderer. The controller checked the independent trace identity again."],
   end:["Stopped",null,peer[3],"The independent capture continued until its own timer expired. Final checks found no trial processes, service or traces."]
  };
  const [label,rows,n,note]=entries[phase];
- return {label,rows,n,note,total:peer.reduce((a,b)=>a+b,0)};
+ const batch=rows===null?null:batches?.[phase==="first"?0:1];
+ const detail=batch?" The viewer acknowledged "+batch[1]+" ms while the reader was still running.":"";
+ return {label,rows,n,note:note+detail,receipt:batch?batch[0]+" ms":"—",total:peer.reduce((a,b)=>a+b,0)};
 }
 </script>
 <script>
 const actions={first:"Before disconnect",leave:"Between captures",again:"During restart",end:"After restart"};
-const cases=trials.map(([name])=>[name,"Follow events in time order. Reader totals cover each full capture. Peer counts use the time of each present call.",Object.keys(actions)]);
+const cases=trials.map(([name,,,,,batches])=>[name,batches?"The viewer received three displayed intervals per request. Receipt time starts at the reader monitoring loop and includes waiting for all three.":"The guest viewer received status messages only. Neither guest established displayed intervals.",Object.keys(actions)]);
 const el=id=>document.getElementById(id);
 let state,tab,count;
 function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
@@ -57,7 +64,7 @@ function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
 function show(){
  const s=state;
  const o=observation(trials[tab],s.phase);
- const fields={"Controller":o.label,"Reader rows":o.rows??"Inactive","Displayed intervals":"Unavailable","Peer rows in window":o.n,"Peer rows in full run":o.total,"Reported trace loss":"None"};
+ const fields={"Controller":o.label,"Reader rows":o.rows??"Inactive","Batch acknowledged at":o.receipt,"Peer rows in window":o.n,"Peer rows in full run":o.total,"Reported trace loss":"None"};
  el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
  el("note").textContent=o.note;
  Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));

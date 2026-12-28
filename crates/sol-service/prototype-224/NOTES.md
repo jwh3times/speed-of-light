@@ -42,7 +42,9 @@ simulated device status matched the run with capture disabled, even
 when a stop was still pending at service shutdown.
 The [live viewer trial](#viewer-disconnect-and-fresh-capture) confirmed
 cleanup and a fresh start in both Windows guests. The independent capture
-kept receiving events. Displayed intervals remain unverified on this path.
+kept receiving events. In the [Windows 11 comparison](#windows-11-live-reconnect)
+the viewer acknowledged three live displayed intervals before disconnect
+and three after reconnect under the same restricted LocalService controller.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1434,3 +1436,115 @@ an independently launched game, and the controller survived throughout.
 Keep #224 open and #225 blocked. The next comparison needs a GPU-backed
 Windows 11 desktop, the standalone hardware renderer and the same controller
 to verify delivery of displayed intervals before and after reconnect.
+
+## Windows 11 live reconnect
+
+**Yes. The viewer received displayed intervals from the same standalone
+Direct3D application on both sides of a disconnect.** The restricted
+LocalService controller handled both requests. The independent stock
+collector kept receiving events. [Replay both runs](viewer-prototype.html)
+alongside the earlier software guests.
+
+Windows 11 Pro 10.0.26300, GeForce RTX 3080 Ti, driver 32.0.16.2147,
+windowed Direct3D 11 flip sequential, one surface. The standalone
+[hardware renderer](Hardware.cpp) ran separately from the viewer, with
+no registration pipe or tracing code. The viewer verified the executable
+name, creation time, user, Windows session and liveness and held the
+process handle. Its own tracing attempt failed with access denied in
+both runs. Neither the viewer nor the controller was an administrator.
+
+| Controller | Request | Displayed rows | Intervals acknowledged by the viewer (ms) | Acknowledgement |
+| --- | --- | ---: | --- | ---: |
+| Desktop with existing Performance Log Users membership | Initial | 42 | 30.5391, 33.3563, 30.5526 | 371 ms |
+| Same desktop controller | Fresh | 93 | 25.0805, 33.2869, 30.5293 | 367 ms |
+| LocalService without that membership | Initial | 43 | 30.5883, 30.5338, 30.5675 | 372 ms |
+| Same LocalService controller | Fresh | 126 | 30.5662, 33.3457, 30.5341 | 366 ms |
+
+The [desktop extension](DesktopViewer.cs) to the
+[viewer trial](Viewer.cs) used the same modified PresentMon 2.6.1 reader,
+frame typing and v2 metrics. It checked PID, surface, positive display
+duration and a CPU start timestamp at or after the current session start.
+The client acknowledged the first three displayed intervals while each
+reader was alive. The controller continued draining the remaining rows.
+No run reported an undisplayed row or trace loss. Final loss checks
+occurred after acknowledgement, so the early samples were provisional.
+The acknowledgement clock starts at the reader monitoring loop. It
+includes waiting for three frames and cannot establish per-frame latency.
+
+| Controller | EOF observed to absence check | Peer rows before / between / during fresh / after | Longest peer gap |
+| --- | ---: | ---: | ---: |
+| Desktop | 2.46 ms | 48 / 17 / 133 / 248 | 34.18 ms |
+| LocalService | 3.15 ms | 48 / 21 / 132 / 245 | 34.26 ms |
+
+Both independent captures finished their own 14-second timers with 446
+rows. Both primary sessions in each trial closed with status 0, followed
+by query status 4201. The first reader exited normally before the viewer
+received confirmation. A fresh request followed a 500 ms pause. The same
+controller checked absence again before starting a new session.
+
+Across the entire desktop workload the renderer reported 500 successful
+presents, 466 observed display advances and zero occlusions. Across the
+LocalService workload it reported 901 successful presents, 847 advances
+and 49 occlusions. Each had one statistics reset. The workload includes
+setup time outside the traces. These counts cannot validate FPS accuracy.
+
+### Repeat the comparison
+
+From the disposable worktree, prepare the pinned stock console and build
+the standalone window as in the [desktop comparison](#repeat-the-desktop-comparison).
+Use clean disposable checkouts under `target/desktop224` with the exact
+revisions and paths below. The reader builder patches the first checkout.
+
+| Path | Repository | Commit |
+| --- | --- | --- |
+| `upstream224` | GameTechDev/PresentMon | `95d0312ab564d89f4b98278a3501ba347259f6cb` |
+| `cereal224` | USCiLab/cereal | `ebef1e929807629befafbb2918ea1a08c7194554` |
+| `headers224/concurrentqueue/moodycamel` | cameron314/concurrentqueue | `6dd38b8a1dbaa7863aa907045f32308a56a6ff5d` |
+
+Run these from this folder with PowerShell 7, Visual Studio Build Tools
+2026 (v145), .NET 10 and existing desktop tracing rights. The desktop
+script opens only the standalone window and creates no Windows service.
+
+```powershell
+pwsh -NoProfile -File .\build-desktop-reader.ps1
+dotnet publish Trial.csproj -c Release -r win-x64 --self-contained true --no-restore -o ../../../target/desktop224/kit
+pwsh -NoProfile -File .\desktop-reconnect.ps1
+```
+
+For the separate service comparison the one-time administrator setup
+followed the [trusted startup procedure](#how-the-trial-bound-the-request)
+with the following changes.
+
+1. Keep a handle to the selected standalone window. Verify its image,
+   build digest, session and creation time. Stage the hash-checked kit
+   including both native build digests under the protected trial folder.
+2. The unelevated launcher runs the staged
+   `Trial.exe display-watch <guid> 0 <pid> <creation-filetime>`. Setup
+   checks the staged filtered `display-read` child, command line, owner
+   and session and holds its process handle.
+3. Register only the temporary manual-start LocalService trial using
+   `display-reconnect-service <guid> <user-sid> <session> <pid> <creation-filetime> <viewer-pid>`.
+   Check the registration and restrict privileges to SeChangeNotifyPrivilege.
+   Publish the controller PID through the protected startup record. The
+   viewer verifies the server PID. The controller binds both requests to
+   the verified viewer, session and chosen target. The viewer keeps a
+   separate connection open while closing its capture subscription.
+4. Wait for normal shutdown. Remove the temporary service and staging
+   folder. Independently check the registration, processes and ETW list.
+   All were absent. The one-time setup scripts were discarded. An earlier
+   preflight stopped before launch when it could not confirm a clean start.
+   An independent query confirmed absence before the successful run.
+
+The controller, both reader instances and independent collector in the
+service comparison ran in session 0 with only SeChangeNotifyPrivilege.
+The filtered viewer ran in session 1 with that same privilege. No account
+membership, GPU setting or installed product service changed.
+
+### Decision
+
+Keep the single restricted controller as the candidate for further trials.
+This proves live delivery to a setup-bound viewer for one window. It leaves
+independent game selection, verifier trust, controller loss and sustained
+streaming open. Keep #224 open and #225 blocked. Next, use the same fixture
+to check that a live stream withholds samples when the target exits or
+the viewer disconnects, including rows already waiting for delivery.

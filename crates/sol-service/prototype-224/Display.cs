@@ -77,6 +77,24 @@ static partial class Trial
     {
         switch (args[0])
         {
+            case "display-reconnect-service":
+                System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1],args[2],int.Parse(args[3]),
+                    game:int.Parse(args[4]),birth:long.Parse(args[5]),verifier:int.Parse(args[6]),guestMode:"desktop-reconnect")
+                    { ServiceName = GuestService, AutoLog = false });
+                return 0;
+            case "display-reconnect":
+                return Filtered($"{Guid.NewGuid():N} {int.Parse(args[1])} {long.Parse(args[2])}","display-restricted",true);
+            case "display-restricted":
+                using (var identity = WindowsIdentity.GetCurrent())
+                using (var process = Process.GetCurrentProcess())
+                    DesktopController(args[1],identity.User!.Value,process.SessionId,int.Parse(args[2]),long.Parse(args[3]),false).GetAwaiter().GetResult();
+                return 0;
+            case "display-watch":
+                Require(Guid.TryParseExact(args[1],"N",out _),"Expected comparison pipe");
+                return Filtered($"{args[1]} {int.Parse(args[2])} {int.Parse(args[3])} {long.Parse(args[4])}","display-read");
+            case "display-read":
+                DesktopView(args[1],int.Parse(args[2]),int.Parse(args[3]),long.Parse(args[4])).GetAwaiter().GetResult();
+                return 0;
             case "display-occupied":
                 OccupiedRecovery(int.Parse(args[1]),long.Parse(args[2])).GetAwaiter().GetResult();
                 return 0;

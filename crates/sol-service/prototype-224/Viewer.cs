@@ -69,15 +69,18 @@ static partial class Trial
         Require(target.ExitCode == 0,"Renderer failed");
     }
 
-    static async Task ViewerTrial(string name, string mode, int session, PipeSecurity acl)
+    static async Task ViewerTrial(string name, string mode, int session, PipeSecurity acl,
+        int window = 0, long birth = 0, bool service = true, int expected = 0)
     {
-        DisposableOnly(name,mode);
+        bool desktop = window > 0;
+        if (!desktop) DisposableOnly(name,mode);
         using var self = Process.GetCurrentProcess();
-        Require(self.SessionId == 0 && ViewerMode(mode),"Guest service only");
+        Require((desktop || self.SessionId == 0) && ViewerMode(mode),"Wrong trial mode");
         using var stock = File.Open(ConsolePath,FileMode.Open,FileAccess.Read,FileShare.Read);
         Require(Convert.ToHexString(SHA256.HashData(stock)) == Pin,"Peer digest mismatch");
-        using var code = PinBuild("Providers224.dll");
-        using var binary = PinBuild("Reader224.exe");
+        string folder = desktop ? AppContext.BaseDirectory : GuestDir;
+        using var code = PinBuild("Providers224.dll",folder);
+        using var binary = PinBuild("Reader224.exe",folder);
         bool display = mode == "viewer-display";
         string trace = RecoveryTrace(name,"guard"), other = Name + ".Peer." + name;
         static double Now() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
@@ -92,12 +95,14 @@ static partial class Trial
         }
         using var registration = Listen(".target");
         using var first = Listen("");
-        int target = await Accept(registration);
+        int registered = await Accept(registration);
+        if (desktop && service) Require(registered == expected,"Untrusted desktop viewer");
+        int target = desktop ? window : registered;
         using var targetInput = new StreamReader(registration);
-        Require(await NextLine(targetInput) == target.ToString(),"Invalid renderer registration");
+        Require(await NextLine(targetInput) == (desktop ? $"{window} {birth}" : target.ToString()),"Invalid renderer registration");
         var targetGone = targetInput.ReadLineAsync();
         int viewer = await Accept(first);
-        Require(viewer != target,"Expected a separate renderer");
+        Require(viewer != target && (!desktop || viewer == registered),"Expected the verified viewer");
         using var input = new StreamReader(first);
         for (int i = 0; i < 2; ++i)
         {
@@ -109,7 +114,7 @@ static partial class Trial
         using var peer = Collect(target,other,14,presentsOnly:true);
         var csv = peer.StandardOutput.ReadToEndAsync();
         var diagnostics = peer.StandardError.ReadToEndAsync();
-        Rights(peer,true,"stock peer");
+        Rights(peer,service,"stock peer",!service);
         var wait = Stopwatch.StartNew();
         while (!peer.HasExited && Query(other).error != 0 && wait.ElapsedMilliseconds < 2000)
             await Task.Delay(25);
@@ -117,11 +122,11 @@ static partial class Trial
         void CheckPeer() => Require(!targetGone.IsCompleted && !peer.HasExited && CurrentId(other) == peerId,
             "Renderer left or independent capture changed");
         double disconnected = 0, restarted = 0, finished = 0;
-        async Task Pass(bool initial)
+        async Task Pass(bool initial,NamedPipeServerStream channel,StreamReader commands)
         {
             CheckPeer();
             CheckRestart(name,initial ? "first" : "fresh");
-            var args = CaptureArgs(target,trace,initial ? 4 : 2,presentsOnly:!display);
+            var args = CaptureArgs(target,trace,desktop ? (initial ? 6 : 4) : (initial ? 4 : 2),presentsOnly:!display);
             var p = Properties();
             Guid id = Guid.NewGuid();
             id.ToByteArray().CopyTo(p,24);
@@ -133,7 +138,8 @@ static partial class Trial
             BitConverter.GetBytes(0x100u).CopyTo(p,64);
             uint result = StartTraceW(out ulong control,trace,p);
             Require(result == 0 && control != 0,$"Exclusive start failed {result}");
-            if (!initial) restarted = Now();
+            double started = Now();
+            if (!initial) restarted = started;
             uint loss = 0;
             void Verify()
             {
@@ -149,9 +155,11 @@ static partial class Trial
                 Verify();
                 RefuseOccupied(name,trace,target);
                 Guid provider = id;
-                Require(Configure224(control,ref provider,display ? 1 : 0) == 0,"Providers failed");
-                child = Start(GuestDir+"Reader224.exe",true,args);
-                rows = child.StandardOutput.ReadToEndAsync();
+                uint enabled = desktop ? DesktopProviders(control,ref provider,1) : Configure224(control,ref provider,display ? 1 : 0);
+                Require(enabled == 0,"Providers failed");
+                child = Start(folder+"Reader224.exe",true,args);
+                var samples = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                rows = desktop ? DesktopRows(child.StandardOutput,target,started,samples) : child.StandardOutput.ReadToEndAsync();
                 var marker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 async Task<string> Drain()
                 {
@@ -164,17 +172,28 @@ static partial class Trial
                     return log.ToString();
                 }
                 errors = Drain();
-                Rights(child,true,"attached reader");
+                Rights(child,service,"attached reader",!service);
+                bool delivered = !desktop;
                 var active = Stopwatch.StartNew();
-                while (!child.HasExited && active.ElapsedMilliseconds < 5000)
+                while (!child.HasExited && active.ElapsedMilliseconds < (desktop ? 7500 : 5000))
                 {
                     Verify();
                     CheckPeer();
                     Require(ControlTraceW(control,null!,Properties(),3) == 0,"Flush failed");
-                    if (initial && marker.Task.IsCompleted && active.ElapsedMilliseconds >= 1400) break;
+                    if (!delivered && samples.Task.IsCompleted && marker.Task.IsCompleted)
+                    {
+                        string batch = await samples.Task;
+                        await channel.WriteAsync(Encoding.UTF8.GetBytes((initial ? "first " : "fresh ") + batch + "\n"));
+                        Require(await NextLine(commands,2) == "received" && !child.HasExited,"No live viewer receipt");
+                        Console.WriteLine($"initial={initial} acknowledged {batch} ms at {active.ElapsedMilliseconds} ms");
+                        delivered = true;
+                    }
+                    if (initial && delivered && marker.Task.IsCompleted && active.ElapsedMilliseconds >= 1400) break;
                     await Task.Delay(50);
                 }
                 Require(marker.Task.IsCompleted,"No selected DXGI event");
+                if (!delivered && rows.IsCompleted) await rows;
+                Require(delivered,"Missing live displayed intervals");
                 if (initial)
                 {
                     await first.WriteAsync("active\n"u8.ToArray());
@@ -211,7 +230,7 @@ static partial class Trial
             CheckPeer();
         }
 
-        await Pass(true);
+        await Pass(true,first,input);
         using (var next = Listen(".next"))
         {
             Require(await Accept(next) == viewer,"Unexpected viewer");
@@ -219,7 +238,7 @@ static partial class Trial
             CheckRestart(name,"before request");
             await next.WriteAsync("closed\n"u8.ToArray());
             Require(await NextLine(request) == target.ToString(),"Expected fresh selection");
-            await Pass(false);
+            await Pass(false,next,request);
             await next.WriteAsync("complete\n"u8.ToArray());
         }
         Require(peer.WaitForExit(16000) && peer.ExitCode == 0 && Query(other).error == 4201 &&
@@ -239,6 +258,7 @@ static partial class Trial
         int during = times.Count(t=>t >= restarted && t < finished), after = times.Count(t=>t >= finished);
         Console.WriteLine($"Peer rows={times.Length} before={before} between={between} during={during} after={after} max gap={times.Zip(times.Skip(1),(a,b)=>b-a).Max():F2} ms");
         Require(before > 0 && between > 0 && during > 0 && after > 0,"Peer coverage incomplete");
+        if (desktop) await registration.WriteAsync("finished\n"u8.ToArray());
         Console.WriteLine("Viewer trial complete, independent capture unchanged");
     }
 }

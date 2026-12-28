@@ -12,10 +12,10 @@ static partial class Trial
     [DllImport(GuestDir + "Providers224.dll", ExactSpelling=true)]
     static extern uint Configure224(ulong control, ref Guid session, int display);
 
-    static FileStream PinBuild(string file)
+    static FileStream PinBuild(string file,string folder = GuestDir)
     {
-        var pin = File.Open(GuestDir + file,FileMode.Open,FileAccess.Read,FileShare.Read);
-        Require(Convert.ToHexString(SHA256.HashData(pin)) == File.ReadAllText(GuestDir + file + ".sha256"),
+        var pin = File.Open(folder + file,FileMode.Open,FileAccess.Read,FileShare.Read);
+        Require(Convert.ToHexString(SHA256.HashData(pin)) == File.ReadAllText(folder + file + ".sha256"),
             "Guest build changed");
         return pin;
     }
