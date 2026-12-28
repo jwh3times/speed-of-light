@@ -167,8 +167,8 @@ static partial class Trial
                 using var retry = new NamedPipeClientStream(".",name,PipeDirection.InOut,
                     PipeOptions.Asynchronous,TokenImpersonationLevel.Identification);
                 await retry.ConnectAsync(14000);
-                using var request = new StreamWriter(retry) { AutoFlush = true };
                 using var result = new StreamReader(retry);
+                using var request = new StreamWriter(retry) { AutoFlush = true };
                 await request.WriteLineAsync(self.Id.ToString());
                 var status = await NextLine(result);
                 Require(status is "occupied" or "absent","Invalid restart response");
