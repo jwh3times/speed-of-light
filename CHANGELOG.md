@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.25] - 2026-12-28
+
+### Added
+
+- The glossary and ADR 0011 define how Speed of Light would measure displayed FPS, frame time
+  and lows. The PresentMon research explains what the Windows trial could verify and why
+  application FPS remained unavailable (#24).
+
 ## [0.24.24] - 2026-12-27
 
 ### Changed
