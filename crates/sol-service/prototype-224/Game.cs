@@ -20,7 +20,7 @@ static partial class Trial
     static bool Live(SafeProcessHandle p) =>
         GetExitCodeProcess(p.DangerousGetHandle(), out int code) && code == 259;
 
-    static SafeProcessHandle CheckGame(int pid, long birth, string sid, int session, bool standalone = false)
+    static SafeProcessHandle CheckGame(int pid, long birth, string sid, int session, bool standalone = false, bool quiet = false)
     {
         Require(pid > 0 && birth > 0, "Missing game identity");
         var p = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
@@ -50,7 +50,7 @@ static partial class Trial
                     "Game session mismatch");
             }
             Require(Live(p), "Game exited");
-            Console.WriteLine("Game verified by image, creation time, user and session");
+            if (!quiet) Console.WriteLine("Game verified by image, creation time, user and session");
             return p;
         }
         catch { p.Dispose(); throw; }

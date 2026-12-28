@@ -1,18 +1,12 @@
 # Prototype 224 • Can an unelevated client see displayed frames?
 
-**Verdict — LocalService delivered displayed intervals across sessions for the client's
-own window. It could not verify either separate process.** See the
-[standalone comparison](#separate-direct3d-process) and
-[Windows 11 host trial](#windows-11-localservice-and-separate-game).
-The [Windows 11 hardware comparison](#windows-11-hardware-comparison) succeeded with
-existing tracing rights. The previous LocalService VM saw only present calls.
-See the [restricted service experiment](#restricted-service-experiment) for the follow-up.
-The original Windows 11 measurements below used an account with existing tracing rights.
-A real PresentMon 2.6.1 x64 process delivered display intervals to a separate client through a
-console-hosted broker running under the same interactive account. The game substitute was a
-two-window WPF workload. The Windows service account and cold-start permissions of a default
-installation remain unproven. Keep [#224](https://github.com/jwh3times/speed-of-light/issues/224)
-open. This branch is disposable.
+**LocalService captured displayed intervals from a separate Direct3D app when a
+[desktop verifier](#desktop-verifier) checked the target with the client's rights.**
+That result depends on trusted one-time setup. LocalService alone could not verify
+either the [standalone app](#separate-direct3d-process) or the
+[game](#windows-11-localservice-and-separate-game). The verifier trial covered only
+the standalone app. Keep [#224](https://github.com/jwh3times/speed-of-light/issues/224)
+open. This branch is disposable. Earlier experiments appear first.
 
 ## Run it
 
@@ -443,3 +437,60 @@ directory, setup files and ETW sessions were verified absent afterward.
 a separate target under the caller's actual access rights and bind that identity to the
 capture request. Retain refusal on unverifiable identity. More game samples alone will
 not resolve this permission boundary.
+
+## Desktop verifier
+
+**Can a restricted desktop process verify a separate target for LocalService?**
+Yes, for our standalone window on Windows 11 Pro build 26300 with an RTX 3080 Ti.
+The verifier and its requester shared a filtered desktop token. The service and
+PresentMon 2.6.1 ran as LocalService in session 0. All four processes reported
+only SeChangeNotifyPrivilege, no administrator access and no Performance Log Users
+membership. The requester tried to start a trace directly and received error 5.
+
+| Observation | Result |
+| --- | --- |
+| Invalid requests before capture | Refused a zero PID, a stale creation time and the requester's own executable |
+| Five-second service capture | 157 displayed intervals for the selected PID on one swap chain, zero undisplayed rows, no reported trace loss |
+| Verification during capture | 21 checks plus confirmation before collection and after it finished |
+| Receipt confirmed by requester | 30.5378, 30.5871 and 33.3083 ms |
+| Separate five-second desktop reference with existing tracing rights | 158 displayed intervals, median reader age 247.1 ms, p95 1,911.9 ms, maximum 2,158.9 ms |
+
+The reference exceeded the 500 ms target. The broker buffered the entire capture
+before forwarding three samples. This trial establishes delivery only. The two
+passes covered different frames, so their counts cannot establish accuracy.
+
+### How the trial bound the request
+
+1. Start the standalone app and run the desktop reference as in the
+   [previous comparison](#separate-direct3d-process). Keep the window alive.
+   The one-time administrator setup staged a hash-checked build in a protected
+   directory and wrote `verify <fresh-guid>` to its read-only startup record.
+2. The unelevated launcher ran the staged
+   `Trial.exe display-authorize <guid> <window-pid> <creation-filetime>`.
+   Setup found exactly one staged `display-verifier` process for this GUID,
+   checked its command line, executable path, owner and session, and held its
+   process handle throughout the trial.
+3. Setup registered the demand-start Sol224Trial service with arguments
+   `display-bound-service <guid> <user-sid> <session> <verifier-pid>`.
+   It checked the account and privileges and wrote `ready <guid> <broker-pid>`
+   after startup. The service configuration contained no target PID. The verifier
+   checked the server PID. The broker checked the verifier PID and session on
+   the access-controlled pipe.
+4. [Verifier.cs](Verifier.cs) launched the requester with the same filtered token
+   and checked its identity on a second pipe. [Game.cs](Game.cs) checked the
+   target's executable name, creation time, user, session and liveness. The verifier
+   held the process handle, sent the verified PID and creation time to the broker
+   and repeated the checks during collection and before forwarding each sample.
+   LocalService relied on the verifier for target identity.
+5. The launcher and temporary setup exited successfully. A separate check confirmed
+   removal of the service, registration, staged files, setup scripts, processes
+   and ETW session. No GPU controls, account memberships or target permissions
+   changed. The one-time launcher was discarded. The guest script runs the
+   earlier experiment.
+
+**Open questions.** The trusted setup and same-token child limit this result.
+We have no evidence yet that a production installation can trust a verifier
+despite interference from other processes under the same user, or that this
+works with an independently launched client. Before testing another game,
+establish how the service will trust the verifier and check refusal and cleanup
+for a wrong user or session, target exit and a broken connection. Keep #225 blocked.

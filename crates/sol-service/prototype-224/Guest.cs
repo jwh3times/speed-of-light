@@ -156,7 +156,7 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0) : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
@@ -165,7 +165,13 @@ static partial class Trial
                 log.AutoFlush = true;
                 Console.SetOut(log);
                 Console.SetError(log);
-                try { await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth, standalone).WaitAsync(TimeSpan.FromSeconds(45)); }
+                try
+                {
+                    if (verifier > 0)
+                        await BoundService(name, sid, session, verifier).WaitAsync(TimeSpan.FromSeconds(30));
+                    else
+                        await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth, standalone).WaitAsync(TimeSpan.FromSeconds(45));
+                }
                 catch (Exception e) { Console.WriteLine(e); }
                 finally { Stop(); }
             });
