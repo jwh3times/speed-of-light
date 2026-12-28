@@ -27,7 +27,8 @@ foreach ($group in $project.Project.ItemDefinitionGroup) {
 $project.Save($common)
 $env:INCLUDE = "$includes;$env:INCLUDE"
 # MSBuild reconstructs INCLUDE for each project. Supply paths directly to cl as well.
-$env:CL = "/I$env:GITHUB_WORKSPACE\cereal224\include /I$env:GITHUB_WORKSPACE\headers224 /I$upstream /MP4"
+# Cereal 1.3.2 bundles RapidJSON enum operations deprecated by C++20 (C5054).
+$env:CL = "/I$env:GITHUB_WORKSPACE\cereal224\include /I$env:GITHUB_WORKSPACE\headers224 /I$upstream /MP4 /wd5054"
 msbuild.exe "$upstream\PresentMon\ConsoleApplication.sln" /nologo /m:2 /v:minimal /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$build\"
 if ($LASTEXITCODE) { throw 'Console reader build failed' }
 $reader = @(Get-ChildItem -LiteralPath $build -File -Filter 'PresentMon*.exe')
