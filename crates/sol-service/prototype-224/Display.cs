@@ -75,6 +75,8 @@ static partial class Trial
 
     static int Display(string[] args)
     {
+        extended = args[0].StartsWith("display-stream") && args[^1] == "extended";
+        timing = extended || (args[0].StartsWith("display-stream") && args[^1] == "timing");
         switch (args[0])
         {
             case "display-stream-service":
@@ -86,7 +88,7 @@ static partial class Trial
                 return 0;
             case "display-stream":
             case "display-reconnect":
-                return Filtered($"{Guid.NewGuid():N} {int.Parse(args[1])} {long.Parse(args[2])}",
+                return Filtered($"{Guid.NewGuid():N} {int.Parse(args[1])} {long.Parse(args[2])}{TimingArg}",
                     args[0] == "display-stream" ? "display-stream-restricted" : "display-restricted",true);
             case "display-stream-restricted":
             case "display-restricted":
@@ -98,7 +100,7 @@ static partial class Trial
             case "display-stream-watch":
             case "display-watch":
                 Require(Guid.TryParseExact(args[1],"N",out _),"Expected comparison pipe");
-                return Filtered($"{args[1]} {int.Parse(args[2])} {int.Parse(args[3])} {long.Parse(args[4])}",
+                return Filtered($"{args[1]} {int.Parse(args[2])} {int.Parse(args[3])} {long.Parse(args[4])}{TimingArg}",
                     args[0] == "display-stream-watch" ? "display-stream-read" : "display-read");
             case "display-stream-read":
             case "display-read":

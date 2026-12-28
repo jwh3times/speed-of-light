@@ -111,7 +111,7 @@ static partial class Trial
         }
         Require(await NextLine(input) == target.ToString() && !targetGone.IsCompleted,"Wrong target");
         Console.WriteLine($"controller={self.Id} viewer={viewer} renderer={target} display={display}");
-        using var peer = Collect(target,other,14,presentsOnly:true);
+        using var peer = Collect(target,other,extended ? 26 : 14,presentsOnly:true);
         var csv = peer.StandardOutput.ReadToEndAsync();
         var diagnostics = peer.StandardError.ReadToEndAsync();
         Rights(peer,service,"stock peer",!service);
@@ -126,7 +126,8 @@ static partial class Trial
         {
             CheckPeer();
             CheckRestart(name,initial ? "first" : "fresh");
-            var args = CaptureArgs(target,trace,streaming ? 6 : desktop ? (initial ? 6 : 4) : (initial ? 4 : 2),presentsOnly:!display);
+            int seconds = extended ? 12 : streaming ? 6 : desktop ? (initial ? 6 : 4) : (initial ? 4 : 2);
+            var args = CaptureArgs(target,trace,seconds,presentsOnly:!display);
             var p = Properties();
             Guid id = Guid.NewGuid();
             id.ToByteArray().CopyTo(p,24);
@@ -149,7 +150,7 @@ static partial class Trial
                 loss |= BitConverter.ToUInt32(state,88) | BitConverter.ToUInt32(state,96) | BitConverter.ToUInt32(state,100);
             }
             Process? child = null;
-            var stream = streaming ? new StreamQueue() : null;
+            var stream = streaming ? new StreamQueue(started,timing && initial ? registration : null) : null;
             Task<string>? rows = null, errors = null;
             try
             {
@@ -176,7 +177,7 @@ static partial class Trial
                 Rights(child,service,"attached reader",!service);
                 bool delivered = !desktop;
                 var active = Stopwatch.StartNew();
-                while (!child.HasExited && active.ElapsedMilliseconds < (desktop ? 7500 : 5000))
+                while (!child.HasExited && active.ElapsedMilliseconds < (extended ? 13000 : desktop ? 7500 : 5000))
                 {
                     Verify();
                     CheckPeer();

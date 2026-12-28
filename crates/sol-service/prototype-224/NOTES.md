@@ -48,6 +48,10 @@ and three after reconnect under the same restricted LocalService controller.
 In the [continuous delivery trial](#continuous-delivery-and-withdrawal),
 LocalService cleared every queued interval at the two tested interruptions.
 The longest gap between batch acknowledgements was 562 ms.
+The [timing and pending write trial](#frame-timing-and-disconnect-during-a-write)
+found the next batch ready well before the scheduled check on every
+measured follow-up. The earlier 562 ms gap did not recur. All five
+interrupted writes ended without a complete receipt.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1645,3 +1649,110 @@ same arguments. The launcher also confirmed the renderer had exited
 before teardown. Independent checks found no remaining trial processes,
 traces, service, registration or staging folder. The one-use setup scripts
 were discarded. No GPU settings or account memberships changed.
+
+## Frame timing and disconnect during a write
+
+**The previous acknowledgement determined when the next batch could go
+out.** Across 166 gaps within ten streams, the controller had its third
+row within 123 ms of the previous acknowledgement. It started the next
+liveness check 249.13 to 266.19 ms after that acknowledgement. The
+controller sets its deadline using whole elapsed milliseconds, then polls.
+The longest acknowledgement gap was 266.47 ms. These runs did not reproduce
+the earlier 562 ms gap, so its cause remains open.
+
+[Explore 1,410 intervals and download the CSV](timing-prototype.html)
+from the standalone replay. It includes every acknowledged interval,
+with timestamps relative to each session's start. All five comparisons
+used the same Windows 11 hardware fixture as the
+[continuous delivery trial](#continuous-delivery-and-withdrawal).
+
+### Where the time went
+
+Each row combines the first stream and the fresh stream after reconnect.
+Times in ms run from the start of display to the viewer reading the full
+batch. Percentiles use the nearest rank over frames in that row.
+
+| Run | Acknowledged frames | Median | 95th percentile | Maximum | Longest gap between acknowledgements |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LocalService | 120 | 232.61 | 368.93 | 413.74 | 265.78 |
+| Desktop A | 123 | 233.54 | 373.47 | 415.85 | 266.18 |
+| Desktop B | 120 | 228.39 | 368.17 | 414.74 | 265.77 |
+| Extended A | 525 | 244.35 | 371.20 | 435.10 | 266.47 |
+| Extended B | 522 | 245.96 | 371.20 | 431.60 | 266.39 |
+
+For LocalService the mean was **238.80 ms**. Of that, 31.18 ms was the
+displayed interval itself, 92.45 ms elapsed between its end and the
+controller reading the CSV row, 115.10 ms between reading the row and
+dispatch, and 0.07 ms between dispatch and viewer receipt. Across all
+runs the longest measured dispatch to receipt was 0.344 ms.
+
+The [pinned console's metric definitions](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/README-ConsoleApplication.md)
+give display start as `CPUStartQPCTime + DisplayLatency`. Adding
+`DisplayedTime` gives the end of the interval. [DesktopViewer.cs](DesktopViewer.cs)
+timestamps a complete reader line before parsing it. That first delay
+includes event delivery, PresentMon processing, buffering and scheduling.
+The experiment cannot isolate those components. [Streaming.cs](Streaming.cs)
+also records check start, dispatch just before the write, viewer receipt
+before validation and the controller receiving the acknowledgement.
+Both processes read the performance counter in milliseconds.
+
+Only the first stream of the LocalService run and its reconnect were
+cross-session. The four desktop comparisons used existing tracing rights.
+No measured frame exceeded 500 ms. These short single-window runs exclude
+unacknowledged frames and do not establish the latency gate for #225.
+
+### What happened during the write
+
+After eight acknowledged batches (32 for each extended stream), the
+viewer granted another delivery. Only this batch was padded to 65,536
+bytes on the pipe with a 4,096-byte output buffer. The viewer read exactly
+16 bytes and reported a prefix. The controller checked that the write
+was still pending, then asked the viewer over a separate connection to
+close the data pipe. In every run the write ended with I/O error
+`0x8007006D`. No complete batch was acknowledged. A prefix had crossed
+the pipe, so all intervals in that write are **unconfirmed**.
+
+| Run | Intervals in interrupted write | Close request to write failure (ms) | Observed EOF to trace absence (ms) | Independent present calls before / between / after reconnect |
+| --- | ---: | ---: | ---: | --- |
+| LocalService | 10 | 1.02 | 3.24 | 77 / 19 / 74 |
+| Desktop A | 6 | 5.03 | 2.39 | 78 / 19 / 73 |
+| Desktop B | 11 | 1.86 | 2.60 | 77 / 19 / 75 |
+| Extended A | 7 | 2.69 | 3.97 | 277 / 17 / 275 |
+| Extended B | 7 | 1.96 | 2.87 | 276 / 19 / 274 |
+
+The controller waited for the write to settle, observed EOF, retired
+the queue and stopped only its own trace. Each fresh request required
+confirmed cleanup. Its viewer accepted only timestamps newer than that
+selection. The renderer exited during the second stream. The viewer
+observed completion and EOF without another batch.
+
+Of 1,526 displayed rows, 1,410 were acknowledged, 41 were in interrupted
+writes, 48 were cleared on target exit and 27 arrived while draining.
+No queue remained and no trace loss was reported. Padding made the
+interruption reproducible. A normal short write can complete before
+the controller detects disconnect, and this trial does not establish
+that already delivered bytes can be withdrawn.
+
+### Cleanup and reproduction
+
+Extended A recorded successful stop and absence checks for both captures
+and a normal peer exit, but the launcher's final trace check failed.
+It combined an enumeration error and a matching trace in one condition.
+Two independent enumerations then found no trial trace. The launcher now
+reports those causes separately. Extended B passed the final check.
+Independent checks also confirmed removal of the temporary service,
+registration, staging folder and trial processes. The one-time setup
+scripts were removed. No account membership or GPU setting changed.
+
+Use the [stream setup](#continuous-delivery-and-withdrawal) with
+`pwsh -NoProfile -File .\desktop-reconnect.ps1 -Timing` for the shorter
+desktop run or `-Extended` for 32 batches per stream. For the one-time
+LocalService comparison append `timing` to the arguments of
+`display-stream-watch` and `display-stream-service` and verify the same
+suffix on the filtered `display-stream-read` command. The peer ran for
+14 seconds in the short runs and 26 seconds in the extended runs.
+
+Keep #224 open and #225 blocked. Next compare a fixed 250 ms schedule
+against the current wait after each acknowledgement on the same recorded
+arrivals. Keep the liveness check and one outstanding write per viewer.
+Measure the cost of a slow viewer separately from waiting for frame data.

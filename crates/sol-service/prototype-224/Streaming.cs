@@ -12,24 +12,33 @@ using Microsoft.Win32.SafeHandles;
 
 static partial class Trial
 {
-    const int LiveBatches = 8;
+    static bool timing, extended;
+    static int LiveBatches => extended ? 32 : 8;
+    static string TimingArg => extended ? " extended" : timing ? " timing" : "";
+    static double ClockMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+    const int PaddedBytes = 65536;
+    const int PrefixBytes = 16;
+    readonly record struct Frame(string Cpu,string Duration,double Arrival,double Screen);
 
-    sealed class StreamQueue
+    sealed class StreamQueue(double start,NamedPipeServerStream? monitor)
     {
-        readonly List<string> waiting = new();
+        readonly List<Frame> waiting = new();
+        readonly StringBuilder observations = new();
         bool retired;
-        int read, sent, queued, late, batches;
+        int read, sent, queued, late, batches, unconfirmed;
         public double Cut { get; private set; }
         public long Due { get; private set; }
 
-        public void Add(string cpu, string duration)
+        public void Add(string cpu, string duration, double arrival, double latency)
         {
+            double screen = double.Parse(cpu) + latency;
+            Require(!timing || (double.IsFinite(screen) && latency >= 0 && screen <= arrival),"Invalid display timestamp");
             lock (waiting)
             {
                 read++;
                 if (retired) { late++; return; }
                 Require(waiting.Count < 64,"Delivery queue overflow");
-                waiting.Add(cpu + "/" + duration);
+                waiting.Add(new Frame(cpu,duration,arrival,screen));
             }
         }
 
@@ -40,7 +49,7 @@ static partial class Trial
 
         // A fresh positive check is required before any batch can leave the queue.
         // Only the controller calls this method. The CSV reader can add rows concurrently.
-        string[] Release(bool allowed)
+        Frame[] Release(bool allowed)
         {
             lock (waiting)
             {
@@ -61,37 +70,83 @@ static partial class Trial
 
         public async Task<bool> Dispatch(NamedPipeServerStream pipe, StreamReader input, Stopwatch active)
         {
+            double probe = ClockMs();
             await pipe.WriteAsync("alive?\n"u8.ToArray());
             string? reply = await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2));
             var next = Release(reply == "yes");
             if (next.Length == 0)
             {
                 Console.WriteLine($"Revoked on {reply ?? "pipe EOF"} batches={batches} sent={sent} queued={queued}");
-                Require(batches == LiveBatches && queued > 0 && reply is null or "exited","Unexpected withdrawal");
+                Require(monitor == null && batches == LiveBatches && queued > 0 && reply is null or "exited","Unexpected withdrawal");
                 return false;
             }
-            string message = $"frames {batches+1} {string.Join(" ",next)}\n";
-            await pipe.WriteAsync(Encoding.UTF8.GetBytes(message));
-            Require(await NextLine(input,2) == $"received {batches+1} {next.Length}","Missing receipt");
+            string message = $"frames {batches+1} " + string.Join(" ",next.Select(f=>f.Cpu+"/"+f.Duration));
+            if (monitor != null && batches == LiveBatches)
+            {
+                await InterruptWrite(pipe,input,monitor,message,next.Length);
+                return false;
+            }
+            byte[] data = Encoding.UTF8.GetBytes(message+"\n");
+            double dispatch = ClockMs();
+            await pipe.WriteAsync(data);
+            var receipt = (await NextLine(input,2)).Split(' ');
+            double ack = ClockMs();
+            Require(receipt.Length == (timing ? 4 : 3) && receipt[0] == "received" &&
+                receipt[1] == (batches+1).ToString() && receipt[2] == next.Length.ToString(),"Missing receipt");
             sent += next.Length;
             batches++;
             Require(batches <= LiveBatches,"Extra batch");
-            Console.WriteLine($"Batch {batches} delivered={next.Length} at={active.ElapsedMilliseconds} ms");
             Due = active.ElapsedMilliseconds + 250;
+            Console.WriteLine($"Batch {batches} delivered={next.Length} at={Due-250} ms");
+            if (timing)
+            {
+                double received = double.Parse(receipt[3]);
+                Require(dispatch <= received && received <= ack && next[2].Arrival <= probe,"Clock ordering failed");
+                observations.AppendLine($"BatchClock {batches} {probe-start:F4} {dispatch-start:F4} {received-start:F4} {ack-start:F4}");
+                foreach (var f in next)
+                {
+                    Require(f.Arrival <= dispatch,"Late row in batch");
+                    observations.AppendLine($"FrameClock {batches} {f.Screen-start:F4} {f.Duration} {f.Arrival-start:F4}");
+                }
+            }
             return true;
+        }
+
+        async Task InterruptWrite(NamedPipeServerStream pipe,StreamReader input,NamedPipeServerStream control,
+            string message,int count)
+        {
+            // Only the interrupted batch is enlarged. The viewer never reads a complete line.
+            byte[] body = Encoding.UTF8.GetBytes(message.PadRight(PaddedBytes-1)+"\n");
+            Require(body.Length == PaddedBytes,"Invalid test packet");
+            double writing = ClockMs();
+            var pending = pipe.WriteAsync(body.AsMemory()).AsTask();
+            Require(!pending.IsCompleted,"Write did not pend");
+            await control.WriteAsync("prefix\n"u8.ToArray());
+            Require(await NextLine(input,2) == "partial" && !pending.IsCompleted,"Missing pending write after prefix");
+            double signalled = ClockMs();
+            await control.WriteAsync("disconnect\n"u8.ToArray());
+            string outcome = "completed without receipt";
+            try { await pending.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (IOException e) { outcome = $"I/O error 0x{e.HResult:X8}"; }
+            double settled = ClockMs();
+            Require(await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2)) == null,"Unexpected final receipt");
+            unconfirmed = count;
+            Release(false);
+            Console.WriteLine($"Pending write bytes={body.Length} prefix={PrefixBytes} intervals={count} pending at close request, {outcome}, before signal={signalled-writing:F2} ms settle after signal={settled-signalled:F2} ms");
         }
 
         public void Report()
         {
             // Even a delayed positive reply cannot release old data.
             Require(retired && Release(true).Length == 0 && waiting.Count == 0 &&
-                sent > 0 && read == sent + queued + late,"Incomplete stream accounting");
-            Console.WriteLine($"Stream read={read} acknowledged={sent} discarded={queued} later drain={late} outstanding={waiting.Count}");
+                sent > 0 && read == sent + unconfirmed + queued + late,"Incomplete stream accounting");
+            Console.WriteLine($"Stream read={read} acknowledged={sent} discarded={queued} later drain={late} outstanding={waiting.Count} unconfirmed={unconfirmed}");
+            if (timing) Console.Write(observations.ToString());
         }
     }
 
     static async Task ReceiveStream(NamedPipeClientStream pipe, StreamReader input, bool first,
-        int target, SafeProcessHandle game, double selected)
+        int target, SafeProcessHandle game, double selected, StreamReader control)
     {
         double last = selected;
         int received = 0;
@@ -101,6 +156,7 @@ static partial class Trial
             if (i > LiveBatches) break;
             await pipe.WriteAsync("yes\n"u8.ToArray());
             var line = await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            double receipt = ClockMs();
             Require(line != null && line.Length <= 4096 && Live(game),"Missing or invalid stream");
             var fields = line!.Split(' ');
             Require(fields.Length >= 5 && fields[0] == "frames" && fields[1] == i.ToString(),"Wrong batch");
@@ -114,11 +170,26 @@ static partial class Trial
                 last = cpu;
                 received++;
             }
-            await pipe.WriteAsync(Encoding.UTF8.GetBytes($"received {i} {fields.Length-2}\n"));
+            string stamp = timing ? $" {receipt:R}" : "";
+            await pipe.WriteAsync(Encoding.UTF8.GetBytes($"received {i} {fields.Length-2}{stamp}\n"));
         }
 
         Console.WriteLine($"Viewer first={first} received={received} in {LiveBatches} batches");
-        if (first) return; // Dispose this data pipe while keeping the independent registration open.
+        if (first)
+        {
+            if (timing)
+            {
+                await pipe.WriteAsync("yes\n"u8.ToArray());
+                Require(await NextLine(control) == "prefix","Missing write notification");
+                // The new write started after our last line read. Read exactly 16 raw bytes without read-ahead.
+                byte[] prefix = new byte[PrefixBytes];
+                await pipe.ReadExactlyAsync(prefix.AsMemory()).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+                Require(Encoding.UTF8.GetString(prefix).StartsWith($"frames {LiveBatches+1} ") && !prefix.Contains((byte)'\n'),"Expected partial batch");
+                await pipe.WriteAsync("partial\n"u8.ToArray());
+                Require(await NextLine(control) == "disconnect","Expected close request");
+            }
+            return; // Dispose the data pipe, keeping the independent registration open.
+        }
 
         // Only the dedicated test binary may receive a normal window close request.
         var path = new StringBuilder(32768);

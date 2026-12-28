@@ -24,6 +24,8 @@ static partial class Trial
             string title = await NextLine(csv,6);
             var output = new StringBuilder().AppendLine(title);
             var header = title.Split(',');
+            int latency = Array.IndexOf(header,"DisplayLatency");
+            Require(!timing || latency >= 0,"Missing display latency");
             int pid = Array.IndexOf(header,"ProcessID"), time = Array.IndexOf(header,"CPUStartQPCTime"),
                 duration = Array.IndexOf(header,"DisplayedTime"), chain = Array.IndexOf(header,"SwapChainAddress");
             Require(new[]{pid,time,duration,chain}.All(i=>i >= 0),"Missing display column");
@@ -32,6 +34,7 @@ static partial class Trial
             string? surface = null;
             while (await csv.ReadLineAsync() is string line)
             {
+                double arrival = ClockMs();
                 output.AppendLine(line);
                 var row = line.Split(',');
                 Require(row.Length == header.Length && row[pid] == target.ToString(),"Wrong target or schema");
@@ -40,7 +43,7 @@ static partial class Trial
                 if (row[duration] == "NA") { missing++; continue; }
                 double ms = double.Parse(row[duration]), tick = double.Parse(row[time]);
                 Require(double.IsFinite(ms) && ms > 0 && double.IsFinite(tick) && tick >= start,"Invalid or stale row");
-                stream?.Add(row[time],row[duration]);
+                stream?.Add(row[time],row[duration],arrival,timing ? double.Parse(row[latency]) : 0);
                 if (displayed < batch.Length) batch[displayed] = row[duration];
                 if (++displayed == batch.Length) samples.TrySetResult(string.Join(" ",batch));
             }
@@ -100,7 +103,7 @@ static partial class Trial
             await pipe.WriteAsync(Encoding.UTF8.GetBytes($"{target}\n"));
             if (streaming)
             {
-                await ReceiveStream(pipe,input,first,target,game,selected);
+                await ReceiveStream(pipe,input,first,target,game,selected,complete);
                 continue;
             }
             var batch = (await NextLine(input,8)).Split(' ');
@@ -137,7 +140,7 @@ static partial class Trial
         var run = ViewerTrial(name,"viewer-display",session,acl,target,birth,service,expected,streaming);
         if (!service && !run.IsCompleted)
         {
-            int exit = await Task.Run(()=>Filtered($"{name} {self.Id} {target} {birth}",streaming ? "display-stream-read" : "display-read"));
+            int exit = await Task.Run(()=>Filtered($"{name} {self.Id} {target} {birth}{TimingArg}",streaming ? "display-stream-read" : "display-read"));
             await run;
             Require(exit == 0 && game != null && Live(game) != streaming,"Desktop comparison failed");
         }
