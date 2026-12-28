@@ -11,6 +11,8 @@ after refusal from roughly four seconds to 110 ms on disconnect and 64 ms on
 target exit. The competing desktop capture continued through both interruptions.
 After [abrupt broker exit](#abrupt-broker-exit) a surviving restricted helper
 confirmed cleanup in 46 ms. Waiting for the collector timer took 3,921 ms.
+With [both owners gone](#joint-broker-and-helper-loss), the collector
+removed its trace after about four more seconds in two disposable guests.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -673,3 +675,56 @@ staging folder, process or trace. Temporary setup files were removed.
 independent owner. It leaves simultaneous loss of that owner and the broker,
 or a trace left behind by a dead collector, unproven. Production verifier
 trust, real session transitions and live sample delivery remain open for #224.
+
+## Joint broker and helper loss
+
+**What limits capture if both the service and its helper disappear?**
+In the [isolated run](https://github.com/jwh3times/speed-of-light/actions/runs/52213149597),
+the surviving PresentMon 2.6.1 console reached its own five-second deadline.
+The client received zero samples after the pipe broke. The trace stayed active
+for about four seconds after the observer confirmed both exits.
+
+| Primary mode | Exit separation | Trace first absent | Collector exit observed | Independent rows |
+| --- | ---: | ---: | ---: | ---: |
+| Display tracking | 0.86 ms | 3,989 ms | 4,029 ms | 1,598 |
+| Present calls only | 0.00 ms | 3,978 ms | 4,019 ms | 1,586 |
+
+The second pair had equal recorded exit times at the reported precision.
+Both primary collectors exited with code zero. Both independent traces
+continued through the loss and ran to their own twelve-second deadlines.
+Both guests confirmed removal of the temporary service and absence of
+trial processes and traces before teardown.
+
+Each row comes from a separate disposable Windows Server 2025 guest with a
+software Direct3D 11 WARP workload. The observer measured elapsed time from
+confirmation of both exits and polled for trace absence and process exit.
+The peer counted present calls. These runs establish trace lifetime only.
+They provide no measurement of displayed-frame accuracy on Windows 11.
+
+[JointLoss.cs](JointLoss.cs) starts an observer before the helper launches
+PresentMon. The observer pins the three process identities using creation
+times and handles with limited query and synchronization rights. It starts
+a separate twelve-second capture of the same client. When both traces are
+active it releases the broker and helper to exit with codes 73 and 74,
+bypassing normal cleanup. It has no copy of the primary output pipes and
+sends no stop signal. Both collectors and all three service-side processes
+run as restricted LocalService.
+
+The [first attempt](https://github.com/jwh3times/speed-of-light/actions/runs/52212886923)
+reported an impossible exit separation in one job. The observer now waits
+for both process handles to signal, checks that each exit time follows its
+creation time and rejects exits more than 100 ms apart. The table uses only
+the repeat run.
+
+To repeat in disposable guests, restore the
+[temporary workflow](https://github.com/jwh3times/speed-of-light/blob/300d24d5e555f93da20b6633fa21bd5b57362452/.github/workflows/prototype-224.yml)
+on the prototype branch. It runs [guest.ps1](guest.ps1) with `-Loss display`
+and `-Loss presents` on separate GitHub-hosted Windows runners. The job
+checks for the test service, processes and traces before the VM is discarded.
+Remove the temporary workflow after the comparison.
+
+**Decision.** Keep a finite collector deadline even with a helper. Both runs
+left the primary collector alive long enough to clean up its own trace.
+Recovery after the collector itself dies remains unproven. Keep refusing
+occupied trace names. No result here establishes that a matching name is
+safe to stop.
