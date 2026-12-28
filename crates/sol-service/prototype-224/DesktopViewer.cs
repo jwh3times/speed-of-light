@@ -25,6 +25,8 @@ static partial class Trial
             var output = new StringBuilder().AppendLine(title);
             var header = title.Split(',');
             int latency = Array.IndexOf(header,"DisplayLatency");
+            int begin = Array.IndexOf(header,"Sol224BeginQpc"), end = Array.IndexOf(header,"Sol224EndQpc");
+            Require(flushMode == null || (begin >= 0 && end >= 0),"Rebuild the desktop reader with row clocks");
             Require(!timing || latency >= 0,"Missing display latency");
             int pid = Array.IndexOf(header,"ProcessID"), time = Array.IndexOf(header,"CPUStartQPCTime"),
                 duration = Array.IndexOf(header,"DisplayedTime"), chain = Array.IndexOf(header,"SwapChainAddress");
@@ -43,7 +45,14 @@ static partial class Trial
                 if (row[duration] == "NA") { missing++; continue; }
                 double ms = double.Parse(row[duration]), tick = double.Parse(row[time]);
                 Require(double.IsFinite(ms) && ms > 0 && double.IsFinite(tick) && tick >= start,"Invalid or stale row");
-                stream?.Add(row[time],row[duration],arrival,timing ? double.Parse(row[latency]) : 0);
+                double writerStart = 0, writerEnd = 0;
+                if (flushMode != null)
+                {
+                    writerStart = long.Parse(row[begin]) * 1000.0 / Stopwatch.Frequency;
+                    writerEnd = long.Parse(row[end]) * 1000.0 / Stopwatch.Frequency;
+                    Require(start <= writerStart && writerStart <= writerEnd && writerEnd <= arrival,"Writer clock ordering");
+                }
+                stream?.Add(row[time],row[duration],arrival,timing ? double.Parse(row[latency]) : 0,writerStart,writerEnd);
                 if (displayed < batch.Length) batch[displayed] = row[duration];
                 if (++displayed == batch.Length) samples.TrySetResult(string.Join(" ",batch));
             }

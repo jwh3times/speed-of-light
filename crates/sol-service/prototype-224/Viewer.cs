@@ -177,19 +177,23 @@ static partial class Trial
                 Rights(child,service,"attached reader",!service);
                 bool delivered = !desktop;
                 var active = Stopwatch.StartNew();
-                while (!child.HasExited && active.ElapsedMilliseconds < (extended ? 13000 : desktop ? 7500 : 5000))
+                void PollCapture()
                 {
                     double loop = Now();
                     Verify();
                     CheckPeer();
                     double flush = Now();
                     Require(ControlTraceW(control,null!,Properties(),3) == 0,"Flush failed");
+                    stream?.Poll(loop,flush,Now());
+                }
+                while (!child.HasExited && active.ElapsedMilliseconds < (extended ? 13000 : desktop ? 7500 : 5000))
+                {
+                    PollCapture();
                     if (stream != null)
                     {
-                        stream.Poll(loop,flush,Now());
                         if (rows.IsFaulted) await rows;
                         if (marker.Task.IsCompleted && stream.Ready(active.ElapsedMilliseconds) &&
-                            !await stream.Dispatch(channel,commands,active)) break;
+                            !await stream.Dispatch(channel,commands,active,PollCapture)) break;
                         await Task.Delay(10);
                         continue;
                     }

@@ -14,10 +14,12 @@ static partial class Trial
 {
     static bool timing, extended;
     static string? schedule;
+    static string? flushMode;
     static bool fixedClock;
     static int holdMs;
     static int LiveBatches => extended ? 32 : 8;
-    static string TimingArg => schedule != null ? " " + schedule : extended ? " extended" : timing ? " timing" : "";
+    static string TimingArg => schedule != null ? " " + schedule + (flushMode == null ? "" : " " + flushMode)
+        : extended ? " extended" : timing ? " timing" : "";
     static double ClockMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
     const int PaddedBytes = 65536;
     const int PrefixBytes = 16;
@@ -27,6 +29,8 @@ static partial class Trial
     {
         readonly List<Frame> waiting = new();
         readonly StringBuilder observations = new();
+        readonly List<(double ScreenEnd,double Begin,double End,double Arrival,int Depth)> clocks = new();
+        int replyFlushes;
         bool retired;
         int read, sent, queued, late, batches, unconfirmed;
         double deadline;
@@ -45,6 +49,12 @@ static partial class Trial
         {
             lock (waiting)
             {
+                if (flushMode != null)
+                {
+                    Console.WriteLine($"FlushClock {flushMode} {schedule} {replyFlushes} {clocks.Count}");
+                    foreach (var c in clocks)
+                        Console.WriteLine($"RowClock {c.ScreenEnd-start:F4} {c.Begin-start:F4} {c.End-start:F4} {c.Arrival-start:F4} {c.Depth}");
+                }
                 Console.WriteLine($"Poll maxima ms between={maxBetween:F2} verify={maxVerify:F2} flush={maxFlush:F2} arrivalGap={maxArrivalGap:F2}");
                 if (overflow != null)
                 {
@@ -56,7 +66,7 @@ static partial class Trial
         public double Cut { get; private set; }
         public long Due { get; private set; }
 
-        public void Add(string cpu, string duration, double arrival, double latency)
+        public void Add(string cpu, string duration, double arrival, double latency,double writerStart,double writerEnd)
         {
             double screen = double.Parse(cpu) + latency;
             Require(!timing || (double.IsFinite(screen) && latency >= 0 && screen <= arrival),"Invalid display timestamp");
@@ -64,6 +74,8 @@ static partial class Trial
             {
                 read++;
                 if (retired) { late++; return; }
+                if (flushMode != null)
+                    clocks.Add((screen+double.Parse(duration),writerStart,writerEnd,arrival,waiting.Count+1));
                 maxArrivalGap = Math.Max(maxArrivalGap,arrival-(lastArrival == 0 ? start : lastArrival));
                 lastArrival = arrival;
                 if (waiting.Count == 64)
@@ -112,7 +124,7 @@ static partial class Trial
             }
         }
 
-        public async Task<bool> Dispatch(NamedPipeServerStream pipe, StreamReader input, Stopwatch active)
+        public async Task<bool> Dispatch(NamedPipeServerStream pipe, StreamReader input, Stopwatch active,Action poll)
         {
             double probe = ClockMs();
             if (schedule != null && batches < LiveBatches)
@@ -135,7 +147,16 @@ static partial class Trial
             byte[] data = Encoding.UTF8.GetBytes(message+"\n");
             double dispatch = ClockMs();
             await pipe.WriteAsync(data);
-            var receipt = (await NextLine(input,2)).Split(' ');
+            var confirmation = NextLine(input,2);
+            // Keep one read in flight. Only the outer loop can release another batch.
+            while (flushMode == "during" && !confirmation.IsCompleted)
+            {
+                await Task.WhenAny(confirmation,Task.Delay(10));
+                if (confirmation.IsCompleted) break;
+                poll();
+                replyFlushes++;
+            }
+            var receipt = (await confirmation).Split(' ');
             double ack = ClockMs();
             Require(receipt.Length == (timing ? 4 : 3) && receipt[0] == "received" &&
                 receipt[1] == (batches+1).ToString() && receipt[2] == next.Length.ToString(),"Missing receipt");

@@ -1,6 +1,8 @@
 # Throwaway #224. Start only the standalone window we built. No GPU control API.
 param([switch]$Stream,[switch]$Timing,[switch]$Extended,
+    [ValidateSet('wait','during')][string]$FlushMode,
     [ValidateSet('ack0','fixed0','ack200','fixed200','ack300','fixed300')][string]$Schedule)
+if ($FlushMode -and !$Schedule) { throw 'Specify a schedule for the flush comparison' }
 if ($Schedule -and $Extended) { throw 'Schedule uses eight batches per stream' }
 $Timing = $Timing -or $Extended -or $Schedule
 $ErrorActionPreference = 'Stop'
@@ -42,6 +44,7 @@ try {
     if ($Schedule) { $options += $Schedule.ToLowerInvariant() }
     elseif ($Extended) { $options += 'extended' }
     elseif ($Timing) { $options += 'timing' }
+    if ($FlushMode) { $options += $FlushMode.ToLowerInvariant() }
     & "$kit\Trial.exe" $mode $window.Id $birth @options
     $code = $LASTEXITCODE
     if ($code) { throw "Comparison failed ($code)" }

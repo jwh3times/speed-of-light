@@ -1,0 +1,27 @@
+--- a/PresentMon/CsvOutput.cpp
++++ b/PresentMon/CsvOutput.cpp
+@@ -522,0 +523,1 @@
++    fwprintf(fp, L",Sol224BeginQpc,Sol224EndQpc");
+@@ -666,0 +668,1 @@
++    fwprintf(fp, L",Sol224BeginQpc,Sol224EndQpc");
+@@ -681,0 +684,2 @@
++    LARGE_INTEGER sol224Begin{};
++    QueryPerformanceCounter(&sol224Begin);
+@@ -888,0 +893,3 @@
++    LARGE_INTEGER sol224End{};
++    QueryPerformanceCounter(&sol224End);
++    fwprintf(fp, L",%lld,%lld", sol224Begin.QuadPart, sol224End.QuadPart);
+@@ -903,0 +911,2 @@
++    LARGE_INTEGER sol224Begin{};
++    QueryPerformanceCounter(&sol224Begin);
+@@ -1113,0 +1123,3 @@
++    LARGE_INTEGER sol224End{};
++    QueryPerformanceCounter(&sol224End);
++    fwprintf(fp, L",%lld,%lld", sol224Begin.QuadPart, sol224End.QuadPart);
+@@ -1128,0 +1141,2 @@
++    LARGE_INTEGER sol224Begin{};
++    QueryPerformanceCounter(&sol224Begin);
+@@ -1345,0 +1360,3 @@
++    LARGE_INTEGER sol224End{};
++    QueryPerformanceCounter(&sol224End);
++    fwprintf(fp, L",%lld,%lld", sol224Begin.QuadPart, sol224End.QuadPart);

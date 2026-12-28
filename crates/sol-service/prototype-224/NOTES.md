@@ -59,6 +59,9 @@ the 95th percentile rose by about 2 ms.
 The [live comparison](#live-dispatch-deadlines) found shorter median gaps
 with fixed checks, but the replay missed bursts of late rows. Four fixed
 clock attempts hit the 64-row limit. Keep the schedule decision open.
+In the [reader timing trial](#reader-timing-and-continuous-flushing),
+continuing to flush during slow replies reduced routine delays. A
+1,419 ms stall still occurred before CSV formatting.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1922,7 +1925,109 @@ pwsh -NoProfile -File .\compare-schedules.ps1
 pwsh -NoProfile -File .\desktop-reconnect.ps1 -Schedule fixed200
 ```
 
-Keep #224 open and #225 blocked. Next timestamp rows in the reader
-before output and again on receipt. Compare continuous trace flushing
-with the current wait for confirmation, retaining the same queue limit,
-one outstanding write and the existing withdrawal checks.
+The [reader timing trial](#reader-timing-and-continuous-flushing) below
+measured when each row reached the writer and the controller.
+
+## Reader timing and continuous flushing
+
+**Continuing to flush during a slow reply reduced routine delays before
+CSV formatting. It did not prevent a long stall.** One attempt went
+1,419 ms between rows even though the controller kept polling. Keep
+#224 open and #225 blocked. The evidence does not justify choosing a
+production schedule.
+
+[Explore the measurements and download both CSVs](reader-timing.html)
+by opening the file locally. The report separates the incomplete run
+from the completed comparisons. All trials used the standalone Direct3D
+window and the non-admin Windows desktop kit in one session. No installed
+service or GPU tuning was involved.
+
+### What the clocks measure
+
+[The desktop reader patch](row-clock.patch) samples the performance
+counter on entry to the v2 CSV row writer and again before adding the
+two timestamps and newline. The controller samples it after reading the
+complete line. All three use the same counter frequency. The last
+interval includes writing the remaining fields, flushing stdout, the pipe,
+scheduling and reading the line. The first interval starts at display
+end and includes all processing up to the writer call.
+
+In both modes the controller checks ownership and the competing capture
+before flushing its trace. In **pause** mode the controller waits for a
+reply after sending the batch. In **continue** mode it repeats the checks
+and trace flush with a nominal 10 ms delay while the same read is pending.
+The next batch still requires a matching reply and a fresh liveness check.
+The two-second reply timeout and 64-row bound are unchanged.
+
+### Completed comparisons
+
+Values give **pause / continue** in milliseconds. Row timings cover
+displayed rows before queue retirement. Gaps exclude startup and never
+cross streams. The last two columns use confirmed viewer receipts only.
+Each case contains two streams of eight deliveries. Percentiles use
+nearest rank. The windows had different frame arrivals and durations.
+
+| Dispatch rule | Added reply delay | Display end to writer p95 | Longest gap between writer starts | Longest gap between controller reads | Median viewer update gap | Display start to receipt p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 0 | 138 / 138 | 111 / 110 | 110 / 110 | 248 / 249 | 357 / 367 |
+| Fixed | 200 | 304 / 150 | 332 / 110 | 329 / 110 | 496 / 249 | 564 / 355 |
+| Fixed | 300 | 397 / 148 | 436 / 112 | 436 / 112 | 498 / 498 | 590 / 601 |
+| After reply | 0 | 150 / 137 | 111 / 111 | 111 / 111 | 264 / 264 | 385 / 368 |
+| After reply | 200 | 291 / 138 | 328 / 110 | 328 / 110 | 466 / 466 | 558 / 571 |
+| After reply | 300 | 389 / 156 | 435 / 222 | 435 / 222 | 574 / 562 | 667 / 671 |
+
+With fixed checks and 200 ms added, pausing left ten deadlines with
+fewer than three rows ready. Continuing to flush left none. With 300 ms
+added, both modes skipped 14 busy slots before the last confirmed
+deliveries. Earlier row availability could not shorten that wait. With
+normal replies, no additional flush fired in either schedule.
+
+Across the completed comparisons, formatting took at most 0.21 ms and
+handoff at most 2.89 ms. The 24 streams had 2,529 rows before retirement
+and 47 more while draining. Of those 2,529, the viewer confirmed 2,212,
+144 belonged to interrupted writes and 173 were cleared. No check
+overlapped an outstanding delivery. All final queues were empty. No
+overflow occurred in this series. The continued mode issued 1,055
+additional flushes. CPU cost was not measured.
+
+### Incomplete trial
+
+The first continuous run with the after-reply schedule and a 200 ms delay
+stopped during the second stream. It reached eight deliveries but did
+not confirm withdrawal while the reader was active. Both trace stops
+reported zero loss and confirmed absence. The launcher confirmed cleanup.
+The incomplete CSV preserves 129 initial and 127 fresh row observations.
+Its blank delivery fields indicate that this file contains row clocks only.
+
+On reconnect, rows 63 and 64 reached the controller 1,419.00 ms apart.
+Their writer calls began 1,418.95 ms apart. Row 64 waited 1,447.64 ms
+from display end until formatting began. On that stream the longest pause
+between polls was 16.20 ms. Verification took at most 0.68 ms and the
+flush call at most 0.68 ms. Formatting never exceeded 0.05 ms and handoff
+never exceeded 0.28 ms. The queue peaked at 46 rows. This locates the
+delay before CSV formatting. It does not isolate event delivery, frame
+completion or output thread scheduling, or establish the cause of the
+earlier overflows.
+
+### Reproduction
+
+Use the pinned desktop sources above. The builder applies the row clocks
+only to the disposable desktop reader. Run from this folder. Local
+transcripts stay under the worktree's `target/desktop224`.
+
+```powershell
+pwsh -NoProfile -File .\build-desktop-reader.ps1
+dotnet publish Trial.csproj -c Release -r win-x64 --self-contained true --no-restore -o ../../../target/desktop224/kit
+pwsh -NoProfile -File .\compare-flush.ps1
+pwsh -NoProfile -File .\compare-flush.ps1 -AfterAck -Reverse
+```
+
+The second command series stopped at the incomplete trial. We completed
+the last pair individually with `desktop-reconnect.ps1 -Schedule ack200`
+and `-FlushMode during` then `-FlushMode wait`. Independent checks found
+no trial processes, service or traces after the runs.
+
+Next measure when the reader dequeues present events and how long each
+output loop takes. The [pinned output thread](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/PresentMon/OutputThread.cpp#L588-L635)
+includes a 100 ms sleep. Measure time spent waiting for completed events
+separately from time between output iterations before changing that delay.
