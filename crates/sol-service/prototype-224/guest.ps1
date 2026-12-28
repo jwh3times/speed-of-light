@@ -1,4 +1,5 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
+param([ValidateSet('display','presents')][string]$Loss)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REF -ne 'refs/heads/prototype/224-presentmon') {
@@ -30,12 +31,19 @@ Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
 cl.exe /nologo /EHsc /MT /LD Warp.cpp d3d11.lib user32.lib /link /OUT:C:\Sol224Trial\Warp.dll
 if ($LASTEXITCODE) { throw 'WARP workload build failed' }
+if ($Loss) {
+    cl.exe /nologo /EHsc /MT /LD Group.cpp /link /OUT:C:\Sol224Trial\Group224.dll
+    if ($LASTEXITCODE) { throw 'Collector group build failed' }
+    $pipe = [Guid]::NewGuid().ToString('N')
+    Set-Content -LiteralPath "$root\disposable.txt" -Value "$pipe $Loss" -NoNewline -Encoding ascii
+}
 $file = "$root\PresentMon-2.6.1-x64.exe"
 Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $file
 if ((Get-FileHash $file).Hash -ne '809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A') {
     throw 'Collector digest mismatch'
 }
 $binary = "$root\Trial.exe guest-broker $pipe $sid $session"
+if ($Loss) { $binary += " $Loss" }
 sc.exe create $name type= own start= demand binPath= $binary obj= 'NT AUTHORITY\LocalService'
 if ($LASTEXITCODE) { throw 'Could not create temporary guest service' }
 try {
@@ -46,7 +54,8 @@ try {
     if ($config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.PathName -ne $binary) { throw 'Wrong service configuration' }
     sc.exe start $name
     if ($LASTEXITCODE) { throw 'Broker start failed' }
-    & "$root\Trial.exe" guest-launch $pipe
+    if ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
+    else { & "$root\Trial.exe" guest-launch $pipe }
     $clientCode = $LASTEXITCODE
     Write-Output "Client exit=$clientCode"
 } finally {
@@ -57,6 +66,9 @@ try {
     if ($LASTEXITCODE -or (Get-Service $name -ErrorAction SilentlyContinue)) { throw 'Service not removed' }
     Write-Output 'Temporary service removed'
     Get-Content "$root\client\client.txt","$root\evidence\service.txt" -ErrorAction Continue
+    if ($Loss) {
+        Get-Content "$root\evidence\$Loss.txt","$root\evidence\witness.txt" -ErrorAction Continue
+    }
     if (Get-Process -Name Trial,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
     $sessions = logman.exe query -ets
     if ($LASTEXITCODE) { $sessions | Select-Object -Last 3 }
@@ -64,6 +76,11 @@ try {
     if ($LASTEXITCODE -or ($sessions | Select-String 'SpeedOfLight.Prototype224')) { throw 'Check ETW cleanup' }
     Write-Output 'No collector, broker, client or trial traces remain'
 }
-if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'ETW trial complete')) {
+if ($Loss) {
+    if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\witness.txt" -Pattern 'Joint loss confirmed') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Broker lost, zero samples')) {
+        throw 'Joint loss was not established'
+    }
+} elseif ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'ETW trial complete')) {
     throw 'Restricted ETW trial inconclusive'
 }

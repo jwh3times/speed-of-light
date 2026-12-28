@@ -96,8 +96,10 @@ static partial class Trial
     static async Task Guardian(string name, string round, int target, int broker, long birth)
     {
         using var self = Process.GetCurrentProcess();
+        bool joint = round is "display" or "presents";
+        if (joint) DisposableOnly(name,round);
         Require(self.SessionId == 0 && Environment.ProcessPath == GuestDir + "Trial.exe" &&
-            Guid.TryParseExact(name,"N",out _) && round is "timer" or "guard", "Invalid helper context");
+            Guid.TryParseExact(name,"N",out _) && (joint || round is "timer" or "guard"), "Invalid helper context");
         Rights(self,true,"guardian");
         using var log = File.CreateText(GuestDir + @"evidence\" + round + ".txt");
         log.AutoFlush = true;
@@ -115,7 +117,8 @@ static partial class Trial
             string peer = Name + ".Peer." + name;
             using var data = new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
             using var diagnostics = new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
-            var cmd = new StringBuilder($"\"{ConsolePath}\" " + string.Join(" ",CaptureArgs(target,trace,5)));
+            var cmd = new StringBuilder($"\"{ConsolePath}\" " + string.Join(" ",CaptureArgs(target,trace,5,
+                presentsOnly: round == "presents")));
             Require(Live(parent), "Broker gone before launch");
             uint launch = LaunchGroup(cmd,data.ClientSafePipeHandle,diagnostics.ClientSafePipeHandle,
                 out var handle,out int group);
@@ -132,12 +135,20 @@ static partial class Trial
             int flushes = 0;
             uint loss = 0;
             var clock = Stopwatch.StartNew();
-            while (Live(parent) && !pm.HasExited && clock.ElapsedMilliseconds < 6500)
+            if (joint)
+                File.WriteAllText(Participants,$"{broker} {birth} {self.Id} {Birth(self)} {pm.Id} {Birth(pm)}");
+            while ((joint || Live(parent)) && !pm.HasExited && clock.ElapsedMilliseconds < 6500)
             {
+                if (joint && File.Exists(ExitMarker))
+                {
+                    Console.WriteLine($"Helper leaving without signalling or draining. Flushes={flushes}");
+                    Environment.Exit(HelperExit);
+                }
                 if (clock.ElapsedMilliseconds >= 50L * flushes && Query(trace,true).error == 0)
                     flushes++;
                 await Task.Delay(10);
             }
+            Require(!joint, "Missed joint exit");
             var cleanup = Stopwatch.StartNew();
             Require(GetExitCodeProcess(parent.DangerousGetHandle(),out int code) && code == SimulatedExit,
                 "Did not observe expected broker exit");

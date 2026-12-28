@@ -128,7 +128,7 @@ static partial class Trial
     [DllImport(@"C:\Sol224Trial\Warp.dll")]
     static extern int RenderTrial(out int presented, out int occluded);
 
-    static async Task GuestClient(string name)
+    static async Task GuestClient(string name, bool loss)
     {
         using var self = Process.GetCurrentProcess();
         Rights(self, false, "client");
@@ -148,6 +148,13 @@ static partial class Trial
             Require(result >= 0 && good > 0, "No WARP workload");
         });
         await writer.WriteLineAsync(self.Id.ToString());
+        if (loss)
+        {
+            Require(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) == null, "Unexpected data");
+            Console.WriteLine("Broker lost, zero samples");
+            await render;
+            return;
+        }
         while (await reader.ReadLineAsync() is string line)
         {
             Console.WriteLine(line);
@@ -156,7 +163,7 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0, bool failures = false, bool recovery = false) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0, bool failures = false, bool recovery = false, string guestMode = "guest") : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
@@ -184,7 +191,7 @@ static partial class Trial
                         Console.WriteLine("All verifier rounds finished");
                     }
                     else
-                        await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth, standalone).WaitAsync(TimeSpan.FromSeconds(45));
+                        await Observe(name, sid, session, hardware ? "hardware" : guestMode, game, birth, standalone).WaitAsync(TimeSpan.FromSeconds(45));
                 }
                 catch (Exception e) { Console.WriteLine(e); }
                 finally { Stop(); }
@@ -195,7 +202,7 @@ static partial class Trial
     static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0, bool standalone = false)
     {
         using var self = Process.GetCurrentProcess();
-        bool service = trial is "guest" or "hardware";
+        bool service = trial is "guest" or "hardware" or "display" or "presents";
         void Check(Process p, string role)
         {
             if (trial == "reference") Verify(p, Birth(p), role, true);
@@ -226,6 +233,11 @@ static partial class Trial
             // Self-only target. The fixture's launcher holds its process handle until it exits.
             using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
+            if (trial is "display" or "presents")
+            {
+                await JointLoss(self,name,trial,pid);
+                throw new IOException("Expected broker interruption");
+            }
             int baseline = await TrialPass(false, true);
             if (trial == "reference") Require(baseline > 0, "No positive PresentMon display control");
             else
@@ -316,10 +328,17 @@ static partial class Trial
 
     static int Guest(string[] args)
     {
-        if (args[0] == "guest-launch") return Filtered(args[1]);
+        if (args[0] == "guest-launch") return Filtered(args[1] + (args.Length == 3 && args[2] == "loss" ? " loss" : ""));
+        if (args[0] == "guest-witness")
+        {
+            Witness(args[1],args[2],int.Parse(args[3])).GetAwaiter().GetResult();
+            return 0;
+        }
         if (args[0] == "guest-broker")
         {
-            ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3])) { ServiceName = GuestService, AutoLog = false });
+            ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]),
+                guestMode: args.Length == 5 && args[4] is "display" or "presents" ? args[4] : "guest")
+                { ServiceName = GuestService, AutoLog = false });
             return 0;
         }
         Require(args[0] == "guest-client", "Unknown guest mode");
@@ -327,7 +346,7 @@ static partial class Trial
         log.AutoFlush = true;
         Console.SetOut(log);
         Console.SetError(log);
-        try { Scene(() => GuestClient(args[1])); }
+        try { Scene(() => GuestClient(args[1],args.Length == 3 && args[2] == "loss")); }
         catch (Exception e) { log.WriteLine(e); return 1; }
         return Environment.ExitCode;
     }
