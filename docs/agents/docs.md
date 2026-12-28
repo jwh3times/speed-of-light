@@ -73,6 +73,10 @@
   missing. Update when a backend starts or stops using a vendor API (`crates/sol-nvidia/`,
   `sol-amd/`, `sol-intel/`).
 - `docs/landscape.md`: competitors and the positioning this project takes. `owner-only`.
+- `docs/research/etw-session-lifetime.md` records the documented limits of session ownership and
+  crash recovery for #224. Recheck it when the Windows capture design or API contract changes.
+- `crates/sol-service/prototype-224/NOTES.md` records #224 experiments on the disposable branch.
+  Update it when a new trial changes the evidence or decision.
 - `GLOSSARY.md`: the project's domain language (service, startup takeover, firmware control,
   crash guard, …), one tight definition per term with the words to avoid. No implementation
   detail. Update when a design session settles a term (`domain-modeling` skill).

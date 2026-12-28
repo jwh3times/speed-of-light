@@ -34,6 +34,9 @@ It never replayed the old restart request.
 The [process comparison](#when-the-caller-or-owner-disappears) separated
 a missing caller from a missing owner. Only a helper that controlled the
 work from the start could recover while the child remained silent.
+The [Windows session lifetime review](../../../docs/research/etw-session-lifetime.md)
+explains which assumptions the ETW contract supports. A controller ID
+expires when its session stops. Never reuse it to identify a later capture.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1055,6 +1058,11 @@ session ends and another collector reuses the name?** In both
 [Windows Server 2025 guests](https://github.com/jwh3times/speed-of-light/actions/runs/52226531311),
 the read-only query returned the replacement's GUID. The original and the
 independent capture both had different GUIDs.
+
+The [SDK header](https://github.com/microsoft/win32metadata/blob/0a23c13af1db90043d98f5824f42802332ff113e/generation/WinSDK/RecompiledIdlHeaders/shared/evntrace.h#L295-L307)
+limits the controller ID to the lifetime of the original session. These
+observations used an expired value. They cannot predict what another
+Windows build will return or justify using an expired value in production.
 
 | Original mode | Helper confirmed absence | Witness observed replacement | Replacement rows | Independent rows |
 | --- | ---: | ---: | ---: | ---: |
