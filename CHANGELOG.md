@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.27] - 2026-12-28
+
+### Changed
+
+- Clarified when agents must ask before changing GPU settings or the Windows service. Codex allows an `ask` hook decision through without prompting.
+
 ## [0.24.26] - 2026-12-28
 
 ### Changed
