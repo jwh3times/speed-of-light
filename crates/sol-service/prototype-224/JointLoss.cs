@@ -4,6 +4,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
@@ -44,9 +45,12 @@ static partial class Trial
         throw new IOException("No coordinated exit");
     }
 
+    [DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
+
     static SafeProcessHandle ObserveInstance(string[] parts, int index)
     {
-        var p = OpenProcess(0x1000,false,int.Parse(parts[index])); // query only
+        var p = OpenProcess(0x101000,false,int.Parse(parts[index])); // synchronize and limited query only
         Require(!p.IsInvalid && GetProcessTimes(p,out long birth,out _,out _,out _) &&
             birth == long.Parse(parts[index+1]) && Live(p), "Missing original instance");
         return p;
@@ -82,15 +86,17 @@ static partial class Trial
                 "Expected two live traces");
             Console.WriteLine($"Both traces active. Primary mode={mode}. Releasing both owners.");
             File.WriteAllText(ExitMarker,"exit");
-            while ((Live(broker) || Live(helper)) && clock.ElapsedMilliseconds < 7500)
-                await Task.Delay(5);
+            // Exit codes can be visible before both final timestamps are available.
+            Require(WaitForSingleObject(broker,2000) == 0 && WaitForSingleObject(helper,2000) == 0,
+                "Missing signalled process handles");
             var observed = Stopwatch.StartNew();
             Require(GetExitCodeProcess(broker.DangerousGetHandle(),out int b) && b == SimulatedExit &&
                 GetExitCodeProcess(helper.DangerousGetHandle(),out int h) && h == HelperExit,
                 "Did not observe both exits");
-            Require(GetProcessTimes(broker,out _,out long t1,out _,out _),"Missing broker exit time");
-            Require(GetProcessTimes(helper,out _,out long t2,out _,out _),"Missing exit times");
+            Require(GetProcessTimes(broker,out long b1,out long t1,out _,out _) && t1 > b1,"Invalid broker exit time");
+            Require(GetProcessTimes(helper,out long b2,out long t2,out _,out _) && t2 > b2,"Invalid helper exit time");
             Console.WriteLine($"Exit separation={Math.Abs(t1-t2)/10000.0:F2} ms");
+            Require(Math.Abs(t1-t2) <= 1000000, "Exits more than 100 ms apart");
             Console.WriteLine($"After both exits: primary live={Live(collector)} trace={Query(trace).error} peer={Query(competing).error}");
             long gone = -1, absent = -1;
             int checks = 0;
@@ -98,7 +104,7 @@ static partial class Trial
             {
                 Require(!peer.HasExited && Query(competing).error == 0,"Peer interrupted");
                 checks++;
-                if (gone < 0 && !Live(collector)) gone = observed.ElapsedMilliseconds;
+                if (gone < 0 && WaitForSingleObject(collector,0) == 0) gone = observed.ElapsedMilliseconds;
                 uint status = Query(trace).error;
                 Require(status == 0 || status == 4201,"Trace status unknown");
                 if (absent < 0 && status == 4201) absent = observed.ElapsedMilliseconds;
@@ -117,7 +123,7 @@ static partial class Trial
                 !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
                 clock.ElapsedMilliseconds >= 11500 && peer.ExitCode == 0 && Query(competing).error == 4201,
                 "Independent peer did not finish normally");
-            Require(gone >= 0 && absent >= 0 && Query(trace).error == 4201, "Unrecovered trace or collector. Discard VM.");
+            Require(gone >= 0 && absent >= 0 && code == 0 && Query(trace).error == 4201, "Unrecovered trace or collector. Discard VM.");
             Console.WriteLine("Joint loss confirmed");
         }
         catch (Exception e)
