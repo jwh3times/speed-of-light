@@ -18,8 +18,16 @@ foreach ($unit in @($project.Project.ItemGroup.ClCompile)) {
         [void]$unit.ParentNode.RemoveChild($unit)
     }
 }
+$includes = "$env:GITHUB_WORKSPACE\cereal224\include;$env:GITHUB_WORKSPACE\headers224;$upstream"
+foreach ($group in $project.Project.ItemDefinitionGroup) {
+    if ($group.ClCompile.AdditionalIncludeDirectories) {
+        $group.ClCompile.AdditionalIncludeDirectories = $includes + ';' + $group.ClCompile.AdditionalIncludeDirectories
+    }
+}
 $project.Save($common)
-$env:INCLUDE = "$env:GITHUB_WORKSPACE\cereal224\include;$env:GITHUB_WORKSPACE\headers224;$upstream;$env:INCLUDE"
+$env:INCLUDE = "$includes;$env:INCLUDE"
+# MSBuild reconstructs INCLUDE for each project. Supply paths directly to cl as well.
+$env:CL = "/I$env:GITHUB_WORKSPACE\cereal224\include /I$env:GITHUB_WORKSPACE\headers224 /I$upstream /MP4"
 msbuild.exe "$upstream\PresentMon\ConsoleApplication.sln" /nologo /m:2 /v:minimal /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$build\"
 if ($LASTEXITCODE) { throw 'Console reader build failed' }
 $reader = @(Get-ChildItem -LiteralPath $build -File -Filter 'PresentMon*.exe')
