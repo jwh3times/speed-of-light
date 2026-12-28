@@ -17,7 +17,7 @@ static partial class Trial
 
     // Keep draining after the three live samples. Never send rows received after disconnect.
     static async Task<string> DesktopRows(StreamReader csv, int target, double start,
-        TaskCompletionSource<string> samples)
+        TaskCompletionSource<string> samples, StreamQueue? stream = null)
     {
         try
         {
@@ -40,6 +40,7 @@ static partial class Trial
                 if (row[duration] == "NA") { missing++; continue; }
                 double ms = double.Parse(row[duration]), tick = double.Parse(row[time]);
                 Require(double.IsFinite(ms) && ms > 0 && double.IsFinite(tick) && tick >= start,"Invalid or stale row");
+                stream?.Add(row[time],row[duration]);
                 if (displayed < batch.Length) batch[displayed] = row[duration];
                 if (++displayed == batch.Length) samples.TrySetResult(string.Join(" ",batch));
             }
@@ -50,7 +51,7 @@ static partial class Trial
         catch (Exception e) { samples.TrySetException(e); throw; }
     }
 
-    static async Task DesktopView(string name,int broker,int target,long birth)
+    static async Task DesktopView(string name,int broker,int target,long birth,bool streaming = false)
     {
         using var self = Process.GetCurrentProcess();
         using var who = WindowsIdentity.GetCurrent();
@@ -95,7 +96,13 @@ static partial class Trial
                 await Task.Delay(500);
             }
             Require(Live(game),"Target exited");
+            double selected = Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
             await pipe.WriteAsync(Encoding.UTF8.GetBytes($"{target}\n"));
+            if (streaming)
+            {
+                await ReceiveStream(pipe,input,first,target,game,selected);
+                continue;
+            }
             var batch = (await NextLine(input,8)).Split(' ');
             Require(Live(game) && batch.Length == 4 && batch[0] == (first ? "first" : "fresh") &&
                 batch.Skip(1).All(x=>double.TryParse(x,out double ms) && double.IsFinite(ms) && ms > 0),
@@ -107,13 +114,13 @@ static partial class Trial
         var result = NextLine(complete,18);
         while (!result.IsCompleted)
         {
-            Require(Live(game),"Renderer exited while waiting for the peer");
+            Require(Live(game) != streaming,"Unexpected renderer state while waiting for the peer");
             await Task.Delay(100);
         }
-        Require(await result == "finished" && Live(game),"Trial did not finish");
+        Require(await result == "finished" && Live(game) != streaming,"Trial did not finish");
     }
 
-    static async Task DesktopController(string name, string sid, int session, int target, long birth, bool service, int expected = 0)
+    static async Task DesktopController(string name, string sid, int session, int target, long birth, bool service, int expected = 0, bool streaming = false)
     {
         using var self = Process.GetCurrentProcess();
         Require(Guid.TryParseExact(name,"N",out _) && session > 0 && target > 0 && birth > 0 &&
@@ -127,13 +134,12 @@ static partial class Trial
             acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-19"),PipeAccessRights.FullControl,
                 System.Security.AccessControl.AccessControlType.Allow));
         using var game = service ? null : CheckGame(target,birth,sid,session,true);
-        var run = ViewerTrial(name,"viewer-display",session,acl,target,birth,service,expected);
+        var run = ViewerTrial(name,"viewer-display",session,acl,target,birth,service,expected,streaming);
         if (!service && !run.IsCompleted)
         {
-            int exit = await Task.Run(()=>Filtered($"{name} {self.Id} {target} {birth}","display-read"));
-            Require(exit == 0 || run.IsCompleted,"Viewer failed");
+            int exit = await Task.Run(()=>Filtered($"{name} {self.Id} {target} {birth}",streaming ? "display-stream-read" : "display-read"));
             await run;
-            Require(exit == 0 && game != null && Live(game),"Desktop comparison failed");
+            Require(exit == 0 && game != null && Live(game) != streaming,"Desktop comparison failed");
         }
         else await run;
     }

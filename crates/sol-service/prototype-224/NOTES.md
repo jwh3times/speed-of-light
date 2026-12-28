@@ -45,6 +45,9 @@ cleanup and a fresh start in both Windows guests. The independent capture
 kept receiving events. In the [Windows 11 comparison](#windows-11-live-reconnect)
 the viewer acknowledged three live displayed intervals before disconnect
 and three after reconnect under the same restricted LocalService controller.
+In the [continuous delivery trial](#continuous-delivery-and-withdrawal),
+LocalService cleared every queued interval at the two tested interruptions.
+The longest gap between batch acknowledgements was 562 ms.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1548,3 +1551,97 @@ independent game selection, verifier trust, controller loss and sustained
 streaming open. Keep #224 open and #225 blocked. Next, use the same fixture
 to check that a live stream withholds samples when the target exits or
 the viewer disconnects, including rows already waiting for delivery.
+
+## Continuous delivery and withdrawal
+
+**The restricted controller stopped releasing queued intervals at both
+tested interruptions.** The viewer acknowledged 159 displayed intervals
+in 16 batches across the two LocalService streams. The controller discarded
+21 intervals already waiting and one more that arrived during shutdown.
+[Replay all four streams and inspect the timing gaps](stream-prototype.html).
+
+We used the same Windows 11 desktop, RTX 3080 Ti, standalone Direct3D
+window and pinned reader as the [live reconnect trial](#windows-11-live-reconnect).
+Each controller first observed the viewer closing its subscription while
+the renderer stayed alive. The same viewer reconnected on a new pipe
+and requested the same renderer. In that second stream, the viewer
+confirmed the test window had exited and kept its subscription open
+to check for late data.
+
+| Controller and interruption | Displayed rows | Viewer acknowledged | Cleared from queue | Discarded during drain | Detection to absence | Longest batch gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| LocalService, disconnect | 105 | 93 | 12 | 0 | 2.34 ms | 562 ms |
+| LocalService, target exit | 76 | 66 | 9 | 1 | 2.66 ms | 328 ms |
+| Filtered desktop, disconnect | 68 | 63 | 5 | 0 | 2.34 ms | 266 ms |
+| Filtered desktop, target exit | 81 | 70 | 9 | 2 | 2.43 ms | 545 ms |
+
+In each row, the three counts after displayed rows sum to the reader
+total. No interval remained queued. No reader reported an undisplayed
+row or ETW loss. Both controllers, their readers and the stock peer had
+only SeChangeNotifyPrivilege. Only the desktop control used existing
+Performance Log Users membership. The viewer had neither administrator
+nor tracing rights. Its direct trace attempt returned access denied.
+
+### What the interruption checks establish
+
+The [queue](Streaming.cs) held up to 64 displayed intervals per
+subscription. The [controller](Viewer.cs) asked the viewer to check the
+target before releasing a batch. The viewer checked its open process
+handle and acknowledged each positive duration and strictly increasing
+CPU timestamp after selection. The controller compared the receipt's
+batch number and interval count with the batch it sent.
+
+On the ninth check, at least three more intervals were waiting. In the
+first stream the viewer closed the data pipe. In the second it requested
+normal closure of the verified test window, waited for process exit and
+reported it. The controller retired the queue on EOF or the exit report
+and discarded later arrivals. A delayed positive reply exercised in memory
+could not reopen it. On target exit the viewer read completion followed
+by EOF without another batch. After disconnect the controller's accounting
+and the new stream's timestamp check supplied the evidence.
+
+These interruptions happened **before** the next grant. They leave open
+the race between a positive reply and a write already in progress. The
+cleanup clock starts at observed EOF or the exit report and ends at the
+first absence check. It excludes detection delay and reader shutdown.
+
+The independent 14-second capture reported 111, 20 and 79 presents before
+disconnect, between captures and during the fresh capture for LocalService.
+The desktop counts were 77, 19 and 84. The longest gaps were 32.39 and
+33.40 ms respectively. The renderer had exited by the final stop, so
+both peers recorded zero subsequent presents and finished normally.
+Across the entire workload LocalService's renderer recorded 441 successful
+presents, 50 occlusions and 409 display advances. The desktop control
+recorded 227, zero and 207 respectively. Both recorded one statistics reset.
+
+### Timing and next decision
+
+The eight LocalService receipts arrived at 252, 513, 777, 1,214, 1,776,
+2,324, 2,590 and 3,076 ms. After reconnect they arrived at 341, 591, 842,
+1,107, 1,435, 1,701, 1,952 and 2,202 ms. Each clock starts in the reader
+monitoring loop. The prototype waits at least 250 ms after a receipt, then
+needs three waiting intervals and a new positive check. **It did not
+maintain a steady 250 ms cadence.** Receipt gaps alone cannot establish
+per-frame latency or identify where the wait occurred.
+
+Keep #224 open and #225 blocked. Measure the time from each displayed
+frame to reader arrival, dispatch and viewer receipt before choosing an
+update policy. Separately check withdrawal during a write in flight.
+
+### Reproduction
+
+Follow the [Windows 11 build and startup steps](#repeat-the-comparison).
+For the stream trial the viewer checks the standalone executable's SHA-256
+and window title before requesting a normal close. If rebuilding the fixture,
+verify the new build and update the fixture digest in `Streaming.cs` before
+publishing the trial. The checked build used
+`8FD216F9BBF2BB3D8CFC0B358D8F87B166D1387C92299961ED7376366C080654`.
+
+For the filtered desktop run use `pwsh -NoProfile -File .\desktop-reconnect.ps1 -Stream`.
+For the separate one-time administrator setup use `display-stream-watch`,
+`display-stream-read` and `display-stream-service` in place of
+`display-watch`, `display-read` and `display-reconnect-service` with the
+same arguments. The launcher also confirmed the renderer had exited
+before teardown. Independent checks found no remaining trial processes,
+traces, service, registration or staging folder. The one-use setup scripts
+were discarded. No GPU settings or account memberships changed.

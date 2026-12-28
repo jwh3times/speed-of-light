@@ -1,4 +1,5 @@
 # Throwaway #224. Start only the standalone window we built. No GPU control API.
+param([switch]$Stream)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath("$PSScriptRoot\..\..\..\target")
 $kit = Join-Path $root 'desktop224\kit'
@@ -16,9 +17,11 @@ try {
     $birth = $window.StartTime.ToUniversalTime().ToFileTimeUtc()
     Start-Sleep -Milliseconds 1200
     if ($window.HasExited) { throw 'The standalone window did not start' }
-    & "$kit\Trial.exe" display-reconnect $window.Id $birth
+    $mode = if ($Stream) { 'display-stream' } else { 'display-reconnect' }
+    & "$kit\Trial.exe" $mode $window.Id $birth
     $code = $LASTEXITCODE
     if ($code) { throw "Comparison failed ($code)" }
+    if ($Stream -and !$window.HasExited) { throw 'Expected the test window to exit during capture' }
 } finally {
     if (!$window.HasExited) { [void]$window.CloseMainWindow() }
     if (!$window.WaitForExit(102000)) { throw 'Standalone workload timeout' }

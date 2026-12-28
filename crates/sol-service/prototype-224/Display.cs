@@ -77,23 +77,33 @@ static partial class Trial
     {
         switch (args[0])
         {
+            case "display-stream-service":
             case "display-reconnect-service":
                 System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1],args[2],int.Parse(args[3]),
-                    game:int.Parse(args[4]),birth:long.Parse(args[5]),verifier:int.Parse(args[6]),guestMode:"desktop-reconnect")
+                    game:int.Parse(args[4]),birth:long.Parse(args[5]),verifier:int.Parse(args[6]),
+                    guestMode:args[0] == "display-stream-service" ? "desktop-stream" : "desktop-reconnect")
                     { ServiceName = GuestService, AutoLog = false });
                 return 0;
+            case "display-stream":
             case "display-reconnect":
-                return Filtered($"{Guid.NewGuid():N} {int.Parse(args[1])} {long.Parse(args[2])}","display-restricted",true);
+                return Filtered($"{Guid.NewGuid():N} {int.Parse(args[1])} {long.Parse(args[2])}",
+                    args[0] == "display-stream" ? "display-stream-restricted" : "display-restricted",true);
+            case "display-stream-restricted":
             case "display-restricted":
                 using (var identity = WindowsIdentity.GetCurrent())
                 using (var process = Process.GetCurrentProcess())
-                    DesktopController(args[1],identity.User!.Value,process.SessionId,int.Parse(args[2]),long.Parse(args[3]),false).GetAwaiter().GetResult();
+                    DesktopController(args[1],identity.User!.Value,process.SessionId,int.Parse(args[2]),long.Parse(args[3]),false,
+                        streaming:args[0] == "display-stream-restricted").GetAwaiter().GetResult();
                 return 0;
+            case "display-stream-watch":
             case "display-watch":
                 Require(Guid.TryParseExact(args[1],"N",out _),"Expected comparison pipe");
-                return Filtered($"{args[1]} {int.Parse(args[2])} {int.Parse(args[3])} {long.Parse(args[4])}","display-read");
+                return Filtered($"{args[1]} {int.Parse(args[2])} {int.Parse(args[3])} {long.Parse(args[4])}",
+                    args[0] == "display-stream-watch" ? "display-stream-read" : "display-read");
+            case "display-stream-read":
             case "display-read":
-                DesktopView(args[1],int.Parse(args[2]),int.Parse(args[3]),long.Parse(args[4])).GetAwaiter().GetResult();
+                DesktopView(args[1],int.Parse(args[2]),int.Parse(args[3]),long.Parse(args[4]),
+                    args[0] == "display-stream-read").GetAwaiter().GetResult();
                 return 0;
             case "display-occupied":
                 OccupiedRecovery(int.Parse(args[1]),long.Parse(args[2])).GetAwaiter().GetResult();

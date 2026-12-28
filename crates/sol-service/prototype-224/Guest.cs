@@ -197,8 +197,8 @@ static partial class Trial
                 Console.SetError(log);
                 try
                 {
-                    if (guestMode == "desktop-reconnect")
-                        await DesktopController(name,sid,session,game,birth,true,verifier);
+                    if (guestMode is "desktop-reconnect" or "desktop-stream")
+                        await DesktopController(name,sid,session,game,birth,true,verifier,guestMode == "desktop-stream");
                     else if (recovery)
                     {
                         Require(verifier > 0 && args.Length == 1 && args[0] is "timer" or "guard" or "control",

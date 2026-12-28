@@ -70,7 +70,7 @@ static partial class Trial
     }
 
     static async Task ViewerTrial(string name, string mode, int session, PipeSecurity acl,
-        int window = 0, long birth = 0, bool service = true, int expected = 0)
+        int window = 0, long birth = 0, bool service = true, int expected = 0, bool streaming = false)
     {
         bool desktop = window > 0;
         if (!desktop) DisposableOnly(name,mode);
@@ -126,7 +126,7 @@ static partial class Trial
         {
             CheckPeer();
             CheckRestart(name,initial ? "first" : "fresh");
-            var args = CaptureArgs(target,trace,desktop ? (initial ? 6 : 4) : (initial ? 4 : 2),presentsOnly:!display);
+            var args = CaptureArgs(target,trace,streaming ? 6 : desktop ? (initial ? 6 : 4) : (initial ? 4 : 2),presentsOnly:!display);
             var p = Properties();
             Guid id = Guid.NewGuid();
             id.ToByteArray().CopyTo(p,24);
@@ -149,6 +149,7 @@ static partial class Trial
                 loss |= BitConverter.ToUInt32(state,88) | BitConverter.ToUInt32(state,96) | BitConverter.ToUInt32(state,100);
             }
             Process? child = null;
+            var stream = streaming ? new StreamQueue() : null;
             Task<string>? rows = null, errors = null;
             try
             {
@@ -159,7 +160,7 @@ static partial class Trial
                 Require(enabled == 0,"Providers failed");
                 child = Start(folder+"Reader224.exe",true,args);
                 var samples = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                rows = desktop ? DesktopRows(child.StandardOutput,target,started,samples) : child.StandardOutput.ReadToEndAsync();
+                rows = desktop ? DesktopRows(child.StandardOutput,target,started,samples,stream) : child.StandardOutput.ReadToEndAsync();
                 var marker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 async Task<string> Drain()
                 {
@@ -180,6 +181,14 @@ static partial class Trial
                     Verify();
                     CheckPeer();
                     Require(ControlTraceW(control,null!,Properties(),3) == 0,"Flush failed");
+                    if (stream != null)
+                    {
+                        if (rows.IsFaulted) await rows;
+                        if (marker.Task.IsCompleted && stream.Ready(active.ElapsedMilliseconds) &&
+                            !await stream.Dispatch(channel,commands,active)) break;
+                        await Task.Delay(10);
+                        continue;
+                    }
                     if (!delivered && samples.Task.IsCompleted && marker.Task.IsCompleted)
                     {
                         string batch = await samples.Task;
@@ -192,9 +201,14 @@ static partial class Trial
                     await Task.Delay(50);
                 }
                 Require(marker.Task.IsCompleted,"No selected DXGI event");
-                if (!delivered && rows.IsCompleted) await rows;
-                Require(delivered,"Missing live displayed intervals");
-                if (initial)
+                if (stream == null && !delivered && rows.IsCompleted) await rows;
+                Require(delivered || stream != null,"Missing live displayed intervals");
+                if (stream != null)
+                {
+                    Require(stream.Cut > 0 && !child.HasExited,"Expected withdrawal while reader active");
+                    if (initial) disconnected = stream.Cut;
+                }
+                else if (initial)
                 {
                     await first.WriteAsync("active\n"u8.ToArray());
                     Require(await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2)) == null &&
@@ -211,6 +225,8 @@ static partial class Trial
                 loss |= BitConverter.ToUInt32(final,88) | BitConverter.ToUInt32(final,96) | BitConverter.ToUInt32(final,100);
                 uint after = Query(trace).error;
                 if (!initial) finished = Now();
+                if (stream != null && !initial && stream.Cut > 0)
+                    Console.WriteLine($"Exit notification to absence check={finished-stream.Cut:F2} ms");
                 Console.WriteLine($"initial={initial} handle stop={stop} after={after} loss={loss}");
                 if (initial && disconnected > 0) Console.WriteLine($"Viewer EOF to absence check={Now()-disconnected:F2} ms");
                 Require(stop == 0 && after == 4201 && loss == 0,"Unconfirmed cleanup or loss. No retry.");
@@ -221,6 +237,7 @@ static partial class Trial
                 var warnings = await errors;
                 var lines = (await rows).Split('\n',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 int pid = Array.IndexOf(lines.FirstOrDefault()?.Split(',') ?? [],"ProcessID");
+                stream?.Report();
                 Console.WriteLine($"initial={initial} reader rows={Math.Max(0,lines.Length-1)} DXGI confirmed, reader exit={child.ExitCode}");
                 Require(!warnings.Contains("lost",StringComparison.OrdinalIgnoreCase) &&
                     !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
@@ -257,7 +274,7 @@ static partial class Trial
         int before = times.Count(t=>t < disconnected), between = times.Count(t=>t >= disconnected && t < restarted);
         int during = times.Count(t=>t >= restarted && t < finished), after = times.Count(t=>t >= finished);
         Console.WriteLine($"Peer rows={times.Length} before={before} between={between} during={during} after={after} max gap={times.Zip(times.Skip(1),(a,b)=>b-a).Max():F2} ms");
-        Require(before > 0 && between > 0 && during > 0 && after > 0,"Peer coverage incomplete");
+        Require(before > 0 && between > 0 && during > 0 && (streaming || after > 0),"Peer coverage incomplete");
         if (desktop) await registration.WriteAsync("finished\n"u8.ToArray());
         Console.WriteLine("Viewer trial complete, independent capture unchanged");
     }

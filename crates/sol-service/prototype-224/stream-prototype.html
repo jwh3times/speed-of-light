@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stream interruptions • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+#state{grid-template-columns:repeat(3,1fr)}#steps{gap:4px}#steps button{margin-bottom:6px}
+@media(max-width:620px){#state{grid-template-columns:repeat(2,1fr)}section{padding:15px}}
+#bars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+#bars button{display:flex;flex-direction:column;align-items:center;justify-content:end;gap:4px;padding:4px;margin:0;font-size:13px;font-variant-numeric:tabular-nums}
+.plot{height:120px;display:flex;align-items:end;width:100%;justify-content:center;background:linear-gradient(to top,transparent 49px,#758984 49px,#758984 50px,transparent 50px)}
+.plot i{width:45%;background:#007368}
+#bars button[aria-pressed=true] i{background:#f7f9f7}
+#bars button[aria-pressed=true] .plot{background:linear-gradient(to top,transparent 49px,#d9efed 49px,#d9efed 50px,transparent 50px)}
+@media(max-width:500px){#bars button{font-size:11px}#bars{gap:2px}}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>What happened to the queued frames?</h1>
+<p>Replay four streams from the Windows 11 Direct3D trial. Each viewer acknowledged eight batches. At the next delivery check, the viewer disconnected or the test window closed. All data on this page comes from recorded observations.</p>
+<nav id="tabs" aria-label="Stream"></nav>
+<section aria-label="Delivery" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Time between acknowledgements</h2>
+<p>Choose a bar to inspect that batch. The line marks 250 ms. Each gap includes the wait for the next batch and its receipt.</p>
+<div id="bars" aria-label="Acknowledgement gaps in milliseconds"></div>
+<h2>Jump to a stage</h2>
+<div id="actions"></div>
+<h2>Walk through the interruption</h2>
+<section><p id="guide"></p><div id="steps"></div></section>
+<p><small>LocalService ran in session 0. The desktop comparison used existing tracing rights in session 1. No service or hardware access is needed to view this replay.</small></p>
+</main>
+<script>
+const trials=[{"name":"LocalService · Disconnect","batch":[[4,252],[7,513],[6,777],[18,1214],[16,1776],[17,2324],[8,2590],[17,3076]],"read":105,"received":93,"discarded":12,"late":0,"cut":"2.34"},{"name":"LocalService · Target exit","batch":[[5,341],[9,591],[3,842],[9,1107],[15,1435],[5,1701],[10,1952],[10,2202]],"read":76,"received":66,"discarded":9,"late":1,"cut":"2.66"},{"name":"Desktop · Disconnect","batch":[[4,248],[7,509],[10,775],[7,1038],[7,1302],[11,1565],[7,1816],[10,2080]],"read":68,"received":63,"discarded":5,"late":0,"cut":"2.34"},{"name":"Desktop · Target exit","batch":[[4,231],[7,496],[7,777],[18,1322],[9,1572],[6,1837],[12,2102],[7,2352]],"read":81,"received":70,"discarded":9,"late":2,"cut":"2.43"}];
+const initial=()=>({position:1});
+function step(before,action){
+ const position=Number(action);
+ return Number.isInteger(position)&&position>=1&&position<=10?{position}:before;
+}
+function observation(t,position){
+ const n=Math.min(position,8),sent=t.batch.slice(0,n).reduce((sum,[count])=>sum+count,0);
+ const [count,time]=t.batch[n-1];
+ const phase=position===10?"Reader finished":position===9?"Delivery stopped":"Batch "+n+" of 8";
+ const discarded=position<9?0:t.discarded+(position===10?t.late:0);
+ let note="The viewer acknowledged "+count+" intervals at "+time+" ms on the reader clock.";
+ if(n>1)note+=" The gap since the previous receipt was "+(time-t.batch[n-2][1])+" ms.";
+ if(position===9)note="The controller detected "+(t.name.endsWith("exit")?"the viewer’s report of target exit":"a closed viewer pipe")+". It cleared "+t.discarded+" waiting intervals and confirmed the trace was absent "+t.cut+" ms after detection.";
+ if(position===10)note="The reader supplied "+t.late+" more intervals while draining. The viewer received no further batch. All "+t.read+" displayed intervals are accounted for.";
+ return {phase,discarded,sent,note};
+}
+</script>
+<script>
+const actions={1:"First batch",8:"Last batch",9:"Stop delivery",10:"Finish draining"};
+const cases=trials.map(t=>[t.name,"Compare the acknowledged count before and after the interruption. The discarded count includes any intervals that arrived during shutdown.",Object.keys(actions)]);
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const t=trials[tab],o=observation(t,s.position);
+ const fields={"Stage":o.phase,"Viewer acknowledged":o.sent,"Discarded":o.discarded};
+ el("bars").replaceChildren(...t.batch.slice(1).map(([,time],i)=>{
+   const gap=time-t.batch[i][1],b=button(String(gap),()=>run(i+2,false));
+   const plot=document.createElement("span"),bar=document.createElement("i"),label=document.createElement("span");
+   plot.className="plot";bar.setAttribute("style","height:"+gap/5+"px");plot.append(bar);
+   label.textContent=(i+1)+"→"+(i+2);b.append(plot,label);
+   b.setAttribute("aria-label","Batch "+(i+2)+", "+gap+" ms after prior acknowledgement");
+   b.setAttribute("aria-pressed",String(s.position===i+2));return b;
+ }));
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=o.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>
