@@ -31,6 +31,9 @@ mixed rounds. A missed deadline blocked further work.
 The [recovery simulation](#recovery-after-a-timeout) waited for the
 outstanding operation to finish and required a fresh observation.
 It never replayed the old restart request.
+The [process comparison](#when-the-caller-or-owner-disappears) separated
+a missing caller from a missing owner. Only a helper that controlled the
+work from the start could recover while the child remained silent.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1212,6 +1215,80 @@ out resuming it under that identity.
 The observer supplies **simulated** proof. A check ID correlates a reply
 with a request. It cannot prove that a real evidence source is trustworthy.
 These runs never start a Windows service, trace or GPU operation. An
-operation that never returns a result leaves the owner blocked. Loss of
-the owner process and changes outside its control remain unresolved.
+operation that never returns a result leaves the owner blocked. The next
+experiment changes which process holds the operation record.
 Keep #224 open and #225 blocked.
+
+## When the caller or owner disappears
+
+**Can the helper allow another capture without a completion report from
+the child?** Yes when it can account for all earlier work independently
+and establish that the old requester cannot start more work. Silence or
+exit alone was insufficient. Even after those checks, a new capture
+requires a fresh request and an exclusive start.
+
+Open the [walkthrough](survivor-prototype.html) or run the following
+command from this directory with the Windows .NET 10 SDK.
+
+```powershell
+dotnet run --project Trial.csproj -c Release -r win-x64 -- survivor
+```
+
+[Survivor.cs](Survivor.cs) launches four short-lived console children,
+one per role and interruption. Each child either exits normally without a
+completion report or waits on redirected input. All four exit normally
+by the end. Process lifetimes and messages are real. Captures, pending
+operations, proof of ownership and exclusive starts are simulated. No
+Windows service, ETW session, collector or GPU access is involved.
+
+### The helper owns capture
+
+The child submits requests and the helper retains the actual in-memory
+operation. The helper retires the old request ID when the wait ends.
+It refuses to check the capture while the operation is unfinished.
+It then checks for absence or compares the live capture with the exact
+object it retained. A different object with the same ID fails this check.
+
+Each row covers both interruptions during cleanup and during start.
+
+| Evidence | Final outcome | Cases |
+| --- | --- | ---: |
+| Earlier work unfinished | Blocked before observation | 4 |
+| Confirmed absence, still free at start | Opened once on a fresh request | 4 |
+| Exact capture retained | Continued without another start | 4 |
+| Lost ownership record, foreign capture, reused ID or no observation | Blocked | 16 |
+| Name taken after absence check | Exclusive start refused | 4 |
+
+In the eight cases with initial absence, 64 requests competed for each
+fresh start. Only one per case reached the simulated backend. All 32
+old requests were refused, including 16 from the resumed child. The
+other 16 were replayed from the batch saved before the child exited.
+
+### The child owns capture
+
+The child runs its own [CaptureOwner](Coordination.cs) and submits a start.
+The parent explores five possible backend outcomes for that submission.
+It has no copy of the child's ownership record.
+
+| Simulated backend outcome | Child exited | Child still alive |
+| --- | --- | --- |
+| Start pending | Blocked | Blocked |
+| No record of completion | Blocked | Blocked |
+| Earlier start took effect | Blocked | Blocked |
+| Earlier start discarded and name free | Fresh start succeeded | Blocked |
+| Name taken after the check | Exclusive start refused | Blocked |
+
+Only one of the ten branches allowed a new capture. Even a confirmed
+exit could leave work queued. A live child with its own authority could
+submit another request later. The simulated backend's ability to account
+for outstanding work is an assumption that still needs real evidence.
+
+### Decision
+
+Keep all capture operations in one surviving component from the start.
+Give the requester only a permission that the component can retire.
+If that component is lost, or its own operation never settles, keep
+capture unavailable unless an independent source can establish that no
+earlier work can still take effect. Never adopt a trace by name or ID.
+This trial cannot establish an equivalent to the in-memory object check
+on Windows. Keep #224 open and #225 blocked.

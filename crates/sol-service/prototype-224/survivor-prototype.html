@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Owner loss • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+#state{grid-template-columns:repeat(3,1fr)}#steps{gap:4px}#steps button{margin-bottom:6px}
+@media(max-width:620px){#state{grid-template-columns:repeat(2,1fr)}section{padding:15px}}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>Who can still start a capture?</h1>
+<p>Compare losing the caller with losing the component that owns a pending start. Can the helper account for earlier work before allowing a new capture? This is a simulation. It never changes Windows or your GPU.</p>
+<section aria-label="Recovery state" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav>
+<section><p id="guide"></p><div id="steps"></div></section>
+<h2>Try any action</h2><div id="actions"></div>
+</main>
+<script>
+const initial=()=>({owner:"Undecided",child:"Waiting",work:"Pending",live:"Empty",check:"None",phase:"Blocked",note:"A start was submitted. The empty name cannot tell us whether that work will finish later."});
+function step(before,a){
+ const s={...before};
+ const say=note=>({...s,note});
+ if(["helper","direct"].includes(a)){
+   if(s.owner!=="Undecided")return say("Ownership was fixed before the interruption. Reset to change the design.");
+   s.owner=a==="helper"?"Helper":"Child";
+   return say(a==="helper"?"The child only has a request. The helper is the only component allowed to change capture.":"The child owns the start. The helper cannot cancel an independent owner by retiring a local request.");
+ }
+ if(s.owner==="Undecided")return say("First choose which component owns the work.");
+ if(a==="old")return say(s.owner==="Helper"?"The old request was retired. Replaying it changes nothing.":"An independent owner is outside the helper's control. Its exit must be confirmed.");
+ if(s.phase==="Active")return say("A capture is already active. No second start is allowed.");
+ if(a==="exit"||a==="quiet"){
+   if(s.child==="Exited")return say("Exit was already confirmed.");
+   s.child=a==="exit"?"Exited":"Silent";
+   return say(a==="exit"?"Exit prevents new requests from this child. Previously submitted work can still finish.":"Silence alone cannot prove that the child has stopped.");
+ }
+ if(a==="taken"&&s.live==="Empty"){
+   s.live="Other capture";
+   return say("Another collector has taken the name. An exclusive start must leave it alone.");
+ }
+ if(a==="discard"||a==="apply"){
+   if(s.work!=="Pending")return say("The earlier operation already finished.");
+   s.work="Finished";
+   if(a==="apply"&&s.live==="Empty")s.live="Original";
+   return say("The backend has accounted for the earlier work. Check what is present now.");
+ }
+ if(a==="check"){
+   if(s.child==="Waiting")return say("First simulate an interruption.");
+   if(s.owner==="Child"&&s.child!=="Exited")return say("A silent owner can still issue work. Remain blocked.");
+   if(s.work!=="Finished")return say("The earlier operation might still complete. Ignore the empty name.");
+   s.check=s.live;
+   if(s.live==="Empty"){
+     s.phase="Idle";
+     return say("A fresh request may try to start. No old request will be replayed.");
+   }
+   if(s.owner==="Helper"&&s.live==="Original"){
+     s.phase="Active";
+     return say("The helper retained proof for this exact capture. Continue it without a second start.");
+   }
+   s.phase="Blocked";
+   return say("There is no surviving proof that this capture belongs to the helper. Leave it untouched.");
+ }
+ if(a==="start"&&s.phase==="Idle"){
+   if(s.live!=="Empty"){
+     s.phase="Blocked";s.check="Occupied";
+     return say("The name changed after the check. The exclusive start refused to take it.");
+   }
+   s.live="New capture";s.phase="Active";
+   return say("A fresh request opened exactly one new capture.");
+ }
+ return say("Start refused. First establish that old work is finished and the name is free.");
+}
+</script>
+<script>
+const actions={helper:"Helper owns work",direct:"Child owns work",quiet:"Child falls silent",exit:"Confirm exit",discard:"Pending work discarded",apply:"Pending work completes",check:"Check now",taken:"Another collector starts",start:"Request fresh start",old:"Replay old request"};
+const cases=[
+ ["Owner exits","Check the empty name twice. Only the second check follows confirmation that the pending request was discarded.",["direct","exit","check","discard","check","start"]],
+ ["Owner silent","Even a finished request leaves an independent owner able to issue more work.",["direct","quiet","discard","check","start"]],
+ ["Caller silent","Move ownership into the helper before the interruption. It can account for the original capture and reject a replay.",["helper","quiet","apply","check","old"]],
+ ["Late completion","Submitted work can finish after the child exits. The helper has no proof it owns this capture.",["direct","exit","apply","check","start"]],
+ ["Name taken","Observe a free name, then let a different collector take it before the new start.",["helper","exit","discard","check","taken","start"]]
+];
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const fields={"Owner":s.owner,"Child process":s.child,"Earlier work":s.work,"Name now":s.live,"Last check":s.check,"Decision":s.phase};
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=s.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>

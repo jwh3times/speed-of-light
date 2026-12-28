@@ -335,6 +335,9 @@ static partial class Trial
         try
         {
             var mode = args.FirstOrDefault() ?? "demo";
+            if (mode == "survivor") { SurviveCaller().GetAwaiter().GetResult(); return 0; }
+            if (mode == "simulated-caller") return SimulatedCaller();
+            if (mode == "simulated-owner") return SimulatedOwner();
             if (mode == "coordinate") { Coordinate().GetAwaiter().GetResult(); return 0; }
             if (mode == "reconcile") { ReconcileTimeouts().GetAwaiter().GetResult(); return 0; }
             if (mode.StartsWith("display-")) return Display(args);
