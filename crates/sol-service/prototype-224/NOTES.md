@@ -5,15 +5,16 @@ In [run J](#the-blocked-output-loop) a wait for flip frame type held up
 333 completed events. A burst then filled the 64-row delivery queue.
 With classification disabled, all 12 comparison streams finished without
 deferrals. [Rally](#standalone-game) added four game streams on the desktop.
-The service and game results came from different runs.
+[Run T](#rally-through-localservice) confirmed 120 displayed intervals
+from Rally through LocalService across a viewer disconnect and reconnect.
 
 **LocalService captured displayed intervals from a separate Direct3D app when a
 [desktop verifier](#desktop-verifier) checked the target with the client's rights.**
 That result depends on trusted one-time setup. LocalService alone could not verify
 either the [standalone app](#separate-direct3d-process) or the
-[game](#windows-11-localservice-and-separate-game). The verifier trial covered only
-the standalone app. Keep [#224](https://github.com/jwh3times/speed-of-light/issues/224)
-open. [Targeted cancellation](#targeted-cancellation) reduced observed cleanup
+[game](#windows-11-localservice-and-separate-game). The verifier worked for
+the standalone app and Rally. Selection of arbitrary games remains unproven.
+[Targeted cancellation](#targeted-cancellation) reduced observed cleanup
 after refusal from roughly four seconds to 110 ms on disconnect and 64 ms on
 target exit. The competing desktop capture continued through both interruptions.
 After [abrupt broker exit](#abrupt-broker-exit) a surviving restricted helper
@@ -69,7 +70,9 @@ clock attempts hit the 64-row limit. Keep the schedule decision open.
 In the [reader timing trial](#reader-timing-and-continuous-flushing),
 continuing to flush during slow replies reduced routine delays. A
 1,419 ms stall still occurred before CSV formatting.
-This branch is disposable. Earlier experiments appear first.
+This branch is disposable. Earlier experiments appear first. Their decisions
+describe the evidence at the time. See the [final decision](#prototype-decision)
+for the outcome of [#224](https://github.com/jwh3times/speed-of-light/issues/224).
 
 ## Run it
 
@@ -2043,7 +2046,7 @@ separately from time between output iterations before changing that delay.
 
 [Open the output loop replay and CSV](output-loop.html) locally. It starts
 at iteration 34 of run J. The next iteration shows the burst. The file
-contains 929 iterations in 26 streams, including failed attempts.
+contains 974 iterations in 28 streams, including failed attempts.
 
 The [loop patch](loop-clock.patch) takes a snapshot of completed events
 still deferred under the consumer's existing queue mutex. It records the
@@ -2118,7 +2121,7 @@ enumeration at preflight. Each launcher confirmed cleanup.
 
 [Rally](Rally.hpp) is a small Direct3D 11 paddle game built into a
 separate executable. Move the mouse inside its window to control the
-paddle. A demonstration player starts automatically. Both recorded runs
+paddle. A demonstration player starts automatically. All recorded runs
 used that player. The game has no tracing, service connection or GPU
 tuning code. The launcher starts it before starting the controller.
 The viewer checks the kit path and digest, process creation time, user,
@@ -2151,6 +2154,64 @@ pwsh -NoProfile -File .\desktop-reconnect.ps1 -WakeDisplay -DisplayOnly -Schedul
 pwsh -NoProfile -File .\desktop-reconnect.ps1 -WakeDisplay -DisplayOnly -Schedule fixed0 -FlushMode during -Rally
 ```
 
+## Rally through LocalService
+
+In run T a session 1 viewer received [120 confirmed intervals](rally-service.csv)
+from Rally via the session 0 controller. In the [output loop replay](output-loop.html)
+choose **T · LocalService and Rally** for the first stream and select the
+fresh stream from the recording list for the reconnect.
+
+The same Windows 11 Pro 26300 host and RTX 3080 Ti ran the windowed Direct3D 11
+game with its automatic player. Rally recorded 305 presents, 301 display
+advances and no occlusions over its lifetime. Capture covered two shorter
+windows. The game ran independently of the viewer and closed at the end of
+the trial. No input from the user was needed.
+
+To repeat this trial with approval, build the desktop kit and Rally as above.
+Use the protected setup in [live reconnect](#windows-11-live-reconnect).
+Include the game binary and its digest in the verified kit. Bind the viewer
+to the verified setup process and session. Never accept a caller-supplied
+digest as proof. Use the suffix `fixed0 during displayonly` on
+`display-stream-watch`, `display-stream-read` and `display-stream-service`.
+This selects the modified x64 PresentMon 2.6.1 reader, continuous flushing,
+fixed 250 ms checks, one outstanding delivery and no added viewer delay.
+
+Setup verified 250 files and registered the manual-start Sol224Trial service
+temporarily. The controller, both attached readers and the independent peer
+ran as LocalService in session 0. They and the session 1 viewer had only
+SeChangeNotifyPrivilege, without administrator or Performance Log Users
+membership. The viewer's direct trace attempt failed with access denied
+(error 5). It checked the running game's path, digest, creation time, owner,
+session and liveness. It rejected PID zero, a stale creation time, an
+unexpected image, a wrong expected owner and a wrong expected session.
+The last two used mismatched expectations against the real token.
+
+| Stream | Displayed rows | Confirmed in 8 batches | Interrupted | Cleared | Drained late | Time to confirm trace absent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 72 | 59 | 8 | 0 | 5 | 19.49 ms from viewer EOF |
+| Fresh | 73 | 61 | 0 | 11 | 1 | 63.61 ms from game exit notification |
+
+The viewer read only a prefix of the interrupted write. The write failed
+with 0x8007006D 10.29 ms after the disconnect signal. After reconnect the
+viewer saw completion and EOF with no batch after game exit. Both queues
+peaked at 11 and ended empty. The 45 output iterations had no deferred
+events. Neither reader reported ring overflow or trace loss. Both owned
+stops returned 0 and both absence queries returned 4201. The competing
+trace received 77, 18 and 79 rows before, between and during fresh capture.
+Its longest observed gap was 32.20 ms.
+
+The CSV uses relative milliseconds per stream. Subtract display start from
+viewer receipt for each confirmed interval. The nearest-rank median was
+249.69 ms, the 95th percentile 405.09 ms and the maximum 479.36 ms.
+Across the 14 gaps between batch receipts within a stream, the median was
+248.66 ms and the maximum 318.57 ms. These figures exclude the 25 rows
+without a confirmed receipt. They cannot establish application FPS or
+general latency compliance.
+
+After teardown we verified absence of the trial service and registration,
+staging folder, trial processes and traces. No group membership, GPU tuning
+setting or installed product changed.
+
 ## Prototype decision
 
 Use the pinned 2.6.1 x64 reader with the service-owned trace, display
@@ -2164,7 +2225,7 @@ Measure overhead and latency in #225 before any production commitment.
 | #224 criterion | Evidence and limits |
 | --- | --- |
 | Pinned console and stream | [Columns and limitations](#scope-and-evidence), real desktop and [cross-session streams](#continuous-delivery-and-withdrawal). The candidate is a modified reader. |
-| Least privilege and selection | [LocalService](#windows-11-live-reconnect) had only SeChangeNotifyPrivilege. The viewer had no tracing rights. [Rally](#standalone-game) passed the negative controls. A live PID reuse and a second signed-in user were not available. |
+| Least privilege and selection | [Rally through LocalService](#rally-through-localservice) worked with only SeChangeNotifyPrivilege and a viewer without tracing rights. A live PID reuse and a second signed-in user were not available. |
 | Display, drops and loss | [Simultaneous surfaces](#observations), undisplayed rows, separate ETW and ring counters, and a measured delivery overflow. No live ETW loss was forced. |
 | Isolation and shutdown | [Disabled, exit and cancellation](#refusal-coexistence-and-shutdown), [reader loss](#service-owned-trace), peer continuity, and [controller loss](#controller-crash). Abrupt loss of the sole owner can leave an orphan. Refuse takeover or blind restart. |
 | Reproduction and candidate | Commands above and [SDK evaluation](#initial-decision-before-the-isolated-trial). The SDK would introduce another service. No SDK service, LocalSystem fallback or account change was used. |
@@ -2172,13 +2233,8 @@ Measure overhead and latency in #225 before any production commitment.
 The final disabled command returned 4201. The [simulated service](#capture-failure-and-gpu-control)
 again matched all 600 baseline statuses across five interruptions and
 returned fans to firmware on sensor loss. That experiment did not measure
-real-time fan deadlines. The display-only comparison used the desktop.
-The previous LocalService comparison used a setup-bound viewer and the
-separate renderer. It did not run Rally. The [Call of Duty attempt](#windows-11-localservice-and-separate-game)
-refused an unverifiable game. Keep the service/game combination outstanding.
-For an approved isolated or temporary service trial, use the protected
-setup in [live reconnect](#windows-11-live-reconnect), the Rally binary
-and digest in the staged kit, and the same suffix `fixed0 during displayonly`
-on `display-stream-watch`, `display-stream-read` and `display-stream-service`.
-The viewer must be bound to the verified setup process and session.
-Do not trust a digest supplied by a caller.
+real-time fan deadlines. The [Call of Duty attempt](#windows-11-localservice-and-separate-game)
+refused an unverifiable game. Run T answered the prototype question for
+Rally with a setup-bound viewer. Keep production blocked pending the
+[measurement trial](https://github.com/jwh3times/speed-of-light/issues/225),
+including failure recovery and verification across users.
