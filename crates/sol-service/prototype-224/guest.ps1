@@ -1,5 +1,6 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
-param([ValidateSet('display','presents')][string]$Loss)
+param([ValidateSet('display','presents','crash-display','crash-presents')][string]$Loss)
+$crash = $Loss -in 'crash-display','crash-presents'
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REF -ne 'refs/heads/prototype/224-presentmon') {
@@ -54,7 +55,8 @@ try {
     if ($config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.PathName -ne $binary) { throw 'Wrong service configuration' }
     sc.exe start $name
     if ($LASTEXITCODE) { throw 'Broker start failed' }
-    if ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
+    if ($crash) { & "$root\Trial.exe" guest-launch $pipe crash }
+    elseif ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
     else { & "$root\Trial.exe" guest-launch $pipe }
     $clientCode = $LASTEXITCODE
     Write-Output "Client exit=$clientCode"
@@ -66,17 +68,29 @@ try {
     if ($LASTEXITCODE -or (Get-Service $name -ErrorAction SilentlyContinue)) { throw 'Service not removed' }
     Write-Output 'Temporary service removed'
     Get-Content "$root\client\client.txt","$root\evidence\service.txt" -ErrorAction Continue
-    if ($Loss) {
+    if ($Loss -and !$crash) {
         Get-Content "$root\evidence\$Loss.txt","$root\evidence\witness.txt" -ErrorAction Continue
     }
     if (Get-Process -Name Trial,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
     $sessions = logman.exe query -ets
     if ($LASTEXITCODE) { $sessions | Select-Object -Last 3 }
     $sessions | Select-String 'SpeedOfLight.Prototype224'
-    if ($LASTEXITCODE -or ($sessions | Select-String 'SpeedOfLight.Prototype224')) { throw 'Check ETW cleanup' }
-    Write-Output 'No collector, broker, client or trial traces remain'
+    if ($LASTEXITCODE) { throw 'Cannot enumerate sessions' }
+    $left = @($sessions | Select-String -SimpleMatch 'SpeedOfLight.Prototype224')
+    if ($crash -and $clientCode -eq 42 -and $left.Count -eq 1) {
+        Write-Output '::warning::The primary ETW session outlived its collector. Discard the isolated guest.'
+    } elseif ($left.Count -or ($crash -and $clientCode -eq 42)) {
+        throw 'Inconsistent ETW cleanup evidence'
+    } else {
+        Write-Output 'No collector, broker, client or trial traces remain'
+    }
 }
-if ($Loss) {
+if ($crash) {
+    if ($clientCode -notin 0,42 -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Crash observation complete') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Collector unavailable, zero samples')) {
+        throw 'Collector crash evidence incomplete'
+    }
+} elseif ($Loss) {
     if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\witness.txt" -Pattern 'Joint loss confirmed') -or
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Broker lost, zero samples')) {
         throw 'Joint loss was not established'

@@ -1,0 +1,23 @@
+name: Isolated capture trial 224
+on:
+  push:
+    branches: [prototype/224-presentmon]
+    paths:
+      - .github/workflows/prototype-224.yml
+      - crates/sol-service/prototype-224/**
+permissions:
+  contents: read
+jobs:
+  observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [crash-display, crash-presents]
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./crates/sol-service/prototype-224/guest.ps1 -Loss ${{ matrix.mode }}
+        shell: pwsh

@@ -128,7 +128,7 @@ static partial class Trial
     [DllImport(@"C:\Sol224Trial\Warp.dll")]
     static extern int RenderTrial(out int presented, out int occluded);
 
-    static async Task GuestClient(string name, bool loss)
+    static async Task GuestClient(string name, string fault)
     {
         using var self = Process.GetCurrentProcess();
         Rights(self, false, "client");
@@ -148,7 +148,15 @@ static partial class Trial
             Require(result >= 0 && good > 0, "No WARP workload");
         });
         await writer.WriteLineAsync(self.Id.ToString());
-        if (loss)
+        if (fault == "crash")
+        {
+            Require(await NextLine(reader,10) == "collector unavailable", "No collector failure notification");
+            Require(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(16)) == null, "Unexpected data");
+            Console.WriteLine("Collector unavailable, zero samples");
+            await render;
+            return;
+        }
+        if (fault == "loss")
         {
             Require(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) == null, "Unexpected data");
             Console.WriteLine("Broker lost, zero samples");
@@ -202,7 +210,7 @@ static partial class Trial
     static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0, bool standalone = false)
     {
         using var self = Process.GetCurrentProcess();
-        bool service = trial is "guest" or "hardware" or "display" or "presents";
+        bool service = trial is "guest" or "hardware" or "display" or "presents" or "crash-display" or "crash-presents";
         void Check(Process p, string role)
         {
             if (trial == "reference") Verify(p, Birth(p), role, true);
@@ -233,6 +241,11 @@ static partial class Trial
             // Self-only target. The fixture's launcher holds its process handle until it exits.
             using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
+            if (trial is "crash-display" or "crash-presents")
+            {
+                await CollectorCrash(name,trial,pid,writer);
+                return;
+            }
             if (trial is "display" or "presents")
             {
                 await JointLoss(self,name,trial,pid);
@@ -328,7 +341,11 @@ static partial class Trial
 
     static int Guest(string[] args)
     {
-        if (args[0] == "guest-launch") return Filtered(args[1] + (args.Length == 3 && args[2] == "loss" ? " loss" : ""));
+        if (args[0] == "guest-launch")
+        {
+            if (args.Length == 3 && args[2] == "crash") return CrashClient(args[1]);
+            return Filtered(args[1] + (args.Length == 3 && args[2] == "loss" ? " loss" : ""));
+        }
         if (args[0] == "guest-witness")
         {
             Witness(args[1],args[2],int.Parse(args[3])).GetAwaiter().GetResult();
@@ -337,7 +354,7 @@ static partial class Trial
         if (args[0] == "guest-broker")
         {
             ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]),
-                guestMode: args.Length == 5 && args[4] is "display" or "presents" ? args[4] : "guest")
+                guestMode: args.Length == 5 && args[4] is "display" or "presents" or "crash-display" or "crash-presents" ? args[4] : "guest")
                 { ServiceName = GuestService, AutoLog = false });
             return 0;
         }
@@ -346,7 +363,7 @@ static partial class Trial
         log.AutoFlush = true;
         Console.SetOut(log);
         Console.SetError(log);
-        try { Scene(() => GuestClient(args[1],args.Length == 3 && args[2] == "loss")); }
+        try { Scene(() => GuestClient(args[1],args.Length == 3 ? args[2] : "")); }
         catch (Exception e) { log.WriteLine(e); return 1; }
         return Environment.ExitCode;
     }
