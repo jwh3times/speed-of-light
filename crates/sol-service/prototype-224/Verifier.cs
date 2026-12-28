@@ -56,6 +56,12 @@ static partial class Trial
                 return;
             }
             if (line == "alive") { await output.WriteLineAsync("here"); continue; }
+            if (line == "broker-gone" && scenario is "timer" or "guard")
+            {
+                Require(delivered == 0, "Samples released after broker loss");
+                Console.WriteLine($"Client {scenario} confirmed broker loss with zero samples");
+                return;
+            }
             if (line == "discarded" && scenario == "exit")
             {
                 Require(delivered == 0, "Unexpected release on target exit");
@@ -73,7 +79,7 @@ static partial class Trial
         await output.WriteLineAsync("received");
     }
 
-    static async Task DesktopVerifier(string serviceName, int target, long birth, string scenario)
+    static async Task DesktopVerifier(string serviceName, int target, long birth, string scenario, bool recovery)
     {
         using var self = Process.GetCurrentProcess();
         using var identity = WindowsIdentity.GetCurrent();
@@ -82,6 +88,7 @@ static partial class Trial
         int session = self.SessionId;
         // Only the administrator can write the startup record. The service cannot choose its peer.
         int broker = 0;
+        string startup = recovery ? serviceName + scenario : serviceName;
         var timer = Stopwatch.StartNew();
         while (broker == 0 && timer.Elapsed.TotalSeconds < 15)
         {
@@ -89,7 +96,7 @@ static partial class Trial
             try
             {
                 foreach (string line in File.ReadAllLines(GuestDir + "status.txt"))
-                    if (line.StartsWith($"ready {serviceName} ")) broker = int.Parse(line.Split(' ')[2]);
+                    if (line.StartsWith($"ready {startup} ")) broker = int.Parse(line.Split(' ')[2]);
             }
             catch (IOException) { }
         }
@@ -158,7 +165,15 @@ static partial class Trial
                 await replies.WriteLineAsync($"verified {pid} {created}");
                 while (true)
                 {
-                    string command = await NextLine(commands, 12);
+                    var command = await commands.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(12));
+                    if (command == null && scenario is "timer" or "guard")
+                    {
+                        await output.WriteLineAsync("broker-gone");
+                        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                        Require(child.ExitCode == 0, "Requester did not withhold data");
+                        return;
+                    }
+                    if (command == null || command.Length > 256) throw new IOException("Missing or invalid command");
                     if (command is "alive" or "disconnect")
                     {
                         string reply;
@@ -245,6 +260,11 @@ static partial class Trial
         await Confirm();
         Require(self.SessionId == 0 && ConsolePath == GuestDir + "PresentMon-2.6.1-x64.exe",
             "Only the staged LocalService broker may start a group");
+        if (scenario is "timer" or "guard")
+        {
+            await InterruptBroker(self,name,scenario,pid,Confirm);
+            throw new InvalidOperationException("Expected broker exit");
+        }
         using var data = new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
         using var diagnostics = new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
         var command = new System.Text.StringBuilder($"\"{ConsolePath}\" " + string.Join(" ",CaptureArgs(pid,trace,5)));

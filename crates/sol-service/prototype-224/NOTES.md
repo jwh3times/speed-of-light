@@ -9,6 +9,8 @@ the standalone app. Keep [#224](https://github.com/jwh3times/speed-of-light/issu
 open. [Targeted cancellation](#targeted-cancellation) reduced observed cleanup
 after refusal from roughly four seconds to 110 ms on disconnect and 64 ms on
 target exit. The competing desktop capture continued through both interruptions.
+After [abrupt broker exit](#abrupt-broker-exit) a surviving restricted helper
+confirmed cleanup in 46 ms. Waiting for the collector timer took 3,921 ms.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -601,3 +603,73 @@ provides the baseline.
 process was another PresentMon instance. Abrupt broker death, a real session
 switch, production verifier trust, live delivery and repeatable timing bounds
 remain open. We used only the standalone application for this comparison.
+
+## Abrupt broker exit
+
+**Can an owned trace be cleaned up when the Windows service disappears?**
+Yes, when the separate process that launched the collector survives.
+[Recovery.cs](Recovery.cs) moves console ownership, output draining and the
+collector handle to a short-lived helper for the two fault rounds. The broker,
+helper and PresentMon ran as LocalService in session 0. Each reported only
+SeChangeNotifyPrivilege. The helper required no additional installed service.
+
+The temporary broker exited with code 73 during a verified capture, bypassing
+its normal shutdown and finally blocks. The helper held a handle to that
+specific broker and checked its creation time. On both exits it observed the
+exit code, a live collector, the owned trace and a competing desktop trace.
+The independent desktop verifier saw the broken pipe and the requester
+confirmed zero delivered samples in each round.
+
+| What the helper did after broker loss | Time from observed loss to collector exit and absent trace | Rows discarded |
+| --- | ---: | ---: |
+| Kept draining while PresentMon ran to its five-second deadline | 3,921 ms | 137 |
+| Sent Ctrl+Break to the group it created and kept draining | 46 ms | 36 |
+
+These are single observations from the Windows 11 standalone Direct3D fixture.
+The clock starts when the helper detects the exit. Both collectors exited
+normally and trace queries returned 4201. The helper stayed alive in **both**
+rounds. The comparison isolates the effect of sending the signal.
+
+The setup restarted the same service after each interruption. Each start
+checked that the two trial trace names were free. A fresh request after the
+second restart collected 158 displayed intervals on one swap chain and the
+client acknowledged three samples. The independent desktop PresentMon ran
+for its full 25 seconds with 400 successful trace observations, 796 rows,
+no reported loss and a clean exit.
+
+**What if the trace name is occupied?** In a separate desktop check, a
+competing PresentMon instance took each of the two expected names in turn.
+The same restart check refused both collisions before starting a collector.
+Both owners were still active a second later. Each produced 125 rows and
+finished on its own four-second timer. The check only queries names. It
+cannot prove ownership from a name and never stops or takes over a trace.
+
+### Repeat the recovery comparison
+
+1. Use the [trusted startup procedure](#how-the-trial-bound-the-request)
+   and [independent desktop capture](#repeat-the-comparison) with the same
+   fresh GUID. Append `recovery` to `display-peer`, `display-authorize` and
+   `display-bound-service`. Verify that suffix on `display-verifier` too.
+   Keep the same verifier and standalone app alive throughout the comparison.
+2. In the disposable test environment, start only Sol224Trial via the SCM
+   three times, with a single start argument each time, in order of `timer`,
+   `guard`, then `control`. Each time publish `ready <guid><round> <broker-pid>`
+   to the protected startup record. Use the new service PID on each start.
+   Wait for Stopped and allow 5.2 seconds after each injected exit before
+   restarting. The two intentional exits may appear in the Windows event log.
+3. Require both recovery confirmations in `evidence/timer.txt` and
+   `evidence/guard.txt`, the restart receipt and completion in
+   `evidence/service.txt`, client success and independent timer completion.
+   Remove the temporary registration and staged payload.
+4. For the occupied-name check run `target/guest224/Trial.exe display-occupied
+   <window-pid> <creation-filetime>` from an unelevated desktop with existing
+   tracing rights and a fresh standalone window. This check exercises the
+   restart decision directly without registering a service.
+
+After each comparison a separate check found no trial service, registration,
+staging folder, process or trace. Temporary setup files were removed.
+
+**Limit.** The experiment establishes recovery from broker loss with an
+independent owner. It leaves simultaneous loss of that owner and the broker,
+or a trace left behind by a dead collector, unproven. Production verifier
+trust, real session transitions and live sample delivery remain open for #224.

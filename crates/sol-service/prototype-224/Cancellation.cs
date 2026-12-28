@@ -19,7 +19,7 @@ static partial class Trial
     static extern uint BreakGroup(SafeProcessHandle process, int group);
 
     // A different Windows session and independent timer. The broker can only observe this trace.
-    static async Task IndependentPeer(string name, int target, long birth)
+    static async Task IndependentPeer(string name, int target, long birth, int seconds)
     {
         Require(Guid.TryParseExact(name,"N",out _), "Expected fresh trial ID");
         using var self = Process.GetCurrentProcess();
@@ -30,14 +30,14 @@ static partial class Trial
         Require(Convert.ToHexString(SHA256.HashData(pin)) == Pin,"Digest mismatch");
         string trace = Name + ".Peer." + name;
         var clock = Stopwatch.StartNew();
-        using var peer = Collect(target,trace,18);
+        using var peer = Collect(target,trace,seconds);
         var csv = peer.StandardOutput.ReadToEndAsync();
         var errors = peer.StandardError.ReadToEndAsync();
         Verify(peer,Birth(peer),"independent collector",true);
         int observations = 0;
         uint loss = 0;
         long first = -1, last = -1;
-        while (!peer.HasExited && clock.ElapsedMilliseconds < 22000)
+        while (!peer.HasExited && clock.ElapsedMilliseconds < seconds*1000+4000)
         {
             var q = Query(trace);
             if (q.error == 0)
@@ -47,7 +47,7 @@ static partial class Trial
                 observations++;
                 loss |= q.events | q.buffers;
             }
-            else Require(q.error == 4201 && (first < 0 || clock.ElapsedMilliseconds >= 17800),
+            else Require(q.error == 4201 && (first < 0 || clock.ElapsedMilliseconds >= seconds*1000-200),
                 "Independent trace interrupted");
             await Task.Delay(50);
         }
@@ -55,7 +55,7 @@ static partial class Trial
         var warnings = await errors;
         var rows = (await csv).Split('\n',StringSplitOptions.RemoveEmptyEntries).Length - 1;
         Console.WriteLine($"Peer active {first} to {last} ms, checks={observations} rows={rows} loss={loss} exit={peer.ExitCode} after={Query(trace).error}");
-        Require(first >= 0 && first < 1500 && last > 17500 && peer.ExitCode == 0 && rows > 0 &&
+        Require(first >= 0 && first < 1500 && last > seconds*1000-500 && peer.ExitCode == 0 && rows > 0 &&
             loss == 0 && Query(trace).error == 4201 &&
             !warnings.Contains("overflow",StringComparison.OrdinalIgnoreCase) &&
             !warnings.Contains("lost",StringComparison.OrdinalIgnoreCase), "Peer trial inconclusive");

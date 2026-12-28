@@ -156,18 +156,28 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0, bool failures = false) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false, int verifier = 0, bool failures = false, bool recovery = false) : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
             _ = Task.Run(async () => {
-                using var log = File.CreateText(GuestDir + @"evidence\service.txt");
+                using var log = File.AppendText(GuestDir + @"evidence\service.txt");
                 log.AutoFlush = true;
                 Console.SetOut(log);
                 Console.SetError(log);
                 try
                 {
-                    if (verifier > 0)
+                    if (recovery)
+                    {
+                        Require(verifier > 0 && args.Length == 1 && args[0] is "timer" or "guard" or "control",
+                            "Missing recovery round");
+                        CheckRestart(name,args[0]);
+                        await BoundService(name,sid,session,verifier,args[0]).WaitAsync(TimeSpan.FromSeconds(25));
+                        Require(args[0] == "control", "Missing broker interruption");
+                        CheckRestart(name,"control");
+                        Console.WriteLine("Restart control finished");
+                    }
+                    else if (verifier > 0)
                     {
                         foreach (var scenario in Scenarios(failures))
                             await BoundService(name, sid, session, verifier, scenario).WaitAsync(TimeSpan.FromSeconds(25));
