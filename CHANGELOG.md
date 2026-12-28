@@ -15,6 +15,12 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.26] - 2026-12-28
+
+### Changed
+
+- build(deps): bump `thiserror` from `2.0.21` to `2.0.27` in the cargo-minor-and-patch group (#242)
+
 ## [0.24.25] - 2026-12-28
 
 ### Added
