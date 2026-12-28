@@ -137,17 +137,19 @@ static partial class Trial
             PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(8000);
         using var reader = new StreamReader(pipe);
-        using var writer = new StreamWriter(pipe) { AutoFlush = true };
-        await writer.WriteLineAsync("0");
+        // No buffered writer to flush after the service has disconnected.
+        static ValueTask SelectPid(NamedPipeClientStream channel, int pid) =>
+            channel.WriteAsync(Encoding.UTF8.GetBytes($"{pid}\n"));
+        await SelectPid(pipe,0);
         Require(await reader.ReadLineAsync() == "refused", "PID zero accepted");
-        await writer.WriteLineAsync((self.Id+1).ToString());
+        await SelectPid(pipe,self.Id+1);
         Require(await reader.ReadLineAsync() == "refused", "Foreign PID accepted");
         var render = Task.Run(() => {
             int result = RenderTrial(out int good, out int hidden);
             Console.WriteLine($"WARP result=0x{result:X8} successfulPresents={good} occluded={hidden}");
             Require(result >= 0 && good > 0, "No WARP workload");
         });
-        await writer.WriteLineAsync(self.Id.ToString());
+        await SelectPid(pipe,self.Id);
         if (fault == "crash")
         {
             Require(await NextLine(reader,10) == "collector unavailable", "No collector failure notification");
@@ -162,14 +164,12 @@ static partial class Trial
             Console.WriteLine("Broker lost, zero samples");
             if (fault == "owner")
             {
-                writer.Dispose();
                 reader.Dispose();
                 using var retry = new NamedPipeClientStream(".",name,PipeDirection.InOut,
                     PipeOptions.Asynchronous,TokenImpersonationLevel.Identification);
                 await retry.ConnectAsync(14000);
                 using var result = new StreamReader(retry);
-                using var request = new StreamWriter(retry) { AutoFlush = true };
-                await request.WriteLineAsync(self.Id.ToString());
+                await SelectPid(retry,self.Id);
                 var status = await NextLine(result);
                 Require(status is "occupied" or "absent","Invalid restart response");
                 Require(await result.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)) == null,"Unexpected sample");
