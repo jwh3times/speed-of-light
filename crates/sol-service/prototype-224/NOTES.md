@@ -15,6 +15,9 @@ With [both owners gone](#joint-broker-and-helper-loss), the collector
 removed its trace after about four more seconds in two disposable guests.
 **Cleanup failed when [PresentMon itself exited abruptly](#abrupt-collector-exit).**
 Both disposable guests still reported a running ETW session after the workload.
+The [service-owned trace](#service-owned-trace) follow-up cleared the session
+in 2 ms after reader loss in both guests. The reader was a modified build.
+Loss of the service itself remains untested for that design.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -784,3 +787,77 @@ when the trace owner died. Evaluate a design where a surviving controller
 can prove ownership of the exact session and close it independently of the
 consumer. Keep refusing unverified sessions. Any extra service or broader
 privileges still require a separate decision.
+
+## Service-owned trace
+
+**Can LocalService close the exact trace after its frame reader dies?**
+[Isolated comparison](https://github.com/jwh3times/speed-of-light/actions/runs/52218953002)
+on Windows Server 2025 with the software Direct3D 11 fixture.
+
+| Reader configuration | Rows discarded on crash | Trace absent after crash | Rows on fresh capture | Independent rows |
+| --- | ---: | ---: | ---: | ---: |
+| Display tracking | 0 | 2 ms | 0 | 1,593 |
+| Present calls only | 221 | 2 ms | 265 | 1,597 |
+
+**Yes for a reader crash while the service survives.** The broker force-stopped
+only its modified reader after roughly 1.8 seconds. The reader exited with
+code -1. The service confirmed its session was still live, reported
+unavailable to the filtered client and delivered zero samples. The 2 ms
+observations start after the broker confirmed process exit and end at the
+first query showing the trace was absent. They are single observations,
+not a latency guarantee.
+
+In each guest the service refused to reuse an occupied name, closed the
+session by handle and successfully started a new session under the same
+name. The fresh reader exited normally. The service then confirmed absence
+after 1 ms with display tracking and 2 ms in present-only mode. No ETW loss
+was reported. Both stock collectors finished their twelve-second captures.
+The final guest queries and Windows session lists showed no trial traces.
+The temporary services were removed and no trial processes remained.
+
+All four reader instances processed DXGI events for the selected PID.
+Only present-only mode yielded rows. Neither display run yielded a
+displayed interval. These counts establish no displayed FPS or frame times.
+
+### What changed
+
+[PresentMon 2.6.1](https://github.com/GameTechDev/PresentMon/blob/95d0312ab564d89f4b98278a3501ba347259f6cb/PresentData/PresentMonTraceSession.cpp)
+normally creates a real-time session before opening it for reading. This
+trial builds a [modified console](reader.patch) from that commit. It opens
+the live stream, keeps its controller handle empty and refuses requests to
+stop a named session. It reports the first DXGI event it processed for the
+selected PID. It has the same restricted LocalService rights as the broker.
+Separation here is a code design. The test does not establish a security
+boundary against a hostile reader.
+
+[Owned.cs](Owned.cs) retains the handle returned by StartTraceW.
+[Providers.cpp](Providers.cpp) uses PresentData's provider selection inside
+the service. On the normal and fault paths the service checks the session
+GUID on its original handle, then passes that handle and a null session name
+to [ControlTraceW](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-controltracew).
+It checks for absence by name after the stop. It never adopts a session or
+stops one based on its name.
+
+### Reproduce in disposable guests
+
+Restore the [one-time workflow](https://github.com/jwh3times/speed-of-light/blob/dea254bfd039cf5331c772ca402e573dff434b48/.github/workflows/prototype-224.yml)
+on this prototype branch. It checks out pinned sources and builds the reader
+and provider library with [build-reader.ps1](build-reader.ps1) inside each
+guest. The helper script trims unused command-line, pipe transport and
+reflection source files from CommonUtilities. It disables MSVC warning
+C5054 for the guest build because of the bundled RapidJSON header.
+No Intel service is installed. The stock console runs a separate
+twelve-second capture of the same client. [guest.ps1](guest.ps1) runs the
+display and present-only modes in separate jobs and checks for surviving
+services, processes and traces. Retire the workflow after the comparison.
+
+### Limits
+
+The software guest tests ownership and delivery of events to the reader.
+A DXGI present call alone cannot establish that a user saw a frame.
+Displayed-frame accuracy and live latency still require a hardware-backed
+trial. Moving control into the broker changes the failure case. If the
+service itself dies while owning the trace, the reader's timer cannot be
+relied on to remove it. Do not generalize the earlier broker-loss results
+to this design. Test owner loss only in disposable guests before a hardware trial.
+Keep #224 open and #225 blocked.
