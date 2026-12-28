@@ -97,7 +97,10 @@ static partial class Trial
                     File.WriteAllText(Participants,$"{self.Id} {Birth(self)} {child.Id} {Birth(child)} {identity:N} {target}");
                 var active = Stopwatch.StartNew();
                 int flushes = 0;
-                while (!child.HasExited && active.ElapsedMilliseconds < (crash ? 1800 : 5000))
+                // Continue flushing while waiting for the first selected event.
+                // Leave time to verify a live reader before its five-second deadline.
+                while (!child.HasExited && (active.ElapsedMilliseconds < (crash ? 1800 : 5000) ||
+                    (ownerLoss && !errors.IsCompleted && active.ElapsedMilliseconds < 4000)))
                 {
                     VerifyOwner();
                     Require(!peer.HasExited && Query(competing).error == 0,"Lost peer");
@@ -109,7 +112,7 @@ static partial class Trial
                 {
                     if (ownerLoss)
                     {
-                        Require(await errors.WaitAsync(TimeSpan.FromSeconds(1)) == "ready" && File.Exists(ExitMarker),
+                        Require(errors.IsCompleted && await errors == "ready" && File.Exists(ExitMarker),
                             "Missing target events or observer");
                         VerifyOwner();
                         Require(!child.HasExited && !peer.HasExited && Query(competing).error == 0,"Lost reader or peer");
