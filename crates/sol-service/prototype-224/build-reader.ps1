@@ -36,7 +36,7 @@ if ($reader.Count -ne 1) { throw 'Expected one reader' }
 Copy-Item -LiteralPath $reader[0].FullName -Destination "$out\Reader224.exe"
 $libs = @(Get-ChildItem -LiteralPath $build -File -Filter '*.lib' | Where-Object { $_.Name -match '^(PresentData|IPMCommonUtilities).*\.lib$' })
 if ($libs.Count -ne 2) { Get-ChildItem $build -Name; throw 'Expected provider and common libraries' }
-cl.exe /nologo /std:c++latest /EHsc /MT /LD /DNDEBUG /DWIN32_LEAN_AND_MEAN "/I$upstream\PresentData" "/I$upstream" "/I$upstream\IntelPresentMon" "$PSScriptRoot\Providers.cpp" $libs.FullName advapi32.lib shell32.lib tdh.lib user32.lib /link /LTCG /OUT:C:\Sol224Trial\Providers224.dll
+cl.exe /nologo /std:c++latest /EHsc /MT /LD /DNDEBUG /DWIN32_LEAN_AND_MEAN "/I$upstream\PresentData" "/I$upstream" "/I$upstream\IntelPresentMon" "$PSScriptRoot\Providers.cpp" "$upstream\PresentMon\LogSetup.cpp" $libs.FullName advapi32.lib shell32.lib tdh.lib user32.lib /link /LTCG /OUT:C:\Sol224Trial\Providers224.dll
 if ($LASTEXITCODE) { throw 'Provider configuration build failed' }
 foreach ($file in 'Reader224.exe','Providers224.dll') {
     $hash = (Get-FileHash "$out\$file").Hash
