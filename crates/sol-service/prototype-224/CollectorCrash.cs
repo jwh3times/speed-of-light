@@ -9,10 +9,10 @@ using System.Threading.Tasks;
 static partial class Trial
 {
     // The guest launcher outlives the 21-second WARP fixture and the broker.
-    static int CrashClient(string name)
+    static int CrashClient(string name, bool owner = false)
     {
         Require(Guid.TryParseExact(name,"N",out _),"Bad trial name");
-        int code = Filtered(name + " crash");
+        int code = Filtered(name + (owner ? " owner" : " crash"));
         Require(code == 0,"Filtered client failed");
         uint primary = Query(RecoveryTrace(name,"guard")).error;
         uint peer = Query(Name + ".Peer." + name).error;

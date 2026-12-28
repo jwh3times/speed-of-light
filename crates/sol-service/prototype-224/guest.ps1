@@ -1,5 +1,6 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
-param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents')][string]$Loss)
+param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents')][string]$Loss)
+$owner = $Loss -in 'owner-display','owner-presents'
 $owned = $Loss -in 'owned-display','owned-presents'
 $crash = $Loss -in 'crash-display','crash-presents'
 $ErrorActionPreference = 'Stop'
@@ -31,7 +32,7 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (!$vs) { throw 'Visual C++ required' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-if ($owned) { & "$PSScriptRoot\build-reader.ps1" }
+if ($owned -or $owner) { & "$PSScriptRoot\build-reader.ps1" }
 cl.exe /nologo /EHsc /MT /LD Warp.cpp d3d11.lib user32.lib /link /OUT:C:\Sol224Trial\Warp.dll
 if ($LASTEXITCODE) { throw 'WARP workload build failed' }
 if ($Loss) {
@@ -57,10 +58,26 @@ try {
     if ($config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.PathName -ne $binary) { throw 'Wrong service configuration' }
     sc.exe start $name
     if ($LASTEXITCODE) { throw 'Broker start failed' }
-    if ($crash -or $owned) { & "$root\Trial.exe" guest-launch $pipe crash }
-    elseif ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
-    else { & "$root\Trial.exe" guest-launch $pipe }
-    $clientCode = $LASTEXITCODE
+    if ($owner) {
+        $started = Get-Service $name
+        try {
+            $started.WaitForStatus('Running',[TimeSpan]::FromSeconds(8))
+            $launcher = Start-Process -FilePath "$root\Trial.exe" -WorkingDirectory $root -WindowStyle Hidden -PassThru -ArgumentList @('guest-launch',$pipe,'owner') -RedirectStandardOutput "$root\launcher.txt" -RedirectStandardError "$root\errors.txt"
+            $started.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(14))
+            if (!(Test-Path -LiteralPath "$root\evidence\exit")) { throw 'Missing observer confirmation' }
+            Start-Sleep -Milliseconds 5500
+            sc.exe start $name
+            if ($LASTEXITCODE) { throw 'Broker restart failed' }
+            Write-Output 'Restarted the same service after controller loss'
+            if (!$launcher.WaitForExit(30000)) { throw 'Client launcher timeout' }
+            $clientCode = $launcher.ExitCode
+        } finally { $started.Dispose() }
+    } else {
+        if ($crash -or $owned) { & "$root\Trial.exe" guest-launch $pipe crash }
+        elseif ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
+        else { & "$root\Trial.exe" guest-launch $pipe }
+        $clientCode = $LASTEXITCODE
+    }
     Write-Output "Client exit=$clientCode"
 } finally {
     $svc = Get-Service $name
@@ -70,24 +87,32 @@ try {
     if ($LASTEXITCODE -or (Get-Service $name -ErrorAction SilentlyContinue)) { throw 'Service not removed' }
     Write-Output 'Temporary service removed'
     Get-Content "$root\client\client.txt","$root\evidence\service.txt" -ErrorAction Continue
-    if ($Loss -and !$crash -and !$owned) {
+    if ($owner) {
+        Get-Content "$root\evidence\witness.txt","$root\launcher.txt","$root\errors.txt" -ErrorAction Continue
+    } elseif ($Loss -and !$crash -and !$owned) {
         Get-Content "$root\evidence\$Loss.txt","$root\evidence\witness.txt" -ErrorAction Continue
     }
-    if (Get-Process -Name Trial,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
+    if (Get-Process -Name Trial,Reader224,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
     $sessions = logman.exe query -ets
     if ($LASTEXITCODE) { $sessions | Select-Object -Last 3 }
     $sessions | Select-String 'SpeedOfLight.Prototype224'
     if ($LASTEXITCODE) { throw 'Cannot enumerate sessions' }
     $left = @($sessions | Select-String -SimpleMatch 'SpeedOfLight.Prototype224')
-    if ($crash -and $clientCode -eq 42 -and $left.Count -eq 1) {
-        Write-Output '::warning::The primary ETW session outlived its collector. Discard the isolated guest.'
-    } elseif ($left.Count -or ($crash -and $clientCode -eq 42)) {
+    if (($crash -or $owner) -and $clientCode -eq 42 -and $left.Count -eq 1) {
+        Write-Output '::warning::The primary ETW session outlived its controller. Discard the isolated guest.'
+    } elseif ($left.Count -or (($crash -or $owner) -and $clientCode -eq 42)) {
         throw 'Inconsistent ETW cleanup evidence'
     } else {
         Write-Output 'No collector, broker, client or trial traces remain'
     }
 }
-if ($owned) {
+if ($owner) {
+    if ($clientCode -notin 0,42 -or !(Select-String -Quiet -Path "$root\evidence\witness.txt" -Pattern 'Owner loss confirmed') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Broker lost, zero samples') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Restart preflight returned')) {
+        throw 'Controller crash evidence incomplete'
+    }
+} elseif ($owned) {
     if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Service ownership confirmed') -or
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Collector unavailable, zero samples')) {
         throw 'Service-owned trace evidence incomplete'

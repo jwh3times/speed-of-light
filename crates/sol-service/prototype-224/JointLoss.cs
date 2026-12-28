@@ -17,7 +17,7 @@ static partial class Trial
 
     static void DisposableOnly(string name, string mode)
     {
-        Require(Guid.TryParseExact(name,"N",out _) && mode is "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" &&
+        Require(Guid.TryParseExact(name,"N",out _) && mode is "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents" &&
             Environment.ProcessPath == GuestDir + "Trial.exe" &&
             File.ReadAllText(GuestDir + "disposable.txt") == $"{name} {mode}", "Disposable guest required");
     }

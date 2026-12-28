@@ -34,15 +34,23 @@ static partial class Trial
     {
         DisposableOnly(name,mode);
         using var self = Process.GetCurrentProcess();
-        Require(self.SessionId == 0 && mode is "owned-display" or "owned-presents","Guest only");
+        bool ownerLoss = mode is "owner-display" or "owner-presents";
+        Require(self.SessionId == 0 && (ownerLoss || mode is "owned-display" or "owned-presents"),"Guest only");
         using var code = PinBuild("Providers224.dll");
         using var binary = PinBuild("Reader224.exe");
-        bool display = mode == "owned-display";
+        bool display = mode is "owned-display" or "owner-display";
         string trace = RecoveryTrace(name,"guard"), competing = Name + ".Peer." + name;
-        using var peer = Collect(target,competing,12,presentsOnly:true);
+        if (ownerLoss && File.Exists(ExitMarker))
+        {
+            await OwnerRestart(name,target,client);
+            return;
+        }
+        using var peer = ownerLoss
+            ? Start(Environment.ProcessPath!,true,"guest-owner-witness",name,mode,target.ToString())
+            : Collect(target,competing,12,presentsOnly:true);
         var peerCsv = peer.StandardOutput.ReadToEndAsync();
         var peerErrors = peer.StandardError.ReadToEndAsync();
-        Rights(peer,true,"stock peer");
+        Rights(peer,true,ownerLoss ? "observer" : "stock peer");
         var total = Stopwatch.StartNew();
         while (!peer.HasExited && Query(competing).error != 0 && total.ElapsedMilliseconds < 2000)
             await Task.Delay(25);
@@ -83,8 +91,10 @@ static partial class Trial
                 Require(enabled == 0,$"Provider configuration failed {enabled}");
                 using var child = Start(GuestDir+"Reader224.exe",true,args);
                 var csv = child.StandardOutput.ReadToEndAsync();
-                var errors = child.StandardError.ReadToEndAsync();
+                var errors = ownerLoss ? ReadDxgiMarker(child,target) : child.StandardError.ReadToEndAsync();
                 Rights(child,true,"attached reader");
+                if (ownerLoss)
+                    File.WriteAllText(Participants,$"{self.Id} {Birth(self)} {child.Id} {Birth(child)} {identity:N} {target}");
                 var active = Stopwatch.StartNew();
                 int flushes = 0;
                 while (!child.HasExited && active.ElapsedMilliseconds < (crash ? 1800 : 5000))
@@ -97,6 +107,15 @@ static partial class Trial
                 }
                 if (crash && !child.HasExited)
                 {
+                    if (ownerLoss)
+                    {
+                        Require(await errors.WaitAsync(TimeSpan.FromSeconds(1)) == "ready" && File.Exists(ExitMarker),
+                            "Missing target events or observer");
+                        VerifyOwner();
+                        Require(!child.HasExited && !peer.HasExited && Query(competing).error == 0,"Lost reader or peer");
+                        Console.WriteLine($"Target DXGI received. Service exiting without stop, flushes={flushes}");
+                        Environment.Exit(SimulatedExit);
+                    }
                     Require(child.Id != peer.Id && flushes > 0,"Invalid child");
                     child.Kill();
                 }
