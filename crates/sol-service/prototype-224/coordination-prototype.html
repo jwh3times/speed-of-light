@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coordinated cleanup • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+#state{grid-template-columns:repeat(3,1fr)}#steps{gap:4px}#steps button{margin-bottom:6px}
+@media(max-width:620px){#state{grid-template-columns:repeat(2,1fr)}section{padding:15px}}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>When can capture restart?</h1>
+<p>Send cleanup and restart requests while capture A is closing. Can a delayed request affect capture B? This simulation runs in memory. It never touches Windows or your GPU.</p>
+<section aria-label="Coordinator state" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav>
+<section><p id="guide"></p><div id="steps"></div></section>
+<h2>Try any action</h2><div id="actions"></div>
+</main>
+<script>
+const initial=()=>({phase:"Active",id:"A",restart:false,closes:0,starts:0,joined:0,note:"Capture A is running. Only its owner may begin cleanup."});
+function step(before,a){
+ const s={...before};
+ const say=note=>({...s,note});
+ const block=note=>({...s,phase:"Blocked",restart:false,note});
+ if(s.phase==="Blocked")return say("Still blocked. A late reply cannot prove what is active now. No new operation started.");
+ if(s.phase==="Idle")return say(s.id+" is retired. Old requests have no authority to restart capture.");
+ if(a==="timeout" && ["Closing","Opening"].includes(s.phase))
+   return block("The wait expired. The operation might still finish, so a retry would be unsafe.");
+ if(["close","restart","closeB"].includes(a)){
+   const id=a==="closeB"?"B":"A";
+   if(id!==s.id || s.phase==="Opening")return say("Request refused. It does not match a capture available for cleanup.");
+   if(a==="restart")s.restart=true;
+   if(s.phase==="Closing"){
+     s.joined++;
+     return say("Joined the existing cleanup. No second close was issued.");
+   }
+   s.phase="Closing";s.closes++;
+   return say("One cleanup started. Wait for confirmation that "+id+" is absent.");
+ }
+ if(s.phase==="Closing"){
+   if(a==="unclear")return block("The old capture may still exist. No start will be attempted.");
+   if(a==="absent"){
+     if(!s.restart)return {...s,phase:"Idle",note:s.id+" is gone. No restart was requested."};
+     return {...s,phase:"Opening",starts:s.starts+1,restart:false,note:"A is gone. One attempt to open B now has exclusive access to the coordinator."};
+   }
+ }
+ if(s.phase==="Opening"){
+   if(a==="occupied")return block("Another capture holds the name. Leave it untouched.");
+   if(a==="opened")return {...s,phase:"Active",id:"B",note:"B has a new identity. Late requests for A are refused."};
+ }
+ return say("This event has no pending operation to complete. Nothing changed.");
+}
+</script>
+<script>
+const actions={close:"Clean up A",restart:"Restart A",absent:"Confirm absence",opened:"B opened",closeB:"Clean up B",unclear:"Cleanup uncertain",occupied:"Name occupied",timeout:"Deadline expires"};
+const cases=[
+ ["Overlap","Two restarts join one cleanup. Try a delayed request for A once B is running.",["close","restart","restart","absent","opened","close","closeB","absent"]],
+ ["Close only","Finish cleanup without a restart. Then deliver an old restart request.",["close","close","absent","restart"]],
+ ["Unknown outcome","If cleanup cannot be confirmed, a queued restart cannot proceed.",["restart","unclear","restart"]],
+ ["Name taken","An independent capture takes the name after A disappears.",["restart","absent","occupied","restart"]],
+ ["Late cleanup","Deliver success after the cleanup deadline.",["restart","timeout","absent","restart"]],
+ ["Late start","The new capture might have opened even though its reply arrived too late.",["restart","absent","timeout","opened","closeB"]]
+];
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const fields={"Phase":s.phase,"Active capture":s.phase==="Active"?s.id:s.phase==="Blocked"?"Unknown":"None confirmed","Restart queued":s.restart?"Yes":"No","Cleanups started":s.closes,"Start attempts":s.starts,"Requests joined":s.joined};
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=s.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>

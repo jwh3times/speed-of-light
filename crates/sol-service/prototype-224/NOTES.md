@@ -25,6 +25,9 @@ in 3 ms and 1 ms. It refused a late request after another capture reused
 the name. In [two follow-up runs](#delayed-cleanup), a read-only query
 through the old handle identified the replacement. An earlier identity
 check alone cannot justify a later cleanup request.
+The [single-owner simulation](#coordinating-cleanup-and-restart) grouped
+64 overlapping requests into one cleanup and one restart in each of 1,000
+mixed rounds. A missed deadline blocked further work.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1092,3 +1095,67 @@ when it is claimed and serialize cleanup and restart through one owner.
 This is a candidate for coordinating our own requests. It cannot rule out
 external session changes, a crash during handoff or loss of both processes.
 Keep refusing cleanup when ownership is uncertain.
+
+## Coordinating cleanup and restart
+
+**Can concurrent callers share one cleanup and wait for proof of absence
+before restarting?** Yes in the in-memory prototype. In 1,000 mixed rounds
+with 64 requests per round, the owner ran 1,000 original cleanups and
+1,000 exclusive starts. In a separate step in each round the replacement
+closed once, and a duplicate request was refused.
+
+Open the [interactive walkthrough](coordination-prototype.html) directly.
+To run the C# simulation from this directory with the Windows .NET 10 SDK,
+use the following command.
+
+```powershell
+dotnet run --project Trial.csproj -c Release -r win-x64 -- coordinate
+```
+
+The `coordinate` command returns before the desktop and service paths.
+It needs no collector, tracing rights or running game. The browser shows
+the decisions step by step. The C# run exercises the concurrent callers.
+
+### What overlapped
+
+[CaptureOwner](Coordination.cs) holds one current capture ID. The first
+caller moves that capture to closing under a lock. Other callers for the
+same ID share the pending result. The prototype treats a cleanup request
+as permission to finish the current capture. It does not cancel a restart
+requested by another caller. An explicit user disable would need separate
+handling.
+
+The simulated backend holds the cleanup reply until all 64 requests have
+arrived. The mixed rounds use 32 cleanup and 32 restart requests. They
+overlap while waiting for that reply, regardless of how many worker
+threads the scheduler uses. Only a confirmed absence permits an exclusive
+start. While opening, the owner refuses requests for both the old ID and
+the unpublished new ID. The new ID becomes active only on success.
+
+The run also exercised nine scenarios with 64 callers each.
+
+| Scenario | Original cleanups | Start attempts | Shared result |
+| --- | ---: | ---: | --- |
+| Cleanup only | 1 | 0 | Idle |
+| Restart requested by the last caller | 1 | 1 | Active |
+| Mixed cleanup and restart | 1 | 1 | Active |
+| Original still present | 1 | 0 | Blocked |
+| Unknown cleanup result | 1 | 0 | Blocked |
+| Cleanup deadline, then late success | 1 | 0 | Blocked |
+| Name taken before exclusive start | 1 | 1 | Blocked |
+| Start failed | 1 | 1 | Blocked |
+| Start deadline, then late success | 1 | 1 | Blocked |
+
+The deadline cases cancel the wait under controlled timing, then supply
+a successful completion. The failed start and cancelled waits print
+simulated failures. The owner stays blocked and never retries.
+
+### Limits and decision
+
+Use a single owner to coordinate requests within one process. A blocked
+owner cannot establish what is running. In particular a start could finish
+after its deadline. Before resuming, the service would need fresh evidence
+of absence or ownership. The prototype has no automatic recovery path.
+The simulation does not address a change outside this owner, loss of its
+process, or a real Windows stop during session replacement. Keep #224 open
+and #225 blocked.
