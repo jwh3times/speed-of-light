@@ -72,6 +72,8 @@
 - `docs/vendor-apis.md`: NVML, NVAPI, ADLX, IGCL and PresentMon, what is used and what is
   missing. Update when a backend starts or stops using a vendor API (`crates/sol-nvidia/`,
   `sol-amd/`, `sol-intel/`).
+- `docs/research/presentmon.md`: evidence for the frame metrics design in #24. Revisit when
+  evaluating a different PresentMon release or capture method.
 - `docs/landscape.md`: competitors and the positioning this project takes. `owner-only`.
 - `GLOSSARY.md`: the project's domain language (service, startup takeover, firmware control,
   crash guard, …), one tight definition per term with the words to avoid. No implementation

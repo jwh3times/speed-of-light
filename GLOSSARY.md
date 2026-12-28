@@ -28,6 +28,49 @@ _Avoid_: fake server, spoofed service, squatter
 The thin translation layer between the service and one vendor's API.
 _Avoid_: driver, plugin, provider
 
+## Frame monitoring
+
+**Frame target**:
+The one running instance of a game or application whose frames are being measured. Two copies of
+the same game are separate targets, even when they share an **App rule**.
+
+**Automatic targeting**:
+Following the foreground game as the **Frame target**. Switching to an ordinary window pauses
+measurement and keeps the target selected.
+
+**Target lock**:
+The user's choice to keep measuring a particular **Frame target** even in the background.
+The lock ends when the user releases it or that instance exits.
+
+**Frame capture**:
+Live observation of the frames of one **Frame target**. Several **Clients** can share a capture.
+_Avoid_: recording, benchmark
+
+**Game session**:
+One run of a game, from launch to exit. Pausing measurement leaves the session intact, while
+relaunching the same game starts a new session with its own history.
+_Avoid_: frame capture, Windows session
+
+**Displayed FPS**:
+The rate at which frames from the **Frame target** change on screen. It includes generated
+frames that reach the display and excludes frames that never appear.
+_Avoid_: refresh rate
+
+**Application FPS**:
+The rate at which the **Frame target** renders frames of its own, excluding frames added by
+frame generation. It can differ from **Displayed FPS**.
+_Avoid_: presented FPS
+
+**Frame time**:
+The interval in milliseconds between successive changes on screen from the same **Frame target**.
+The live reading is the mean of those intervals over the last second.
+_Avoid_: render time, input latency
+
+**1% low**, **0.1% low**:
+The rate in FPS for the slowest 1% or 0.1% of displayed frames from one **Frame target**.
+It is 1,000 divided by the mean **Frame time** in milliseconds for those frames.
+_Avoid_: minimum FPS, percentile cutoff
+
 ## Fans
 
 **Firmware control**:
