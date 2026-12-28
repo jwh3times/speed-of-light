@@ -1,5 +1,6 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
-param([ValidateSet('display','presents','crash-display','crash-presents')][string]$Loss)
+param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents')][string]$Loss)
+$owned = $Loss -in 'owned-display','owned-presents'
 $crash = $Loss -in 'crash-display','crash-presents'
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -30,6 +31,7 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (!$vs) { throw 'Visual C++ required' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+if ($owned) { & "$PSScriptRoot\build-reader.ps1" }
 cl.exe /nologo /EHsc /MT /LD Warp.cpp d3d11.lib user32.lib /link /OUT:C:\Sol224Trial\Warp.dll
 if ($LASTEXITCODE) { throw 'WARP workload build failed' }
 if ($Loss) {
@@ -55,7 +57,7 @@ try {
     if ($config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.PathName -ne $binary) { throw 'Wrong service configuration' }
     sc.exe start $name
     if ($LASTEXITCODE) { throw 'Broker start failed' }
-    if ($crash) { & "$root\Trial.exe" guest-launch $pipe crash }
+    if ($crash -or $owned) { & "$root\Trial.exe" guest-launch $pipe crash }
     elseif ($Loss) { & "$root\Trial.exe" guest-launch $pipe loss }
     else { & "$root\Trial.exe" guest-launch $pipe }
     $clientCode = $LASTEXITCODE
@@ -68,7 +70,7 @@ try {
     if ($LASTEXITCODE -or (Get-Service $name -ErrorAction SilentlyContinue)) { throw 'Service not removed' }
     Write-Output 'Temporary service removed'
     Get-Content "$root\client\client.txt","$root\evidence\service.txt" -ErrorAction Continue
-    if ($Loss -and !$crash) {
+    if ($Loss -and !$crash -and !$owned) {
         Get-Content "$root\evidence\$Loss.txt","$root\evidence\witness.txt" -ErrorAction Continue
     }
     if (Get-Process -Name Trial,PresentMon-2.6.1-x64 -ErrorAction SilentlyContinue) { throw 'Process survived' }
@@ -85,7 +87,12 @@ try {
         Write-Output 'No collector, broker, client or trial traces remain'
     }
 }
-if ($crash) {
+if ($owned) {
+    if ($clientCode -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Service ownership confirmed') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Collector unavailable, zero samples')) {
+        throw 'Service-owned trace evidence incomplete'
+    }
+} elseif ($crash) {
     if ($clientCode -notin 0,42 -or !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Crash observation complete') -or
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Collector unavailable, zero samples')) {
         throw 'Collector crash evidence incomplete'

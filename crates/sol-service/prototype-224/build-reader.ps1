@@ -1,0 +1,26 @@
+# Build only inside the disposable hosted runner. No registry, SDK service or runtime install.
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REF -ne 'refs/heads/prototype/224-presentmon') {
+    throw 'Requires the isolated prototype job'
+}
+$upstream = Join-Path $env:GITHUB_WORKSPACE 'upstream224'
+$revision = git -C $upstream rev-parse HEAD
+if ($LASTEXITCODE -or $revision -ne '95d0312ab564d89f4b98278a3501ba347259f6cb') { throw 'Check PresentMon source revision' }
+git -C $upstream apply --unidiff-zero "$PSScriptRoot\reader.patch"
+if ($LASTEXITCODE) { throw 'Cannot separate reader from controller' }
+$out = 'C:\Sol224Trial'
+$build = Join-Path $upstream 'build224'
+msbuild.exe "$upstream\PresentMon\ConsoleApplication.sln" /nologo /m:2 /v:minimal /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$build\"
+if ($LASTEXITCODE) { throw 'Console reader build failed' }
+$reader = @(Get-ChildItem -LiteralPath $build -File -Filter 'PresentMon*.exe')
+if ($reader.Count -ne 1) { throw 'Expected one reader' }
+Copy-Item -LiteralPath $reader[0].FullName -Destination "$out\Reader224.exe"
+$libs = @(Get-ChildItem -LiteralPath $build -File -Filter '*.lib' | Where-Object { $_.Name -match '^(PresentData|IPMCommonUtilities).*\.lib$' })
+if ($libs.Count -ne 2) { Get-ChildItem $build -Name; throw 'Expected provider and common libraries' }
+cl.exe /nologo /std:c++latest /EHsc /MT /LD /DNDEBUG /DWIN32_LEAN_AND_MEAN "/I$upstream\PresentData" "/I$upstream" "/I$upstream\IntelPresentMon" "$PSScriptRoot\Providers.cpp" $libs.FullName advapi32.lib shell32.lib tdh.lib user32.lib /link /LTCG /OUT:C:\Sol224Trial\Providers224.dll
+if ($LASTEXITCODE) { throw 'Provider configuration build failed' }
+foreach ($file in 'Reader224.exe','Providers224.dll') {
+    $hash = (Get-FileHash "$out\$file").Hash
+    Set-Content -LiteralPath "$out\$file.sha256" -Value $hash -Encoding ascii -NoNewline
+    Write-Output "Built $file $hash"
+}

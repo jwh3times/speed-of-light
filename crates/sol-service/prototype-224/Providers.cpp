@@ -1,0 +1,18 @@
+// Throwaway #224. Link Intel's provider selection into the service only.
+// Keep provider flags aligned with the two reader configurations in Owned.cs.
+#include "PresentMonTraceConsumer.hpp"
+#include "PresentMonTraceSession.hpp"
+
+extern "C" __declspec(dllexport)
+ULONG Configure224(TRACEHANDLE handle, const GUID* session, int display)
+{
+    try {
+        auto options = std::make_unique<PMTraceConsumer>(8192);
+        options->mTrackDisplay = display != 0;
+        options->mTrackFrameType = display != 0;
+        // Both guest images are build 26100 with event ID filtering.
+        return EnableProvidersListing(handle, session, options.get(), true, true);
+    } catch (...) {
+        return ERROR_INVALID_DATA;
+    }
+}
