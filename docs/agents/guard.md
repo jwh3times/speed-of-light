@@ -1,8 +1,16 @@
 # Guard
 
-The commands and paths `scripts/guard.mjs` stops here, on top of the rules it applies everywhere.
-Each `##` heading is one setting, defined in `.agents/skills/open-pr/settings/guard.md`. The ask
-rules enforce `AGENTS.md` rule 5: nothing writes to the user's GPU without their word.
+These rules supplement the shared rules in `scripts/guard.mjs`. Each `##` heading is one
+setting, defined in `.agents/skills/open-pr/settings/guard.md`.
+
+Under `AGENTS.md` rule 5, obtain the user's permission before running any command listed
+under **Ask commands**. This includes service installation, removal and startup profile
+changes even with `--simulate`.
+
+Claude Code prompts on `ask`. Codex skips untrusted hooks and lets an `ask` decision through
+without prompting even when the hook is trusted. In Codex, ask the user directly and wait
+for approval before calling the tool. During a delivery run, the guard turns `ask` into
+`deny` for the session running it and its subagents.
 
 ## Deny commands
 
