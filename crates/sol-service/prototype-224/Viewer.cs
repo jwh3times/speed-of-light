@@ -23,6 +23,9 @@ static partial class Trial
 
     static async Task RenderSeparate(string name)
     {
+        using var log = File.CreateText(GuestDir + @"client\renderer.txt");
+        log.AutoFlush = true;
+        Console.SetOut(log);
         using var self = Process.GetCurrentProcess();
         Rights(self,false,"renderer");
         using var target = await JoinViewer(name + ".target");
@@ -37,9 +40,7 @@ static partial class Trial
         using var self = Process.GetCurrentProcess();
         Rights(self,false,"viewer");
         Denied();
-        using var target = Start(Environment.ProcessPath!,true,"guest-render",name);
-        var output = target.StandardOutput.ReadToEndAsync();
-        var errors = target.StandardError.ReadToEndAsync();
+        using var target = Start(Environment.ProcessPath!,false,"guest-render",name);
         try
         {
             using (var first = await JoinViewer(name))
@@ -63,8 +64,7 @@ static partial class Trial
         finally
         {
             Require(target.WaitForExit(25000),"Renderer timeout");
-            Console.WriteLine(await output);
-            Console.WriteLine(await errors);
+            Console.WriteLine(File.ReadAllText(GuestDir + @"client\renderer.txt"));
         }
         Require(target.ExitCode == 0,"Renderer failed");
     }
