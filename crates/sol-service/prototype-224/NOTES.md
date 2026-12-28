@@ -13,6 +13,8 @@ After [abrupt broker exit](#abrupt-broker-exit) a surviving restricted helper
 confirmed cleanup in 46 ms. Waiting for the collector timer took 3,921 ms.
 With [both owners gone](#joint-broker-and-helper-loss), the collector
 removed its trace after about four more seconds in two disposable guests.
+**Cleanup failed when [PresentMon itself exited abruptly](#abrupt-collector-exit).**
+Both disposable guests still reported a running ETW session after the workload.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -728,3 +730,57 @@ left the primary collector alive long enough to clean up its own trace.
 Recovery after the collector itself dies remains unproven. Keep refusing
 occupied trace names. No result here establishes that a matching name is
 safe to stop.
+
+## Abrupt collector exit
+
+**Does PresentMon's deadline clean up the ETW session if PresentMon itself dies?**
+No. Both [isolated Windows Server 2025 jobs](https://github.com/jwh3times/speed-of-light/actions/runs/52214415739)
+found the primary session running at the end of the 21-second workload. The
+five-second collector timer and the [earlier helper](#abrupt-broker-exit)
+cannot be treated as proof of cleanup after collector failure.
+
+| Primary mode | Forced exit after launch | Primary rows discarded | Last broker query after exit | Independent rows |
+| --- | ---: | ---: | ---: | ---: |
+| Display tracking | 1,349 ms | 0 | Active at 10,750 ms | 1,595 |
+| Present calls only | 1,343 ms | 165 | Active at 10,660 ms | 1,609 |
+
+Each row is one disposable guest using the Direct3D 11 WARP fixture. The
+client lacked tracing rights. The broker and both collectors ran under
+LocalService with only SeChangeNotifyPrivilege. [CollectorCrash.cs](CollectorCrash.cs)
+waited for both traces and successful flushes, then forcibly terminated only
+the pinned PresentMon 2.6.1 child it had launched. This simulated loss of the
+process without its normal shutdown handler. The primary exited with code
+-1 in each guest. An empty display stream provides no frame-rate evidence.
+
+- Both clients received an unavailable result and zero samples. The broker
+  discarded partial output. The independent collectors ran their full
+  twelve seconds and their traces disappeared.
+- The restart and launch checks both refused the occupied name immediately
+  after exit and again after eight seconds. These checks ran in the surviving
+  broker. No replacement collector was launched.
+- A separate query after the workload returned success for the orphan and
+  4201 for the independent capture. After the temporary service was removed
+  and trial processes had exited, Windows still listed the original ETW
+  session as running. We did not stop any session by name. Containment
+  relied on disposal of the guests. The experiment does not measure how
+  long the orphan would have survived on a persistent machine.
+
+The jobs passed their evidence checks and emitted **cleanup warnings**.
+The guest launcher returns 42 for a surviving primary trace. The script
+checks this against the session list. A successful job here means that the
+fault and its outcome were observed.
+
+### Repeat only in disposable guests
+
+Restore the [one-time workflow](https://github.com/jwh3times/speed-of-light/blob/eab0c7aa52056b936615ada10c3b70c14372a6c7/.github/workflows/prototype-224.yml)
+on the prototype branch. It runs [guest.ps1](guest.ps1) with
+`-Loss crash-display` and `-Loss crash-presents` in separate GitHub-hosted
+Windows guests. Inspect the final guest query, the Windows session list
+and the independent collector's exit in each log. Retire the workflow
+afterward. Keep this fault off persistent hosts.
+
+**Decision.** Keep #224 open and #225 blocked. The console's cleanup failed
+when the trace owner died. Evaluate a design where a surviving controller
+can prove ownership of the exact session and close it independently of the
+consumer. Keep refusing unverified sessions. Any extra service or broader
+privileges still require a separate decision.
