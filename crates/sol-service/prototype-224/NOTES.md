@@ -19,6 +19,10 @@ The [service-owned trace](#service-owned-trace) follow-up cleared the session
 in 2 ms after reader loss in both guests. The reader was a modified build.
 **[When the service crashed](#controller-crash), the trace survived.**
 The restarted service refused capture and left the occupied trace alone.
+A [restricted helper](#restricted-helper-after-controller-loss) that
+received the original controller value before the crash confirmed cleanup
+in 3 ms and 1 ms. It refused a late request after another capture reused
+the name. The gap between checking identity and stopping remains open.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -946,9 +950,89 @@ witness, client and Windows session list in each log. Remove the workflow
 afterward. Keep this fault off persistent machines.
 
 **Decision.** Keep #224 open and #225 blocked. Service ownership alone
-protects against reader loss only while the controller survives. Next,
-test whether a restricted helper can use the original controller handle
-after broker loss. Require refusal when the original session disappears
-and a different session reuses its name. If both processes die, cleanup
-still needs separate evidence. Each guest registered only the temporary
-broker. No Intel service was installed.
+protects against reader loss only while the controller survives. The
+[restricted helper trial](#restricted-helper-after-controller-loss) below
+tests whether a survivor can close the original session. Each guest
+registered only the temporary broker. No Intel service was installed.
+
+## Restricted helper after controller loss
+
+**Can a helper close the original trace after the service dies and then
+refuse a late cleanup request when another collector reuses the name?**
+
+**Yes, in both [disposable guests](https://github.com/jwh3times/speed-of-light/actions/runs/52223998745).**
+The helper closed the original session by handle. A separate observer
+confirmed absence before starting a new capture under the same name.
+
+| Primary mode | Helper confirmed absence | Witness confirmed absence | New GUID observed | Replacement rows | Independent rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Display tracking | 3 ms | 18 ms | 38 ms | 1,068 | 2,268 |
+| Present calls only | 1 ms | 2 ms | 32 ms | 1,086 | 2,309 |
+
+These are single observations. Each process started its own clock when
+it confirmed the broker's exit. The last two time columns use the witness
+clock. The reader exited normally in each guest.
+
+**The old handle still answered queries.** After name reuse, the query
+through the original controller value returned success in each guest.
+The returned GUID differed from the original. The name query also showed
+a different GUID. The helper refused the repeated cleanup request without
+issuing a second stop. The restarted service refused to reuse the name.
+The replacement GUID stayed unchanged across both refusals. The logs do
+not establish which session the old handle resolved to.
+
+Both replacement captures ran for their full eight seconds. Both
+independent captures ran for 17 seconds. The stock collectors returned
+only rows for the selected PID and removed their own traces. The client
+received zero samples across disconnect and reconnect. The guest scripts
+removed the temporary services and verified no trial processes or traces
+remained.
+
+All service-side processes ran as LocalService in session 0 with only
+`SeChangeNotifyPrivilege`. The filtered client in session 2 lacked
+administrator and Performance Log Users rights. Its trace start failed
+with access denied. No Intel service was installed.
+
+### Method
+
+[Owned.cs](Owned.cs) starts a separate LocalService child before launching
+the modified reader. The broker sends the original controller value,
+session GUID, broker PID and creation time once through redirected standard
+input. The helper receives no control information from the client. It
+checks the live broker using a process handle and verifies the session
+through the controller value and a read-only name query before arming.
+
+The broker waits for a DXGI event for the selected app and exits with
+code 73 without cleanup. [Rescue.cs](Rescue.cs) waits for the original
+broker process to signal and checks the exit code. It repeats both GUID
+checks. Only if they agree does it request a stop using the original
+controller value and a null name. It then checks for absence.
+
+A separate witness independently checks for absence and waits for the
+reader to exit. It starts a stock eight-second PresentMon capture of the
+same app using the vacated name and checks for a different GUID. The helper
+then repeats the original cleanup request. The guest restarts the service
+while the replacement is active. Both the helper and restarted broker
+must leave the replacement intact. A second stock collector uses a
+different name for 17 seconds across the entire experiment.
+
+### Reproduce in disposable guests
+
+Restore the [temporary workflow](https://github.com/jwh3times/speed-of-light/blob/6291ff9291367e727f611294670fa9fa4c743d47/.github/workflows/prototype-224.yml)
+on the prototype branch. It runs [guest.ps1](guest.ps1) with
+`-Loss rescue-display` and `-Loss rescue-presents` in separate hosted
+Windows guests. Check the helper and witness logs, the service restart,
+both stock captures and the final Windows session list. Retire the
+workflow afterward. Keep the fault off persistent machines.
+
+### Decision
+
+Keep #224 open and #225 blocked. A successful query through an old handle
+is insufficient proof of ownership. Here the replacement was already
+running before the helper checked identity. Checking the GUID and issuing
+the stop are separate operations. The experiment cannot rule out a swap
+between them. Next, force that ordering in a disposable guest with two
+test-owned sessions and check whether the original handle can refer to
+the replacement. Also unresolved are loss of both processes and a crash
+before handoff. These Windows Server 2025 WARP runs measure trace lifetime.
+Displayed-frame accuracy and latency still need a hardware-backed trial.
