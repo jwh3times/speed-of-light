@@ -1,4 +1,4 @@
-// Throwaway #224. Only the isolated guest path uses the SCM.
+// Throwaway #224. LocalService fixture for the guest and authorized desktop trials.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -156,7 +156,7 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session, bool hardware = false) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0) : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
@@ -165,14 +165,14 @@ static partial class Trial
                 log.AutoFlush = true;
                 Console.SetOut(log);
                 Console.SetError(log);
-                try { await Observe(name, sid, session, hardware ? "hardware" : "guest").WaitAsync(TimeSpan.FromSeconds(40)); }
+                try { await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth).WaitAsync(TimeSpan.FromSeconds(45)); }
                 catch (Exception e) { Console.WriteLine(e); }
                 finally { Stop(); }
             });
         }
     }
 
-    static async Task Observe(string name, string sid, int session, string trial)
+    static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0)
     {
         using var self = Process.GetCurrentProcess();
         bool service = trial is "guest" or "hardware";
@@ -215,19 +215,35 @@ static partial class Trial
                 if (trial != "guest") Console.WriteLine(
                     $"Result: typed intervals={baseline}, plain intervals={plain}, present-only rows={presented}");
             }
+            if (game > 0)
+            {
+                await writer.WriteLineAsync("select game");
+                Require(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)) == game.ToString(),
+                    "Unexpected game selection");
+                try
+                {
+                    using var selected = CheckGame(game, birth, sid, session);
+                    int frames = await TrialPass(false, true, selected);
+                    Console.WriteLine($"Game intervals={frames}");
+                }
+                catch (Win32Exception e) { Console.WriteLine($"Game refused: {e.Message} code={e.NativeErrorCode}"); }
+                catch (InvalidOperationException e) { Console.WriteLine($"Game unavailable: {e.Message}"); }
+            }
             await writer.WriteLineAsync("trace complete");
             Console.WriteLine("ETW trial complete");
             return;
 
-            async Task<int> TrialPass(bool presentsOnly, bool frameType)
+            async Task<int> TrialPass(bool presentsOnly, bool frameType, SafeProcessHandle? selected = null)
             {
+                int targetId = selected == null ? pid : game;
+                if (selected != null) Require(Live(selected), "Game exited");
                 Console.WriteLine($"Display tracking={!presentsOnly} frame type={frameType}");
                 var trace = Name + "." + Guid.NewGuid().ToString("N");
-                using var pm = Collect(pid, trace, 5, presentsOnly: presentsOnly, frameType: frameType);
+                using var pm = Collect(targetId, trace, 5, presentsOnly: presentsOnly, frameType: frameType);
                 var errors = pm.StandardError.ReadToEndAsync();
                 var capture = pm.StandardOutput.ReadToEndAsync();
                 Check(pm, "collector");
-                if (trial != "guest") await writer.WriteLineAsync("render");
+                if (selected == null && trial != "guest") await writer.WriteLineAsync("render");
                 int flushes = 0, ticks = 0;
                 uint lost = 0;
                 var clock = Stopwatch.StartNew();
@@ -243,7 +259,8 @@ static partial class Trial
                     await Task.Delay(50);
                 }
                 Require(pm.HasExited, "Collector timeout");
-                if (trial != "guest")
+                if (selected != null) Require(Live(selected), "Game exited, discard the pass");
+                else if (trial != "guest")
                 {
                     var evidence = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(4));
                     Console.WriteLine(evidence);
@@ -263,12 +280,12 @@ static partial class Trial
                 foreach (var line in lines.Skip(1))
                 {
                     var row = line.Split(',');
-                    Require(id >= 0 && row.Length == cols.Length && row[id] == pid.ToString(), "Unexpected row");
+                    Require(id >= 0 && row.Length == cols.Length && row[id] == targetId.ToString(), "Unexpected row");
                     if (presentsOnly) continue;
                     Require(display >= 0, "Missing display column");
                     if (row[display] == "NA") { drops++; continue; }
                     if (double.TryParse(row[display],out double ms) && double.IsFinite(ms) && ms > 0 && ++samples <= 3)
-                        await writer.WriteLineAsync($"displayed={ms}ms");
+                        await writer.WriteLineAsync($"{(selected != null ? "game " : "")}displayed={ms}ms");
                 }
                 Console.WriteLine($"PID-matched rows={Math.Max(0, lines.Length-1)}");
                 if (!presentsOnly) Console.WriteLine($"displayed={samples} undisplayed={drops}");

@@ -13,7 +13,7 @@ static partial class Trial
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     static extern int Hardware(out int presents, out int occluded, out int changes, out int resets);
 
-    static async Task HardwareClient(string pipeName, int broker)
+    static async Task HardwareClient(string pipeName, int broker, int game = 0)
     {
         using var self = Process.GetCurrentProcess();
         Rights(self, false, "client");
@@ -34,6 +34,11 @@ static partial class Trial
         while (await reader.ReadLineAsync() is string line)
         {
             if (line == "trace complete") return;
+            if (line == "select game" && game > 0)
+            {
+                await writer.WriteLineAsync(game.ToString());
+                continue;
+            }
             if (line != "render") { Console.WriteLine("Client received " + line); continue; }
             Require(SetThreadExecutionState(2) != 0, "Display request failed");
             int hr = Hardware(out int presents, out int occluded, out int changes, out int resets);
@@ -61,6 +66,8 @@ static partial class Trial
     {
         switch (args[0])
         {
+            case "display-game":
+                return GameReference(int.Parse(args[1]), long.Parse(args[2]));
             case "display-desktop":
                 Desktop("reference");
                 return Filtered("local", "display-filtered", true);
@@ -68,13 +75,14 @@ static partial class Trial
                 Desktop("filtered");
                 return 0;
             case "display-client":
-                HardwareClient(args[1], int.Parse(args[2])).GetAwaiter().GetResult();
+                HardwareClient(args[1], int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 0).GetAwaiter().GetResult();
                 return 0;
             case "display-launch":
                 Require(Guid.TryParseExact(args[1],"N",out _) && int.Parse(args[2]) > 0, "Bad guest parameters");
-                return Filtered($"{args[1]} {int.Parse(args[2])}", "display-client");
+                return Filtered($"{args[1]} {int.Parse(args[2])} {(args.Length > 3 ? int.Parse(args[3]) : 0)}", "display-client");
             case "display-service":
-                System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]), true)
+                System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]), true,
+                    args.Length == 6 ? int.Parse(args[4]) : 0, args.Length == 6 ? long.Parse(args[5]) : 0)
                     { ServiceName = GuestService, AutoLog = false });
                 return 0;
             default: throw new ArgumentException("Unknown display mode");

@@ -1,4 +1,4 @@
-// Throwaway #224. Windows x64. Only the isolated guest experiment uses the SCM.
+// Throwaway #224. Windows x64. The guest and explicitly authorized host service trials use the SCM.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

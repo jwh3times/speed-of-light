@@ -1,6 +1,8 @@
 # Prototype 224 • Can an unelevated client see displayed frames?
 
-**Verdict — a filtered desktop collector delivered displayed intervals.**
+**Verdict — LocalService delivered displayed intervals across sessions for the test
+window. It could not verify the separate game.** See the
+[Windows 11 host trial](#windows-11-localservice-and-separate-game).
 The [Windows 11 hardware comparison](#windows-11-hardware-comparison) succeeded with
 existing tracing rights. The previous LocalService VM saw only present calls.
 See the [restricted service experiment](#restricted-service-experiment) for the follow-up.
@@ -343,3 +345,59 @@ display passes return no intervals, retain the failure and check the present-onl
 Do not turn that pass into displayed FPS. If a display pass succeeds, record which flags
 worked. Separate-game identity checks and a production launch path still need proof.
 Keep #224 open and #225 blocked pending the guest evidence.
+
+## Windows 11 LocalService and separate game
+
+**What worked?** On the same RTX 3080 Ti desktop as the hardware comparison, the
+on-demand broker and its pinned PresentMon 2.6.1 x64 children ran as LocalService in
+session 0. They had only SeChangeNotifyPrivilege, with neither Administrator nor
+Performance Log Users enabled. A filtered client in the interactive session had those
+same two roles disabled and got access denied from StartTrace. It received measured
+intervals from the service for its own hardware-rendered window. The broker rejected
+PID zero and an unrelated PID.
+
+| Five-second pass | DXGI advances | Matching rows | Displayed | Undisplayed |
+| --- | ---: | ---: | ---: | ---: |
+| Display tracking and frame type | 55 | 56 | 56 | 0 |
+| Display tracking only | 41 | 42 | 41 | 1 |
+| Present calls only | 37 | 36 | n/a | n/a |
+
+All three passes exited successfully, had zero observed loss and returned trace status
+4201 after exit. DXGI advances are a sampled activity check. The fixture delivers samples
+after the trace drains. These observations establish cross-session display visibility,
+without establishing accuracy, production latency or fan-loop deadlines.
+
+**Where did the separate game fail?** An ordinary desktop reference with existing tracing
+rights verified a live Call of Duty window and obtained 415 displayed intervals on one swap
+chain. No drops or trace loss were reported. Estimated end-to-reader age was 222.1 ms
+at the median, 1,271.4 ms at p95 and 1,665.0 ms at worst. The 500 ms target was exceeded
+even before UI refresh. The game was already running. Gameplay and menus were uncontrolled.
+
+The temporary service subsequently received a request from the filtered client for that
+specific game. Windows denied OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION (error 5)
+before the broker could establish the target owner and lifetime. **No service trace was
+started for the game.** The result does not identify the cause of the denial or imply the
+same result for every game. No access controls or token permissions were relaxed.
+
+### Reproduction details
+
+- [Game.cs](Game.cs) checks the selected cod.exe image, creation FILETIME, user SID and
+  session. The desktop mode is `Trial.exe display-game <pid> <creation-filetime>`.
+  It uses the existing fast console settings and requires existing trace rights.
+- For the explicitly approved host trial, a one-time administrator setup staged a
+  hash-checked self-contained build in a protected directory. It registered only
+  Sol224Trial, checked the demand-start account and privilege list before starting,
+  and removed the registration and files afterward. The launcher was bound to this
+  instance and was discarded. The original guest script remains guest-only.
+- To include a game when reproducing the experiment in an isolated test environment,
+  append its selected PID and creation FILETIME to the broker's `display-service`
+  arguments and its PID to the interactive `display-launch` arguments. The client
+  requests that PID after the three self-target passes. The service verifies it
+  independently. Check the game result separately from the ETW completion line.
+- A separate host check found no remaining trial registry entry, service, staging
+  folder, process or trace. The prototype used no GPU control backend.
+
+**Decision.** Keep the least-privilege identity for further work on #224. Establish a
+trustworthy way for the service to verify a separate game or return unavailable.
+Repeat against a second consenting application to distinguish a general permission
+problem from a target-specific one. Keep #225 blocked. The SDK decision stays open.
