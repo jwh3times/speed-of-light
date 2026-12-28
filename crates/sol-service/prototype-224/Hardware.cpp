@@ -2,13 +2,20 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <cstdio>
 using Microsoft::WRL::ComPtr;
 
-extern "C" __declspec(dllexport) HRESULT Hardware(int* presented, int* occluded, int* advances, int* resets)
+#ifdef STANDALONE
+constexpr int left = 300, lifetime = 100000;
+#else
+constexpr int left = 32, lifetime = 4250;
+extern "C" __declspec(dllexport)
+#endif
+HRESULT Hardware(int* presented, int* occluded, int* advances, int* resets)
 {
     *presented = *occluded = *advances = *resets = 0;
     HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"STATIC", L"Trial 224",
-        WS_POPUP | WS_VISIBLE, 32, 220, 192, 128, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        WS_POPUP | WS_VISIBLE, left, 220, 192, 128, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd) return HRESULT_FROM_WIN32(GetLastError());
     struct Cleanup { HWND window; ~Cleanup() { DestroyWindow(window); } } cleanup{hwnd};
     DXGI_SWAP_CHAIN_DESC desc{};
@@ -35,10 +42,11 @@ extern "C" __declspec(dllexport) HRESULT Hardware(int* presented, int* occluded,
     if (FAILED(hr)) return hr;
     DXGI_FRAME_STATISTICS last{};
     bool valid = false;
-    auto end = GetTickCount64() + 4250;
+    auto end = GetTickCount64() + lifetime;
     while (GetTickCount64() < end) {
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        if (!IsWindow(hwnd)) break;
         float color[] = {0.08f, 0.25f + (*presented % 120) / 400.f, 0.45f, 1.f};
         context->ClearRenderTargetView(view.Get(), color);
         hr = swap->Present(0, 0);
@@ -61,3 +69,15 @@ extern "C" __declspec(dllexport) HRESULT Hardware(int* presented, int* occluded,
     }
     return hr;
 }
+
+#ifdef STANDALONE
+// Ordinary desktop process. No IPC, tracing or custom security descriptor.
+int main()
+{
+    int presented, occluded, advances, resets;
+    HRESULT hr = Hardware(&presented, &occluded, &advances, &resets);
+    std::printf("Standalone hr=%08lX presents=%d occluded=%d displayAdvances=%d resets=%d\n",
+        static_cast<unsigned long>(hr), presented, occluded, advances, resets);
+    return FAILED(hr) || advances < 2 ? 1 : 0;
+}
+#endif

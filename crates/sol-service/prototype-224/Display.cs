@@ -13,7 +13,7 @@ static partial class Trial
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     static extern int Hardware(out int presents, out int occluded, out int changes, out int resets);
 
-    static async Task HardwareClient(string pipeName, int broker, int game = 0)
+    static async Task HardwareClient(string pipeName, int broker, int game = 0, long standaloneBirth = 0)
     {
         using var self = Process.GetCurrentProcess();
         Rights(self, false, "client");
@@ -36,6 +36,17 @@ static partial class Trial
             if (line == "trace complete") return;
             if (line == "select game" && game > 0)
             {
+                // Diagnostic only. The broker independently checks the same process.
+                if (standaloneBirth > 0)
+                {
+                    using var identity = WindowsIdentity.GetCurrent();
+                    try
+                    {
+                        using var window = CheckGame(game, standaloneBirth, identity.User!.Value, self.SessionId, true);
+                        Console.WriteLine("Filtered client verified the separate window");
+                    }
+                    catch (Exception e) { Console.WriteLine($"Client identity check failed: {e.Message}"); }
+                }
                 await writer.WriteLineAsync(game.ToString());
                 continue;
             }
@@ -66,6 +77,8 @@ static partial class Trial
     {
         switch (args[0])
         {
+            case "display-window":
+                return GameReference(int.Parse(args[1]), long.Parse(args[2]), true);
             case "display-game":
                 return GameReference(int.Parse(args[1]), long.Parse(args[2]));
             case "display-desktop":
@@ -75,14 +88,17 @@ static partial class Trial
                 Desktop("filtered");
                 return 0;
             case "display-client":
-                HardwareClient(args[1], int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 0).GetAwaiter().GetResult();
+                HardwareClient(args[1], int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 0,
+                    args.Length > 4 ? long.Parse(args[4]) : 0).GetAwaiter().GetResult();
                 return 0;
             case "display-launch":
                 Require(Guid.TryParseExact(args[1],"N",out _) && int.Parse(args[2]) > 0, "Bad guest parameters");
-                return Filtered($"{args[1]} {int.Parse(args[2])} {(args.Length > 3 ? int.Parse(args[3]) : 0)}", "display-client");
+                return Filtered($"{args[1]} {int.Parse(args[2])} {(args.Length > 3 ? int.Parse(args[3]) : 0)} {(args.Length > 4 ? long.Parse(args[4]) : 0)}", "display-client");
+            case "display-window-service":
             case "display-service":
                 System.ServiceProcess.ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]), true,
-                    args.Length == 6 ? int.Parse(args[4]) : 0, args.Length == 6 ? long.Parse(args[5]) : 0)
+                    args.Length == 6 ? int.Parse(args[4]) : 0, args.Length == 6 ? long.Parse(args[5]) : 0,
+                    args[0] == "display-window-service")
                     { ServiceName = GuestService, AutoLog = false });
                 return 0;
             default: throw new ArgumentException("Unknown display mode");

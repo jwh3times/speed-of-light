@@ -15,5 +15,7 @@ Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
 cl.exe /nologo /EHsc /MT /LD Hardware.cpp "/Fo$root\display224.obj" d3d11.lib user32.lib /link "/IMPLIB:$root\display224.lib" "/OUT:$out\Display224.dll"
 if ($LASTEXITCODE) { throw 'Hardware workload build failed' }
+cl.exe /nologo /EHsc /MT /DSTANDALONE Hardware.cpp "/Fo$root\window224.obj" d3d11.lib user32.lib /link "/OUT:$root\Sol224Window.exe"
+if ($LASTEXITCODE) { throw 'Standalone workload build failed' }
 Copy-Item -LiteralPath "$PSScriptRoot\run-guest.ps1" -Destination $out
 Write-Output "Built $out"

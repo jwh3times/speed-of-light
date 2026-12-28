@@ -1,7 +1,8 @@
 # Prototype 224 • Can an unelevated client see displayed frames?
 
-**Verdict — LocalService delivered displayed intervals across sessions for the test
-window. It could not verify the separate game.** See the
+**Verdict — LocalService delivered displayed intervals across sessions for the client's
+own window. It could not verify either separate process.** See the
+[standalone comparison](#separate-direct3d-process) and
 [Windows 11 host trial](#windows-11-localservice-and-separate-game).
 The [Windows 11 hardware comparison](#windows-11-hardware-comparison) succeeded with
 existing tracing rights. The previous LocalService VM saw only present calls.
@@ -401,3 +402,44 @@ same result for every game. No access controls or token permissions were relaxed
 trustworthy way for the service to verify a separate game or return unavailable.
 Repeat against a second consenting application to distinguish a general permission
 problem from a target-specific one. Keep #225 blocked. The SDK decision stays open.
+
+## Separate Direct3D process
+
+**Is the denial specific to Call of Duty?** No. The restricted broker received the same
+access denial for our own standalone application. This result does not establish why
+Windows denied either individual request.
+
+The [hardware workload](Hardware.cpp) now builds both as the client's display fixture
+and as `Sol224Window.exe`. The latter is an ordinary interactive process with the default
+Windows security descriptor. It has no anti-cheat, trace controller or broker connection.
+The desktop launcher kept it alive across the whole comparison. Neither the process
+permissions nor account memberships were changed.
+
+| Observation on Windows 11 | Result |
+| --- | --- |
+| Five-second interactive reference | 142 displayed intervals on one surface, no reported loss, median reader age 204.8 ms |
+| Filtered desktop client | Direct tracing denied. Verified the separate window's image, creation time, user and session. |
+| LocalService observing the pipe client's own window | 128 displayed intervals with frame typing, 134 without, 84 rows in a separate present-only pass |
+| LocalService verifying the standalone process | OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION returned error 5. No trace started for this target. |
+
+The standalone renderer reported 918 successful presents, 78 occlusions and 904 observed
+DXGI advances across its entire lifetime. These are distinct from the five-second sample.
+Both the service and collector ran in session 0 with only SeChangeNotifyPrivilege.
+The service used the PID supplied by Windows for the connected client's own rendering.
+Selecting another process required an independent identity check. The desktop client's
+success was diagnostic only. The service did not accept that result as authorization.
+
+To reproduce the reference, run `build-display.ps1` and start `target/Sol224Window.exe`
+from the worktree root as an ordinary desktop process. During its 100-second lifetime
+run `target/guest224/Trial.exe display-window <pid> <creation-filetime>`. The time is
+the process StartTime converted to UTC and then Windows FILETIME. The service comparison
+used the approved host procedure above, replacing `display-service` with
+`display-window-service` and passing the standalone PID and creation FILETIME after
+the broker PID to `display-launch`. The fixture refuses a different executable or a
+changed process identity. The standalone app, temporary service, registration, staging
+directory, setup files and ETW sessions were verified absent afterward.
+
+**Decision.** Keep #224 open. The next design question is how a trusted broker can verify
+a separate target under the caller's actual access rights and bind that identity to the
+capture request. Retain refusal on unverifiable identity. More game samples alone will
+not resolve this permission boundary.

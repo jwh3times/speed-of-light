@@ -20,7 +20,7 @@ static partial class Trial
     static bool Live(SafeProcessHandle p) =>
         GetExitCodeProcess(p.DangerousGetHandle(), out int code) && code == 259;
 
-    static SafeProcessHandle CheckGame(int pid, long birth, string sid, int session)
+    static SafeProcessHandle CheckGame(int pid, long birth, string sid, int session, bool standalone = false)
     {
         Require(pid > 0 && birth > 0, "Missing game identity");
         var p = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
@@ -32,7 +32,7 @@ static partial class Trial
             var path = new StringBuilder(32768);
             int size = path.Capacity;
             Require(QueryFullProcessImageNameW(p, 0, path, ref size) &&
-                Path.GetFileName(path.ToString()).Equals("cod.exe",StringComparison.OrdinalIgnoreCase),
+                Path.GetFileName(path.ToString()).Equals(standalone ? "Sol224Window.exe" : "cod.exe",StringComparison.OrdinalIgnoreCase),
                 "Unexpected game image");
             if (!OpenProcessToken(p, 8, out var token)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Game token query denied");
             using (token)
@@ -56,12 +56,12 @@ static partial class Trial
         catch { p.Dispose(); throw; }
     }
 
-    static int GameReference(int pid, long birth)
+    static int GameReference(int pid, long birth, bool standalone = false)
     {
         using var who = WindowsIdentity.GetCurrent();
         using var self = Process.GetCurrentProcess();
         Verify(self, Birth(self), "reference", true);
-        using var game = CheckGame(pid,birth,who.User!.Value,self.SessionId);
+        using var game = CheckGame(pid,birth,who.User!.Value,self.SessionId,standalone);
         using var target = Process.GetProcessById(pid);
         using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         Run(output,target,self,"fast").GetAwaiter().GetResult();

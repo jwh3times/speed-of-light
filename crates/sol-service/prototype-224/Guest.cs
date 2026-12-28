@@ -156,7 +156,7 @@ static partial class Trial
         throw new IOException("No completion");
     }
 
-    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0) : ServiceBase
+    sealed class GuestBroker(string name, string sid, int session, bool hardware = false, int game = 0, long birth = 0, bool standalone = false) : ServiceBase
     {
         protected override void OnStart(string[] args)
         {
@@ -165,14 +165,14 @@ static partial class Trial
                 log.AutoFlush = true;
                 Console.SetOut(log);
                 Console.SetError(log);
-                try { await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth).WaitAsync(TimeSpan.FromSeconds(45)); }
+                try { await Observe(name, sid, session, hardware ? "hardware" : "guest", game, birth, standalone).WaitAsync(TimeSpan.FromSeconds(45)); }
                 catch (Exception e) { Console.WriteLine(e); }
                 finally { Stop(); }
             });
         }
     }
 
-    static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0)
+    static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0, bool standalone = false)
     {
         using var self = Process.GetCurrentProcess();
         bool service = trial is "guest" or "hardware";
@@ -222,7 +222,7 @@ static partial class Trial
                     "Unexpected game selection");
                 try
                 {
-                    using var selected = CheckGame(game, birth, sid, session);
+                    using var selected = CheckGame(game, birth, sid, session, standalone);
                     int frames = await TrialPass(false, true, selected);
                     Console.WriteLine($"Game intervals={frames}");
                 }
