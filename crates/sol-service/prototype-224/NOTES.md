@@ -40,6 +40,9 @@ expires when its session stops. Never reuse it to identify a later capture.
 In the [GPU control trial](#capture-failure-and-gpu-control), every
 simulated device status matched the run with capture disabled, even
 when a stop was still pending at service shutdown.
+The [live viewer trial](#viewer-disconnect-and-fresh-capture) confirmed
+cleanup and a fresh start in both Windows guests. The independent capture
+kept receiving events. Displayed intervals remain unverified on this path.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1357,3 +1360,77 @@ surviving restricted controller can finish its own capture when a viewer
 leaves, report the outcome and accept a fresh request while an independent
 capture continues. A lost controller still gives no successor authority to
 stop a trace.
+
+## Viewer disconnect and fresh capture
+
+**Can one restricted controller complete its own stop after the viewer
+disconnects, then accept a new request while another capture continues?**
+Yes in [both isolated Windows jobs](https://github.com/jwh3times/speed-of-light/actions/runs/52234719782).
+[Replay the observations](viewer-prototype.html) in a browser.
+
+| Controller mode | Disconnect to absence | Reader rows before / fresh | Peer rows before / between / during fresh / after | Longest peer gap |
+| --- | ---: | ---: | ---: | ---: |
+| [Display tracking](https://github.com/jwh3times/speed-of-light/actions/runs/52234719782/job/161530306192) | 1.48 ms | 0 / 0 | 69 / 29 / 102 / 497 | 32.37 ms |
+| [Present calls only](https://github.com/jwh3times/speed-of-light/actions/runs/52234719782/job/161530306503) | 1.63 ms | 65 / 95 | 67 / 29 / 100 / 495 | 31.99 ms |
+
+The clock starts when the service observes end of stream on the viewer
+pipe and ends after the first absence check. It excludes disconnect
+detection and reader exit. These are single observations. The service
+also waited for a normal reader exit before acknowledging cleanup.
+
+### What ran
+
+Both guests ran Windows Server 2025 Datacenter 10.0.26100 with Hyper-V
+Video 10.0.26100.1150. A filtered viewer launched a separate process
+running the windowed [Direct3D 11 WARP workload](Warp.cpp) for 21 seconds.
+It reported 1,056 and 1,058 successful presents respectively, with no
+occlusions. These totals include time outside both captures.
+
+The viewer and renderer ran in session 2. Direct tracing from the viewer
+returned access denied. The controller, modified reader and independent
+stock PresentMon 2.6.1 ran as LocalService in session 0. All five roles
+reported only SeChangeNotifyPrivilege, no administrator access and no
+Performance Log Users membership.
+
+1. The renderer registered its own PID on a separate connection. The
+   [controller](Viewer.cs) checked the account through the pipe ACL, the
+   session and the connecting PID. It refused PID zero and the viewer's
+   PID. The renderer connection stayed open throughout.
+2. Once the reader confirmed a selected DXGI event, the viewer closed
+   its pipe while the reader and renderer were still running. The original
+   controller verified its live session, stopped it once by handle and
+   checked absence. It retained no authority over that session afterwards.
+3. The same viewer reconnected on a fresh pipe. After confirmation it
+   waited 500 ms to leave a measurable gap, then explicitly selected the
+   renderer again. The controller checked absence again and started a new
+   session with a new GUID under the same name. Both rounds refused an
+   occupied name and ended with stop status 0, query status 4201 and
+   zero reported ETW loss.
+4. The independent console tracked present calls for the selected renderer
+   on its own 14-second timer. The service checked its GUID while capturing
+   and after each reader exited. We grouped its 697 and 691 rows by
+   `CPUStartQPCTime` against the service's disconnect, fresh start and final
+   absence timestamps. Coverage in all four windows supports continuity.
+   It cannot exclude individual missing events. Both guests confirmed
+   service removal and no surviving trial processes or traces.
+
+### Reproduction and limits
+
+The [first attempt](https://github.com/jwh3times/speed-of-light/actions/runs/52234259032)
+failed before capture. Windows denied the filtered viewer's attempt to set up
+redirected output pipes. Both guests cleaned up. The successful revision
+writes renderer diagnostics to the existing guest client folder with the
+same permissions.
+
+To repeat, restore the [one-time job](https://github.com/jwh3times/speed-of-light/blob/1d289aed622deeda2d1f60fb7bf7341bcca2d17f/.github/workflows/prototype-224.yml)
+on the disposable branch. Its two hosted Windows jobs build the
+[modified reader](reader.patch) and run [guest.ps1](guest.ps1) in
+`viewer-display` and `viewer-presents` modes. Retire the workflow afterwards.
+
+The viewer received lifecycle messages only. Both display readers saw
+target DXGI events but emitted no display rows. Displayed intervals remain
+unavailable. This cooperative renderer does not demonstrate verification of
+an independently launched game, and the controller survived throughout.
+Keep #224 open and #225 blocked. The next comparison needs a GPU-backed
+Windows 11 desktop, the standalone hardware renderer and the same controller
+to verify delivery of displayed intervals before and after reconnect.
