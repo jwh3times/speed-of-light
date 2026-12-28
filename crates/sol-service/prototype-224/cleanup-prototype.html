@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cleanup • Prototype 224</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 5vw 60px;max-width:1140px;background:#f6f6f3;color:#1c252a;font:16px/1.5 system-ui}
+small,dt{color:#536069;font-size:13px;font-weight:600}small{letter-spacing:.1em}h1{font-size:clamp(28px,5vw,46px);line-height:1.12;letter-spacing:-.04em;margin:.4em 0}p{max-width:77ch;margin:10px 0 16px}h2{font-size:18px;margin:24px 0 10px}
+section{background:white;border:1px solid #d8dfdf;border-radius:12px;padding:18px 22px;margin:16px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#note{border-left:4px solid #007368;padding-left:12px;margin:20px 0 0}button{margin:3px 5px 3px 0;border:1px solid #acb7b9;background:white;border-radius:6px;color:inherit;font:inherit;font-size:14px;padding:9px 13px;cursor:pointer}
+button:hover{background:#e5f3f0}button:focus-visible{outline:3px solid #007368;outline-offset:2px}
+button[aria-pressed=true],button.next{background:#00695d;color:white;border-color:#00695d}
+button:disabled{opacity:.65;cursor:default}#reset{float:right}#steps{display:flex;flex-wrap:wrap}#state div:first-child dd{color:#00695d}#guide{min-height:46px}
+</style>
+<main>
+<button id="reset">Reset</button><small>SPEED OF LIGHT &nbsp; / &nbsp; PROTOTYPE 224</small>
+<h1>Which capture may we close?</h1>
+<p>Can an old request close a new capture that uses the same name? Compare two requests sharing one record with a capture that changes outside that record. This model runs in memory and sends no commands to Windows.</p>
+<section aria-label="Cleanup state" aria-live="polite"><dl id="state"></dl><p id="note"></p></section>
+<h2>Walk through a case</h2><nav aria-label="Walkthroughs" id="tabs"></nav>
+<section><p id="guide"></p><div id="steps"></div></section>
+<h2>Try any action</h2><div id="actions"></div>
+</main>
+<script>
+const initial = () => ({live:"A",record:"A",pending:null,result:"Waiting",note:"Capture A is active. Its cleanup request can be used once."});
+function step(before,action){
+  const s={...before};
+  const say=(result,note)=>({...s,result,note});
+  if(action==="check"){
+    if(s.pending)return say("Already waiting","The first checked request is still pending.");
+    if(!s.live || s.live!==s.record)return say("Refused","No matching capture to check.");
+    s.pending=s.record;
+    return say("Checked","The request was valid at this instant. Other actions can still happen before it runs.");
+  }
+  if(action==="finish"){
+    if(s.record!=="A" || s.live!=="A")return say("Refused","The original capture is no longer available.");
+    s.live=s.record=null;
+    return say("A closed","A second request finished first and retired the record for A.");
+  }
+  if(action==="start"){
+    if(s.record || s.live)return say("Refused","The name is still occupied.");
+    s.live=s.record="B";
+    return say("B opened","This capture has a fresh identity even though it reused the name.");
+  }
+  if(action==="outside"){
+    if(s.live!=="A")return say("Refused","This example needs capture A.");
+    s.live="B";
+    return say("Records disagree","The active capture changed outside the model. The local record still says A.");
+  }
+  if(!s.pending)return say("Refused","Check a request before trying to use it.");
+  const id=s.pending;
+  s.pending=null;
+  if(s.record!==id)return say("Refused","The old request cannot claim a record that has been retired or replaced.");
+  s.record=null;
+  if(s.live!==id)return say("Unsafe decision","The local record accepted A while B was active. The simulation stops here. It cannot predict how Windows would handle a stop.");
+  s.live=null;
+  return say(id+" closed","The request matched the active capture and consumed its record.");
+}
+</script>
+<script>
+const actions={check:"Check request",finish:"Finish A first",start:"Start B",outside:"Replace A outside the model",send:"Use checked request"};
+const cases=[
+ ["Name reused","Hold a request for A while a second request finishes. Start B under the same name, then try the old request.",["check","finish","start","send"]],
+ ["Normal cleanup","Use a checked request immediately. Try to use it again.",["check","send","send"]],
+ ["Outside change","Replace A without updating the local record. A single-use record alone cannot protect against this change.",["check","outside","send"]]
+];
+const el=id=>document.getElementById(id);
+let state,tab,count;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function choose(i){tab=i;state=initial();count=0;show()}
+function run(a,guided){state=step(state,a);count=guided?count+1:-1;show()}
+function show(){
+ const s=state;
+ const fields={"Active capture":s.live||"None","Local record":s.record||"None","Checked request":s.pending||"None","Last decision":s.result};
+ el("state").replaceChildren(...Object.entries(fields).map(([label,value])=>{const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;div.append(dt,dd);return div}));
+ el("note").textContent=s.note;
+ Array.from(el("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ const [,intro,keys]=cases[tab];
+ el("guide").textContent=intro;
+ el("steps").replaceChildren(...keys.map((a,i)=>{const b=button((i+1)+". "+actions[a],()=>run(a,true));b.disabled=i!==count;if(i===count)b.className="next";return b}));
+ if(count<0||count===keys.length)el("steps").append(button("Restart walkthrough",()=>choose(tab)));
+}
+for(const [key,title] of Object.entries(actions))el("actions").append(button(title,()=>run(key,false)));
+cases.forEach(([name],i)=>el("tabs").append(button(name,()=>choose(i))));
+el("reset").onclick=()=>choose(tab);choose(0);
+</script></html>

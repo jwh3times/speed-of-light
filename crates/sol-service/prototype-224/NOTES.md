@@ -22,7 +22,9 @@ The restarted service refused capture and left the occupied trace alone.
 A [restricted helper](#restricted-helper-after-controller-loss) that
 received the original controller value before the crash confirmed cleanup
 in 3 ms and 1 ms. It refused a late request after another capture reused
-the name. The gap between checking identity and stopping remains open.
+the name. In [two follow-up runs](#delayed-cleanup), a read-only query
+through the old handle identified the replacement. An earlier identity
+check alone cannot justify a later cleanup request.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1031,8 +1033,62 @@ Keep #224 open and #225 blocked. A successful query through an old handle
 is insufficient proof of ownership. Here the replacement was already
 running before the helper checked identity. Checking the GUID and issuing
 the stop are separate operations. The experiment cannot rule out a swap
-between them. Next, force that ordering in a disposable guest with two
-test-owned sessions and check whether the original handle can refer to
-the replacement. Also unresolved are loss of both processes and a crash
+between them. The [follow-up](#delayed-cleanup) checks which session a
+query identifies after name reuse and models the delayed decision in
+memory. Also unresolved are loss of both processes and a crash
 before handoff. These Windows Server 2025 WARP runs measure trace lifetime.
 Displayed-frame accuracy and latency still need a hardware-backed trial.
+
+## Delayed cleanup
+
+**Which capture does the old controller value identify after the original
+session ends and another collector reuses the name?** In both
+[Windows Server 2025 guests](https://github.com/jwh3times/speed-of-light/actions/runs/52226531311),
+the read-only query returned the replacement's GUID. The original and the
+independent capture both had different GUIDs.
+
+| Original mode | Helper confirmed absence | Witness observed replacement | Replacement rows | Independent rows |
+| --- | ---: | ---: | ---: | ---: |
+| Display tracking | 3 ms | 39 ms | 1,063 | 2,260 |
+| Present calls only | 2 ms | 39 ms | 1,054 | 2,246 |
+
+Each process measured from its own confirmation of broker exit. The times
+are single observations. The helper ran as restricted LocalService. The
+stock replacement ran eight seconds and the independent capture ran 17
+seconds. Both ended normally in each guest. The restarted broker refused
+the occupied name, the client received zero samples and the final checks
+found no trial services, processes or traces.
+
+### Live observation and simulation
+
+[Rescue.cs](Rescue.cs) copied the accepted identity into memory, closed
+the original once and waited for the witness to start the replacement.
+While that capture was live, the helper queried the old controller value
+and compared the returned GUID with all three identities. It sent no stop
+to the replacement. This establishes the query result only. The effect of
+a delayed stop on Windows remains untested.
+
+[CleanupGap.cs](CleanupGap.cs) replayed the delayed request against a
+single-use record in memory. The model refused the old request after the
+first close and again after name reuse. It accepted the fresh request
+once and refused a duplicate. Each decision used a simulated record.
+The model cannot issue a Windows command.
+
+Open the [cleanup walkthrough](cleanup-prototype.html) in a browser.
+**Name reused** shows why a retired record rejects a duplicate.
+**Outside change** shows the remaining risk if the active session changes
+without updating the local record.
+
+### Reproduce in disposable guests
+
+The [temporary workflow](https://github.com/jwh3times/speed-of-light/blob/bef771271119518e900d024ccfbc57abb7031ef1/.github/workflows/prototype-224.yml)
+on the prototype branch ran [guest.ps1](guest.ps1) with `-Loss gap-display`
+and `-Loss gap-presents`. Inspect the read-only identity comparison, model
+decisions, both collector durations and final trace checks. Keep service
+faults off persistent machines and retire the workflow after use.
+
+**Decision.** Keep #224 open and #225 blocked. Retire each cleanup request
+when it is claimed and serialize cleanup and restart through one owner.
+This is a candidate for coordinating our own requests. It cannot rule out
+external session changes, a crash during handoff or loss of both processes.
+Keep refusing cleanup when ownership is uncertain.
