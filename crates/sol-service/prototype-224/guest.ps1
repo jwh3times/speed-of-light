@@ -1,6 +1,7 @@
 # Disposable GitHub Windows VM only. No product service, driver, user or group changes.
-param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents')][string]$Loss)
-$owner = $Loss -in 'owner-display','owner-presents'
+param([ValidateSet('display','presents','crash-display','crash-presents','owned-display','owned-presents','owner-display','owner-presents','rescue-display','rescue-presents')][string]$Loss)
+$rescue = $Loss -in 'rescue-display','rescue-presents'
+$owner = $rescue -or $Loss -in 'owner-display','owner-presents'
 $owned = $Loss -in 'owned-display','owned-presents'
 $crash = $Loss -in 'crash-display','crash-presents'
 $ErrorActionPreference = 'Stop'
@@ -88,6 +89,7 @@ try {
     Write-Output 'Temporary service removed'
     Get-Content "$root\client\client.txt","$root\evidence\service.txt" -ErrorAction Continue
     if ($owner) {
+        if ($rescue) { Get-Content "$root\evidence\helper.txt" -ErrorAction Continue }
         Get-Content "$root\evidence\witness.txt","$root\launcher.txt","$root\errors.txt" -ErrorAction Continue
     } elseif ($Loss -and !$crash -and !$owned) {
         Get-Content "$root\evidence\$Loss.txt","$root\evidence\witness.txt" -ErrorAction Continue
@@ -107,6 +109,13 @@ try {
     }
 }
 if ($owner) {
+    if ($rescue -and ($clientCode -ne 0 -or
+        !(Select-String -Quiet -Path "$root\evidence\helper.txt" -Pattern 'Stale cleanup refused') -or
+        !(Select-String -Quiet -Path "$root\evidence\service.txt" -Pattern 'Restart refused replacement') -or
+        !(Select-String -Quiet -Path "$root\evidence\witness.txt" -Pattern 'Replacement completed normally') -or
+        !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Restart preflight returned occupied, zero samples'))) {
+        throw 'Restricted helper cleanup evidence incomplete'
+    }
     if ($clientCode -notin 0,42 -or !(Select-String -Quiet -Path "$root\evidence\witness.txt" -Pattern 'Owner loss confirmed') -or
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Broker lost, zero samples') -or
         !(Select-String -Quiet -Path "$root\client\client.txt" -Pattern 'Restart preflight returned')) {

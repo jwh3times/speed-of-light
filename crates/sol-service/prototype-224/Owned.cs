@@ -34,15 +34,16 @@ static partial class Trial
     {
         DisposableOnly(name,mode);
         using var self = Process.GetCurrentProcess();
-        bool ownerLoss = mode is "owner-display" or "owner-presents";
+        bool rescue = RescueMode(mode);
+        bool ownerLoss = rescue || mode is "owner-display" or "owner-presents";
         Require(self.SessionId == 0 && (ownerLoss || mode is "owned-display" or "owned-presents"),"Guest only");
         using var code = PinBuild("Providers224.dll");
         using var binary = PinBuild("Reader224.exe");
-        bool display = mode is "owned-display" or "owner-display";
+        bool display = mode is "owned-display" or "owner-display" or "rescue-display";
         string trace = RecoveryTrace(name,"guard"), competing = Name + ".Peer." + name;
         if (ownerLoss && File.Exists(ExitMarker))
         {
-            await OwnerRestart(name,target,client);
+            await OwnerRestart(name,target,client,rescue);
             return;
         }
         using var peer = ownerLoss
@@ -89,6 +90,8 @@ static partial class Trial
                 Guid providerId = identity;
                 uint enabled = Configure224(control,ref providerId,display ? 1 : 0);
                 Require(enabled == 0,$"Provider configuration failed {enabled}");
+                using var helper = rescue ? StartRescue(name,mode,self,control,identity) : null;
+                if (rescue) await Marker(Armed,2000);
                 using var child = Start(GuestDir+"Reader224.exe",true,args);
                 var csv = child.StandardOutput.ReadToEndAsync();
                 var errors = ownerLoss ? ReadDxgiMarker(child,target) : child.StandardError.ReadToEndAsync();
@@ -115,6 +118,7 @@ static partial class Trial
                         Require(errors.IsCompleted && await errors == "ready" && File.Exists(ExitMarker),
                             "Missing target events or observer");
                         VerifyOwner();
+                        Require(helper == null || !helper.HasExited,"Lost cleanup helper");
                         Require(!child.HasExited && !peer.HasExited && Query(competing).error == 0,"Lost reader or peer");
                         Console.WriteLine($"Target DXGI received. Service exiting without stop, flushes={flushes}");
                         Environment.Exit(SimulatedExit);

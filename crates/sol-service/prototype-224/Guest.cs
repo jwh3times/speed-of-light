@@ -225,7 +225,7 @@ static partial class Trial
     static async Task Observe(string name, string sid, int session, string trial, int game = 0, long birth = 0, bool standalone = false)
     {
         using var self = Process.GetCurrentProcess();
-        bool service = trial is "guest" or "hardware" or "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents";
+        bool service = RescueMode(trial) || trial is "guest" or "hardware" or "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents";
         void Check(Process p, string role)
         {
             if (trial == "reference") Verify(p, Birth(p), role, true);
@@ -256,7 +256,7 @@ static partial class Trial
             // Self-only target. The fixture's launcher holds its process handle until it exits.
             using var verified = File.Open(ConsolePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             Require(Convert.ToHexString(SHA256.HashData(verified)) == Pin, "Digest mismatch");
-            if (trial is "owned-display" or "owned-presents" or "owner-display" or "owner-presents")
+            if (RescueMode(trial) || trial is "owned-display" or "owned-presents" or "owner-display" or "owner-presents")
             {
                 await OwnedTrial(name,trial,pid,writer);
                 return;
@@ -367,6 +367,11 @@ static partial class Trial
             if (args.Length == 3 && args[2] == "crash") return CrashClient(args[1]);
             return Filtered(args[1] + (args.Length == 3 && args[2] == "loss" ? " loss" : ""));
         }
+        if (args[0] == "guest-rescue")
+        {
+            Rescue(args[1],args[2]).GetAwaiter().GetResult();
+            return Environment.ExitCode;
+        }
         if (args[0] == "guest-owner-witness")
         {
             OwnerWitness(args[1],args[2],int.Parse(args[3])).GetAwaiter().GetResult();
@@ -380,7 +385,7 @@ static partial class Trial
         if (args[0] == "guest-broker")
         {
             ServiceBase.Run(new GuestBroker(args[1], args[2], int.Parse(args[3]),
-                guestMode: args.Length == 5 && args[4] is "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents" ? args[4] : "guest")
+                guestMode: args.Length == 5 && (RescueMode(args[4]) || args[4] is "display" or "presents" or "crash-display" or "crash-presents" or "owned-display" or "owned-presents" or "owner-display" or "owner-presents") ? args[4] : "guest")
                 { ServiceName = GuestService, AutoLog = false });
             return 0;
         }
