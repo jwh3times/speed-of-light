@@ -10,6 +10,16 @@ git -C $upstream apply --unidiff-zero "$PSScriptRoot\reader.patch"
 if ($LASTEXITCODE) { throw 'Cannot separate reader from controller' }
 $out = 'C:\Sol224Trial'
 $build = Join-Path $upstream 'build224'
+# Skip the CLI framework, unrelated pipe transports and vendor reflection.
+$common = Join-Path $upstream 'IntelPresentMon\CommonUtilities\CommonUtilities.vcxproj'
+[xml]$project = Get-Content -LiteralPath $common -Raw
+foreach ($unit in @($project.Project.ItemGroup.ClCompile)) {
+    if ($unit.Include -match '^(cli\\|pipe\\|ref\\|log\\NamedPipe)') {
+        [void]$unit.ParentNode.RemoveChild($unit)
+    }
+}
+$project.Save($common)
+$env:INCLUDE = "$env:GITHUB_WORKSPACE\cereal224\include;$env:GITHUB_WORKSPACE\headers224;$upstream;$env:INCLUDE"
 msbuild.exe "$upstream\PresentMon\ConsoleApplication.sln" /nologo /m:2 /v:minimal /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$build\"
 if ($LASTEXITCODE) { throw 'Console reader build failed' }
 $reader = @(Get-ChildItem -LiteralPath $build -File -Filter 'PresentMon*.exe')
