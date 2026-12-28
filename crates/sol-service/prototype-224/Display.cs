@@ -76,7 +76,14 @@ static partial class Trial
     static int Display(string[] args)
     {
         extended = args[0].StartsWith("display-stream") && args[^1] == "extended";
-        timing = extended || (args[0].StartsWith("display-stream") && args[^1] == "timing");
+        if (args[0] is "display-stream" or "display-stream-restricted" or "display-stream-read" &&
+            args[^1] is "ack0" or "fixed0" or "ack200" or "fixed200" or "ack300" or "fixed300")
+        {
+            schedule = args[^1];
+            fixedClock = schedule.StartsWith("fixed");
+            holdMs = int.Parse(schedule[(fixedClock ? 5 : 3)..]);
+        }
+        timing = schedule != null || extended || (args[0].StartsWith("display-stream") && args[^1] == "timing");
         switch (args[0])
         {
             case "display-stream-service":

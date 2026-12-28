@@ -13,8 +13,11 @@ using Microsoft.Win32.SafeHandles;
 static partial class Trial
 {
     static bool timing, extended;
+    static string? schedule;
+    static bool fixedClock;
+    static int holdMs;
     static int LiveBatches => extended ? 32 : 8;
-    static string TimingArg => extended ? " extended" : timing ? " timing" : "";
+    static string TimingArg => schedule != null ? " " + schedule : extended ? " extended" : timing ? " timing" : "";
     static double ClockMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
     const int PaddedBytes = 65536;
     const int PrefixBytes = 16;
@@ -26,6 +29,30 @@ static partial class Trial
         readonly StringBuilder observations = new();
         bool retired;
         int read, sent, queued, late, batches, unconfirmed;
+        double deadline;
+        int peak, busy, thin, missed;
+        double lastPoll, maxBetween, maxVerify, maxFlush, maxArrivalGap, lastArrival;
+        string? overflow;
+        public void Poll(double loop,double flush,double done)
+        {
+            if (lastPoll != 0) maxBetween = Math.Max(maxBetween,loop-lastPoll);
+            lastPoll = done;
+            maxVerify = Math.Max(maxVerify,flush-loop);
+            maxFlush = Math.Max(maxFlush,done-flush);
+        }
+
+        public void ReportPolling()
+        {
+            lock (waiting)
+            {
+                Console.WriteLine($"Poll maxima ms between={maxBetween:F2} verify={maxVerify:F2} flush={maxFlush:F2} arrivalGap={maxArrivalGap:F2}");
+                if (overflow != null)
+                {
+                    Console.WriteLine(overflow);
+                    Console.Write(observations.ToString());
+                }
+            }
+        }
         public double Cut { get; private set; }
         public long Due { get; private set; }
 
@@ -37,14 +64,31 @@ static partial class Trial
             {
                 read++;
                 if (retired) { late++; return; }
+                maxArrivalGap = Math.Max(maxArrivalGap,arrival-(lastArrival == 0 ? start : lastArrival));
+                lastArrival = arrival;
+                if (waiting.Count == 64)
+                    overflow = $"Queue full at {arrival-start:F2} ms, oldest row waited {arrival-waiting[0].Arrival:F2} ms, display span {screen-waiting[0].Screen:F2} ms";
                 Require(waiting.Count < 64,"Delivery queue overflow");
                 waiting.Add(new Frame(cpu,duration,arrival,screen));
+                peak = Math.Max(peak,waiting.Count);
             }
         }
 
         public bool Ready(long elapsed)
         {
-            lock (waiting) return !retired && elapsed >= Due && waiting.Count >= 3;
+            lock (waiting)
+            {
+                if (retired) return false;
+                if (!fixedClock || batches == 0) return elapsed >= Due && waiting.Count >= 3;
+                double now = ClockMs();
+                if (now < deadline) return false;
+                // Skip expired slots, even if a long pause left several updates ready.
+                while (deadline + 250 <= now) { missed++; deadline += 250; }
+                if (waiting.Count >= 3) return true;
+                thin++;
+                deadline += 250;
+                return false;
+            }
         }
 
         // A fresh positive check is required before any batch can leave the queue.
@@ -71,6 +115,8 @@ static partial class Trial
         public async Task<bool> Dispatch(NamedPipeServerStream pipe, StreamReader input, Stopwatch active)
         {
             double probe = ClockMs();
+            if (schedule != null && batches < LiveBatches)
+                observations.AppendLine($"Wake {batches+1} {(batches == 0 ? probe : deadline)-start:F4} {busy} {thin} {missed}");
             await pipe.WriteAsync("alive?\n"u8.ToArray());
             string? reply = await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2));
             var next = Release(reply == "yes");
@@ -97,6 +143,13 @@ static partial class Trial
             batches++;
             Require(batches <= LiveBatches,"Extra batch");
             Due = active.ElapsedMilliseconds + 250;
+            if (fixedClock)
+            {
+                if (batches == 1) deadline = probe;
+                deadline += 250;
+                while (deadline < ack) { busy++; deadline += 250; }
+            }
+            else deadline = ack + 250;
             Console.WriteLine($"Batch {batches} delivered={next.Length} at={Due-250} ms");
             if (timing)
             {
@@ -141,6 +194,8 @@ static partial class Trial
             Require(retired && Release(true).Length == 0 && waiting.Count == 0 &&
                 sent > 0 && read == sent + unconfirmed + queued + late,"Incomplete stream accounting");
             Console.WriteLine($"Stream read={read} acknowledged={sent} discarded={queued} later drain={late} outstanding={waiting.Count} unconfirmed={unconfirmed}");
+            if (schedule != null)
+                Console.WriteLine($"Schedule {schedule} peak={peak} busy={busy} thin={thin} missed={missed}");
             if (timing) Console.Write(observations.ToString());
         }
     }
@@ -171,6 +226,7 @@ static partial class Trial
                 received++;
             }
             string stamp = timing ? $" {receipt:R}" : "";
+            if (holdMs != 0) await Task.Delay(holdMs);
             await pipe.WriteAsync(Encoding.UTF8.GetBytes($"received {i} {fields.Length-2}{stamp}\n"));
         }
 

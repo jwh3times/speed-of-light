@@ -56,6 +56,9 @@ The [offline comparison](#fixed-dispatch-deadlines) brought the median
 update gap from 264 to 250 ms with fixed deadlines. Frame latency improved
 when we delayed acknowledgements by 50 or 200 ms. At the recorded pace
 the 95th percentile rose by about 2 ms.
+The [live comparison](#live-dispatch-deadlines) found shorter median gaps
+with fixed checks, but the replay missed bursts of late rows. Four fixed
+clock attempts hit the 64-row limit. Keep the schedule decision open.
 This branch is disposable. Earlier experiments appear first.
 
 ## Run it
@@ -1823,7 +1826,103 @@ boundary depends on when Windows actually runs the check.
 
 Keep #224 open and #225 blocked. This simulation excludes interrupted
 and discarded rows, assumes unchanged transfer costs and cannot explain
-the earlier 562 ms gap. Next compare the two schedules live on the
-standalone Direct3D workload with normal, 200 ms and 300 ms delayed
-acknowledgements. Record actual wake times, receipt gaps, outstanding
-batches and the final queue at shutdown before choosing a schedule.
+the earlier 562 ms gap. The [live comparison](#live-dispatch-deadlines)
+below tested the same schedules on new frame arrivals.
+
+## Live dispatch deadlines
+
+**Keep the current schedule as the baseline.** Fixed checks shortened
+the median update gap in every comparison. They did not reliably reduce
+the time from display to receipt. Four attempts on the fixed clock stopped
+at the 64-row queue limit. In one, the reader supplied two seconds of
+displayed intervals in less than a millisecond.
+
+[Explore the completed trials and download the CSV](live-schedules.html)
+by opening the file locally. Each comparison used the standalone Direct3D
+window, the existing desktop tracing rights and a viewer without those
+rights. All processes ran in the same Windows 11 desktop session. No
+service was installed. These runs cannot establish cross-session timing.
+
+### Completed measurements
+
+Each cell with two values gives **wait after acknowledgement / fixed
+clock**. Times are in milliseconds. Each rule received eight batches
+before disconnect and eight after reconnect. Gaps and wake offsets
+exclude the first batch of each stream. Wake offset measures check start
+minus the nominal due time, including any wait for three rows. Display
+to receipt uses nearest-rank percentiles over confirmed intervals. The
+two rules observed separate windows of time with different arrivals.
+
+| Order | Added delay | Intervals | Median wake offset | Median receipt gap | Longest receipt gap | Display to receipt p95 | Over 500 ms | Peak queue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reverse | 0 | 127 / 156 | 13.63 / 12.25 | 264.04 / 250.83 | 327.70 / 500.19 | 377.51 / 606.27 | 0 / 20 | 11 / 18 |
+| Reverse | 200 | 212 / 180 | 14.02 / 4.81 | 466.57 / 252.63 | 546.30 / 506.99 | 698.88 / 669.40 | 69 / 52 | 19 / 19 |
+| Reverse | 300 | 255 / 271 | 13.59 / 11.07 | 565.39 / 498.98 | 623.93 / 1,747.39 | 902.37 / 1,867.35 | 141 / 108 | 34 / 61 |
+| Forward | 0 | 119 / 118 | 9.12 / 13.53 | 260.16 / 249.87 | 265.24 / 264.81 | 371.62 / 360.89 | 0 / 0 | 11 / 11 |
+| Forward | 200 | 210 / 182 | 13.88 / 8.94 | 466.93 / 264.94 | 473.55 / 761.91 | 650.22 / 652.68 | 56 / 45 | 19 / 19 |
+| Forward | 300 | 268 / 215 | 3.26 / 7.61 | 565.73 / 498.25 | 580.02 / 515.18 | 714.95 / 810.50 | 101 / 99 | 24 / 24 |
+
+The reverse series ran first. In the forward series the fixed 200 ms
+attempt failed. We repeated that case and ran the rest individually.
+The table excludes earlier exploratory runs and failed attempts. It
+cannot estimate a failure rate or isolate the effect of scheduling.
+
+With 200 ms added, the fixed clock skipped seven slots in reverse order
+and eight in forward order because fewer than three rows were ready.
+The replay predicted none. With 300 ms added, each order skipped 14
+slots while awaiting a reply. The reverse run skipped five more for
+insufficient rows. These counts stop at the final confirmed batch in
+each stream. The log's final counters include the withdrawal check.
+
+### Queue overflow
+
+Three fixed 300 ms attempts failed during exploration, twice after
+reconnect and once on the initial stream. Moving the summary out of
+the live output pipeline did not eliminate the failure. A separate
+preflight stopped on an incomplete trace enumeration before capture.
+The launcher now retries only that enumeration error (`0x80071068`),
+refuses any observed trial trace immediately and requires a successful
+enumeration. One reverse cleanup needed a repeat enumeration.
+
+In the instrumented fixed 200 ms failure, after eight confirmed batches,
+the row reader went 1,971.19 ms without adding a row. At 4,745.12 ms
+the 65th row reached the full queue. Its display timestamp was 2,002.81 ms
+after the oldest queued row, which had arrived just 0.91 ms earlier.
+The longest interval from a completed flush to the next poll was 235.33 ms.
+Verification took at most 0.97 ms and the flush call at most 0.42 ms.
+The trial aborted and confirmed trace removal with zero reported loss.
+
+The completed reverse fixed 300 ms reconnect showed a similar 1,856.55 ms
+gap in row arrivals. The longest gap between independent present calls
+in that run was 32.25 ms. The queue reached 61 rows. These observations
+locate a delay before queue insertion. They cannot distinguish event
+delivery, reader processing, output buffering and scheduling. The
+controller also waits for each acknowledgement before its next flush,
+so changing reply time can change the arrival pattern itself.
+
+### Accounting and reproduction
+
+For the 24 completed streams, all 192 confirmed batches passed the live
+target check. No following check preceded the previous acknowledgement.
+Of 2,691 displayed rows, 2,313 reached confirmed batches, 148 were in
+interrupted writes, 177 were cleared and 53 arrived while draining.
+Every interrupted write settled before retirement. Every final queue
+was empty. All 24 trace stops reported zero loss and confirmed absence.
+An independent check found no trial processes, service or traces.
+
+Use the [desktop kit](#continuous-delivery-and-withdrawal) and republish
+the prototype from this folder. The launcher opens only the standalone
+window. It stops on a failed case and keeps each local transcript under
+`target/desktop224` in this worktree.
+
+```powershell
+dotnet publish Trial.csproj -c Release -r win-x64 --self-contained true --no-restore -o ../../../target/desktop224/kit
+pwsh -NoProfile -File .\compare-schedules.ps1 -Reverse
+pwsh -NoProfile -File .\compare-schedules.ps1
+pwsh -NoProfile -File .\desktop-reconnect.ps1 -Schedule fixed200
+```
+
+Keep #224 open and #225 blocked. Next timestamp rows in the reader
+before output and again on receipt. Compare continuous trace flushing
+with the current wait for confirmation, retaining the same queue limit,
+one outstanding write and the existing withdrawal checks.

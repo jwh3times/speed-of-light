@@ -179,11 +179,14 @@ static partial class Trial
                 var active = Stopwatch.StartNew();
                 while (!child.HasExited && active.ElapsedMilliseconds < (extended ? 13000 : desktop ? 7500 : 5000))
                 {
+                    double loop = Now();
                     Verify();
                     CheckPeer();
+                    double flush = Now();
                     Require(ControlTraceW(control,null!,Properties(),3) == 0,"Flush failed");
                     if (stream != null)
                     {
+                        stream.Poll(loop,flush,Now());
                         if (rows.IsFaulted) await rows;
                         if (marker.Task.IsCompleted && stream.Ready(active.ElapsedMilliseconds) &&
                             !await stream.Dispatch(channel,commands,active)) break;
@@ -231,6 +234,7 @@ static partial class Trial
                 Console.WriteLine($"initial={initial} handle stop={stop} after={after} loss={loss}");
                 if (initial && disconnected > 0) Console.WriteLine($"Viewer EOF to absence check={Now()-disconnected:F2} ms");
                 Require(stop == 0 && after == 4201 && loss == 0,"Unconfirmed cleanup or loss. No retry.");
+                if (schedule != null) stream?.ReportPolling();
             }
             using (child)
             {
