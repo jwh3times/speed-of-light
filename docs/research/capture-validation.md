@@ -37,18 +37,26 @@ do **not** include service registration, a real GPU control backend or an instal
 | Gate | Result | Evidence and limits |
 | --- | --- | --- |
 | Disabled and idle | Pass for trial | No capture process or trial trace when off. Idle loads the harness and sleeps without starting a reader. |
-| Synthetic precision and capacity | **Fail** | The offline calculation retains 60,000 one-ms intervals, with both lows at 1,000 FPS. The actual queue refused row 65 of 250 before the next scheduled check. Even perfectly spaced batches can carry only 256 rows/s after startup. |
+| Synthetic precision and capacity | **Fail on capacity** | Both calculations retain 60,000 one-ms intervals, with both lows at 1,000 FPS. The actual queue refused row 65 of 250 before the next scheduled check. Even perfectly spaced batches can carry only 256 rows/s after startup. |
 | Live average FPS ≤1% error, each low ≤2% | Pass for matched arithmetic | All available readings in 296 long-run batches agreed to within 0.000002% of the offline calculation. Independent physical display ground truth is missing. |
-| CPU ≤2% combined | **Fail** | 2.07–2.19% for one, 7.82–8.50% for four, excluding the peer. |
-| Additional memory ≤50 MiB per target | **Fail by summed working set** | 131.7–136.0 MiB for one, 132.0–133.1 MiB per target for four. Shared pages may count more than once. Unique physical footprint is missing. |
+| CPU ≤2% combined | **Fail** | At default cadence, 2.01–2.19% for one, 7.82–8.96% for four, excluding the peer. |
+| Additional memory ≤50 MiB per target | **Fail by summed working set** | At default cadence, 131.7–136.0 MiB for one, 131.9–133.1 MiB per target for four. Shared pages may count more than once. Unique physical footprint is missing. |
 | Game average regression ≤1%, 1% low regression ≤2% | Missing | Matched game-side submission rates below. The low proxy exceeded 2% in two comparisons. No independent displayed baseline with capture off. |
-| 250 ms updates, latency ≤500 ms | **Fail with slow reader** | Default cadence close to 250 ms. With a 300 ms acknowledgement delay, mean gap 500.5 ms, oldest confirmed row 648.6 ms. Viewer receipt precedes any screen repaint. |
-| Loss and discontinuities | Partial | Queue overflow is explicit. No ETW or reader ring loss reported. Actual ETW loss, a late warning and healthy-zero detection still need live evidence. |
-| Restricted execution and zero disclosure | Partial | Both active counts passed per-row PID and single-surface checks. Wrong owner, session, image, creation time and PID zero refused. Incorrect expectations on the real token do not test another logged-in user, actual PID reuse or arbitrary games. |
+| 250 ms updates, latency ≤500 ms | **Fail with slow reader** | Default cadence close to 250 ms. With a 300 ms acknowledgement delay, mean gap 500.5–500.6 ms, oldest confirmed row 683.8 ms. Viewer receipt precedes any screen repaint. |
+| Loss and discontinuities | Missing live loss evidence | Queue overflow is explicit. No ETW or reader ring loss reported. Actual ETW loss, a late warning and healthy-zero detection still need live evidence. |
+| Restricted execution and zero disclosure | Pass for tested identities, missing across users | Both active counts passed per-row PID and single-surface checks. Wrong owner, session, image, creation time and PID zero refused. Incorrect expectations on the real token do not test another logged-in user, actual PID reuse or arbitrary games. |
 | Cleanup and recovery | **Fail for sole-owner crash** | Normal shutdown, interrupted write, reconnect, game exit and concurrent peer succeeded. The [#224 crash](https://github.com/jwh3times/speed-of-light/blob/a3320a7c01ac90e9209b9efdcf4c9d8cd6192ad9/crates/sol-service/prototype-224/NOTES.md#controller-crash) left an orphan in an isolated guest. No takeover or repeat crash on the host. |
-| No missed fan deadlines | Pass for concurrent simulator | 0 of 252 missed in the nine runs below. Same-process integration under a real service lock remains unmeasured. |
+| No missed fan deadlines | Pass for concurrent simulator | 0 of 252 missed in the initial series and 0 of 360 in the full-duration repeat. Same-process integration under a real service lock remains unmeasured. |
 
 ### Matched intervals
+
+The synthetic probe calls the same controller calculation as live delivery with
+60,000 one-ms intervals and then a fresh series of 1,499 × 20 ms plus 80 ms.
+The first gives 1,000 for all three rates. The second has 47 completions in
+the last second, 15 frames in 360 ms for the 1% low and two frames in 100 ms
+for the 0.1% low. The controller returned 47.000000, 41.666667 and 20.000000.
+This isolates arithmetic by bypassing transport. The separate capacity probe
+fills the actual queue without a dispatch for one 250 ms slot.
 
 The extended run used one game and 148 batches per connection. A second implementation
 in [Node](../../scripts/validate-frames.mjs) recomputed rates from the confirmed display
@@ -105,11 +113,35 @@ targets changed average submission throughput by +0.21% and +0.16% in A, −0.02
 Only two intervals determine each game's low. The off runs themselves varied substantially.
 These are workload diagnostics. They do not establish causation or displayed FPS.
 
+Looking only at active games, each pair below gives the percentage regression
+in submission rate and low against the same window position in the off run.
+Negative means faster. The peer runs only with active capture, so it also
+contributes to these differences even though its process cost is excluded above.
+
+| Run | Game 1 | Game 2 | Game 3 | Game 4 |
+| --- | --- | --- | --- | --- |
+| One A | −0.19 / 15.02 | — | — | — |
+| Four A | −0.51 / 0.79 | −0.05 / 0.88 | −0.03 / 0.59 | −0.04 / 0.50 |
+| Four B | −0.09 / 2.25 | 0.28 / 3.33 | −0.10 / −1.03 | 0.28 / 5.85 |
+| One B | −0.27 / −8.38 | — | — | — |
+
 The [fan companion](../../crates/sol-service/examples/frame_deadlines.rs) runs a curve on
-a simulated GPU using the real transport-free service. Each of 28 jobs must complete
+a simulated GPU using the real transport-free service. Each job must complete
 a tick and status check before the next 250 ms release. It checks that the fan remains
-on the curve and returns to firmware at shutdown. It starts before capture and runs for
-seven seconds. The last part of the slow-reader run lies outside that interval.
+on the curve and returns to firmware control on a graceful stop. The nine initial
+runs above had 28 jobs each. The last part of the slow trial fell outside those seven
+seconds. The final runner uses 72 jobs and fails if a client outlives the monitor.
+
+The full-duration repeat included both reader starts and the end of the peer.
+All five runs completed in the order below with zero missed deadlines.
+
+| Mode | CPU % | Peak MiB total | Maximum age (ms) | Worst fan completion (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| One, slow | 1.799 | 129.98 | 683.83 | 18.219 |
+| Four | 8.959 | 527.51 | 430.57 | 9.299 |
+| One | 2.010 | 135.74 | 386.82 | 22.066 |
+| Idle | 0.105 | 24.73 | — | 2.891 |
+| Off | 0 | 0 | — | 20.977 |
 
 An earlier slow run completed both owned stops but failed the final trace enumeration.
 A separate query found no trial traces or processes. During the long trial an incomplete

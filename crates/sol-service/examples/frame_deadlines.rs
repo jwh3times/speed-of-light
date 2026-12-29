@@ -42,7 +42,8 @@ points = [[40, 30], [60, 50], [75, 100]]
     let mut last = release;
     let mut worst = Duration::ZERO;
     let mut misses = 0;
-    const TICKS: u32 = 28;
+    // The comparison peer has a 14 s lifetime, including both reader starts.
+    const TICKS: u32 = 72;
     for _ in 0..TICKS {
         release += period;
         std::thread::sleep(release.saturating_duration_since(Instant::now()));

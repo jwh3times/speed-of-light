@@ -54,6 +54,8 @@ function Complete-TrialProcess($job) {
 }
 $games = @()
 $clients = @()
+$fan = $null
+$failures = @()
 $seen = @{}
 $peak = $pipelinePeak = $readers = $controllers = 0
 try {
@@ -98,14 +100,25 @@ try {
         if ($p.ProcessName -ne 'PresentMon-2.6.1-x64') { $pipelineMs += $ms }
     }
     $seconds = $clock.Elapsed.TotalSeconds
-    foreach ($job in $clients + $fan) { Complete-TrialProcess $job }
+    foreach ($job in $clients) {
+        try { Complete-TrialProcess $job }
+        catch { $failures += $_.Exception.Message }
+    }
+    if ($fan.proc.HasExited) { throw 'Fan monitor ended before the trial clients' }
+    Complete-TrialProcess $fan
 } finally {
     foreach ($job in $games) {
-        if (!$job.proc.HasExited) { [void]$job.proc.CloseMainWindow() }
+        try {
+            if (!$job.proc.HasExited) { [void]$job.proc.CloseMainWindow() }
+        } catch { $failures += $_.Exception.Message }
     }
-    foreach ($job in $games) { Complete-TrialProcess $job }
+    foreach ($job in $games) {
+        try { Complete-TrialProcess $job }
+        catch { $failures += $_.Exception.Message }
+    }
     Assert-TrialAbsent
 }
+if ($failures) { throw ($failures -join [Environment]::NewLine) }
 $ticks,$misses,$worst = $fan.text.Result.Trim().Split(' ')
 @{
     targets=$targets; idle=($Mode -eq 'idle'); seconds=$seconds; logical=[Environment]::ProcessorCount

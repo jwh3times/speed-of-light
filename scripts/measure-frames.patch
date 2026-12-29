@@ -1,8 +1,8 @@
 diff --git a/Trial.cs b/Trial.cs
-index 94e7ac5..29f04cc 100644
+index 94e7ac5..2be7819 100644
 --- a/Trial.cs
 +++ b/Trial.cs
-@@ -337,0 +338,23 @@ static partial class Trial
+@@ -337,0 +338,24 @@ static partial class Trial
 +            if (mode == "idle") { Thread.Sleep(5500); return 0; }
 +            if (mode == "display-stream-restricted" && Environment.GetEnvironmentVariable("SOL225_LOG") is string path)
 +            {
@@ -13,6 +13,7 @@ index 94e7ac5..29f04cc 100644
 +            }
 +            if (mode == "capacity")
 +            {
++                StreamQueue.Synthetic();
 +                var queue = new StreamQueue(0,null);
 +                for (int i = 1; i <= 250; ++i)
 +                {
@@ -27,16 +28,32 @@ index 94e7ac5..29f04cc 100644
 +                return 0;
 +            }
 diff --git a/Streaming.cs b/Streaming.cs
-index add8224..9e3bc79 100644
+index add8224..84851b3 100644
 --- a/Streaming.cs
 +++ b/Streaming.cs
 @@ -21 +21,2 @@ static partial class Trial
 -    static int LiveBatches => extended ? 32 : 8;
 +    static bool LongRun => Environment.GetEnvironmentVariable("SOL225_LONG") == "1";
 +    static int LiveBatches => LongRun ? 148 : extended ? 32 : 8;
-@@ -31,0 +33,17 @@ static partial class Trial
+@@ -31,0 +33,33 @@ static partial class Trial
 +        // Time aggregation with the capture, keeping the #224 wire payload unchanged.
 +        readonly Queue<(long End, long Duration)> history = new();
++        // Isolate arithmetic from the separately measured delivery limit.
++        public static void Synthetic()
++        {
++            var fast = new StreamQueue(0,null);
++            fast.Calculate(Enumerable.Range(0,60000).Select(i=>new Frame("0","1",i+1,i)).ToArray());
++            Require(fast.history.Count == 60000 && fast.observations.ToString().Trim() ==
++                "Rates 1 1000.000000 1000.000000 1000.000000","1 kHz calculation");
++            var mixed = new StreamQueue(0,null);
++            mixed.Calculate(Enumerable.Range(0,1500).Select(i=>
++                new Frame("0",i == 1499 ? "80" : "20",i*20+80,i*20)).ToArray());
++            // 46 ordinary completions plus the stall in the final second.
++            Require(mixed.observations.ToString().Trim() ==
++                "Rates 1 47.000000 41.666667 20.000000","Tail rounding");
++            Console.Write(fast.observations);
++            Console.Write(mixed.observations);
++        }
 +        void Calculate(Frame[] batch)
 +        {
 +            foreach (var f in batch)
@@ -52,7 +69,7 @@ index add8224..9e3bc79 100644
 +                (10000000 / sorted.Take((sorted.Length + n - 1) / n).Average()).ToString("F6");
 +            observations.AppendLine($"Rates {batches+1} {10000000/recent:F6} {Low(100)} {Low(1000)}");
 +        }
-@@ -147,0 +166 @@ static partial class Trial
+@@ -147,0 +182 @@ static partial class Trial
 +            Calculate(next);
 diff --git a/Guest.cs b/Guest.cs
 index 48ade5e..581d53a 100644

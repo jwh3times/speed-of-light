@@ -61,6 +61,14 @@ FrameClock 2 40.0001 10 110
   assert.throws(() => report(stream.replace("read=5", "read=6")), /accounting/);
   assert.throws(() => report(stream.replace("10.0001 10", "NaN 10")), /timestamp/);
   assert.throws(() => report("Queue full at 65 ms"), /overflow/);
+  const complete = "initial=True handle stop=0 after=4201 loss=0\n" + stream +
+    "initial=False handle stop=0 after=4201 loss=0\n" + stream +
+    "Viewer trial complete, independent capture unchanged\n";
+  assert.equal(report(complete, { complete: true }).length, 2);
+  assert.throws(() => report(stream, { complete: true }), /incomplete/);
+  assert.throws(() => report(complete.replace("initial=False", "initial=True"), { complete: true }), /incomplete/);
+  assert.throws(() => report(complete.slice(0, -12), { complete: true }), /incomplete/);
+  assert.throws(() => report(stream.replace("40.0001 10", "40.0001 0")), /clock/);
 });
 
 test("off and idle stay distinct and live trials report combined CPU, memory and fan misses", () => {
@@ -85,6 +93,7 @@ test("Rally costs use a fixed four-second game window and reject manual play", (
   const log = rows.join("\n") + "\nRally returns=2 manual=0\nStandalone hr=00000000 presents=272 occluded=0 displayAdvances=270 resets=1\n";
   assert.deepEqual(game(log), { samples: 196, submissionFps: 49, submissionLow1: 1000 / 60 });
   assert.throws(() => game(log.replace("manual=0", "manual=1")), /unusable/);
+  assert.throws(() => game(log.replace("Submission 2200 1000\n", "")), /unusable/);
   assert.throws(() => game(log.slice(4000)), /unusable/);
 });
 
@@ -118,5 +127,6 @@ test("a batch of 64 is possible but a 65th row or a late arrival invalidates the
   assert.equal(report(log(64))[0].matched, 63);
   assert.throws(() => report(log(65)), /overflow/);
   assert.throws(() => report(log(64).replace("1 80", "1 92")), /clock/);
+  assert.throws(() => report(log(64).replace("63 1 80", "63 10000 80")), /clock/);
   assert.throws(() => report(log(64) + "\nBatchClock 2 90 91 92 93"), /clock/);
 });

@@ -102,13 +102,15 @@ function summarize({ read, confirmed, excluded, frames, receipts, rates }) {
 }
 
 // The #224 controller emits relative clocks anew after each reconnect.
-export function report(log) {
+export function report(log, { complete = false } = {}) {
   const streams = [];
+  const stops = [];
   let stream;
   for (const line of log.split(/\r?\n/)) {
     if (line.startsWith("Queue full")) throw Error("Delivery queue overflow");
-    if (/^initial=\w+ handle stop=/.test(line) && !line.endsWith("stop=0 after=4201 loss=0")) {
-      throw Error("Trace loss or unconfirmed stop");
+    if (/^initial=\w+ handle stop=/.test(line)) {
+      if (!line.endsWith("stop=0 after=4201 loss=0")) throw Error("Trace loss or unconfirmed stop");
+      stops.push(line.split(" ")[0]);
     }
     if (line.startsWith("Stream read=")) {
       const fields = /^Stream read=(\d+) acknowledged=(\d+) discarded=(\d+) later drain=(\d+) outstanding=0 unconfirmed=(\d+)$/.exec(line);
@@ -134,11 +136,16 @@ export function report(log) {
       const [, batch, start, duration, arrival] = line.split(" ").map(ticksOrLabel);
       const receipt = stream.receipts.at(-1);
       if (++stream.depth > 64) throw Error("Delivery queue overflow");
-      if (batch !== stream.receipts.length || !(duration > 0 && start <= arrival && arrival <= stream.dispatch)) {
+      if (batch !== stream.receipts.length ||
+          !(duration > 0 && start + duration <= arrival + 1 && arrival <= stream.dispatch)) {
         throw Error("Invalid frame clock");
       }
       stream.frames.push({ batch, start, duration, age: receipt - start });
     }
+  }
+  if (complete && (streams.length !== 2 || stops.join(" ") !== "initial=True initial=False" ||
+      !/^Viewer trial complete, independent capture unchanged\r?$/m.test(log))) {
+    throw Error("Trial incomplete: check both stops and the peer");
   }
   if (!streams.length) throw Error("No confirmed streams");
   return streams.map(summarize);
@@ -172,8 +179,8 @@ export function game(log) {
   const rows = [...log.matchAll(/^Submission (\d+) (\d+)\r?$/gm)];
   const frequency = Number(rows[0]?.[2]);
   const stamps = rows.map(row => Number(row[1]) - Number(rows[0][1]));
-  if (!/^Rally returns=\d+ manual=0\r?$/m.test(log) ||
-      !/^Standalone hr=00000000 presents=\d+ occluded=0 /m.test(log) ||
+  const summary = /^Standalone hr=00000000 presents=(\d+) occluded=0 /m.exec(log);
+  if (!/^Rally returns=\d+ manual=0\r?$/m.test(log) || Number(summary?.[1]) !== rows.length ||
       !(frequency > 0 && stamps.at(-1) >= 5.5 * frequency)) throw Error("Rally run unusable");
   const durations = [];
   for (let i = 1; i < stamps.length; ++i) {
@@ -193,7 +200,7 @@ if (import.meta.main) {
   for (const path of process.argv.slice(2)) {
     const input = readFileSync(path, "utf8");
     const result = path.endsWith(".json") ? trial(JSON.parse(input)) :
-      path.endsWith(".txt") ? game(input) : report(input);
+      path.endsWith(".txt") ? game(input) : report(input, { complete: true });
     console.log(JSON.stringify(result));
   }
 }
