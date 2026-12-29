@@ -87,6 +87,15 @@ separately from the [explicitly authorised selftest capture](https://github.com/
 Neither is a prerequisite for the simulated workflow. See [regression fixtures](#regression-fixtures)
 for provenance and the limits on compatibility evidence.
 
+### PresentMon capture validation
+
+Run `node --test scripts/validate-frames.test.mjs` to check frame rates and lows,
+gaps, delivery timing and trial accounting against synthetic data. CI runs these
+tests without a GPU or ETW. The separate [desktop benchmark](research/capture-validation.md#reproduce)
+uses live ETW traces and a simulated GPU for the fan deadline checks. Its
+[results](research/capture-validation.md#decision-by-gate) explain why production
+capture remains blocked.
+
 ### Recorder measurements (manual, outside CI)
 
 From the repository root on Windows with PowerShell 7, run

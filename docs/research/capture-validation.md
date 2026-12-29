@@ -179,6 +179,9 @@ Log Users membership, Git 2.56, Visual Studio 2026 Build Tools (v145), .NET 10, 
 1.88 and Node 26. Use a fresh ignored build directory. Keep the four small windows
 visible and don't move the mouse into them. Use only your own locally built kit.
 
+The prototype lives on `prototype/224-presentmon`. If your clone lacks the commit
+used by `git archive` below, fetch it with `git fetch origin prototype/224-presentmon`.
+
 ```powershell
 $root = 'target/validation225'
 $src = "$root/crates/sol-service/prototype-224"
