@@ -97,10 +97,13 @@ distribution of covered binaries. Check the exact files bundled against Intel's
 For example, a package containing Chromium Embedded Framework must reproduce its notices,
 conditions and disclaimer in the accompanying materials. This review did not audit an installer.
 
-## Overhead still to measure
+## Overhead
+
+The [capture validation](capture-validation.md) reports the desktop pipeline and
+its limits. Production remains blocked. SDK overhead and integrated costs are unknown.
 
 Intel reports [less idle polling in 2.6.1](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1).
-Active capture cost remains unmeasured here. Repeat the same game benchmark with capture off,
+Repeat the same game benchmark with capture off,
 the service idle and each interface actively tracking the same PID in separate runs. Compare
 independently measured frame times and lows, CPU and resident memory across all participating
 processes, and reporting delay. Check [ETW event loss](https://learn.microsoft.com/en-us/windows/win32/etw/about-event-tracing)

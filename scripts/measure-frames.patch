@@ -1,0 +1,112 @@
+diff --git a/Trial.cs b/Trial.cs
+index 94e7ac5..2be7819 100644
+--- a/Trial.cs
++++ b/Trial.cs
+@@ -337,0 +338,24 @@ static partial class Trial
++            if (mode == "idle") { Thread.Sleep(5500); return 0; }
++            if (mode == "display-stream-restricted" && Environment.GetEnvironmentVariable("SOL225_LOG") is string path)
++            {
++                var writer = new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write));
++                writer.AutoFlush = true;
++                Console.SetOut(writer);
++                Console.SetError(writer);
++            }
++            if (mode == "capacity")
++            {
++                StreamQueue.Synthetic();
++                var queue = new StreamQueue(0,null);
++                for (int i = 1; i <= 250; ++i)
++                {
++                    try { queue.Add(i.ToString(),"1",i+1,0,0,0); }
++                    catch (InvalidOperationException error) when (error.Message == "Delivery queue overflow")
++                    {
++                        Console.WriteLine($"First refused row {i}: {error.Message}");
++                        return 0;
++                    }
++                }
++                Console.WriteLine("All 250 rows accepted");
++                return 0;
++            }
+diff --git a/Streaming.cs b/Streaming.cs
+index add8224..84851b3 100644
+--- a/Streaming.cs
++++ b/Streaming.cs
+@@ -21 +21,2 @@ static partial class Trial
+-    static int LiveBatches => extended ? 32 : 8;
++    static bool LongRun => Environment.GetEnvironmentVariable("SOL225_LONG") == "1";
++    static int LiveBatches => LongRun ? 148 : extended ? 32 : 8;
+@@ -31,0 +33,33 @@ static partial class Trial
++        // Time aggregation with the capture, keeping the #224 wire payload unchanged.
++        readonly Queue<(long End, long Duration)> history = new();
++        // Isolate arithmetic from the separately measured delivery limit.
++        public static void Synthetic()
++        {
++            var fast = new StreamQueue(0,null);
++            fast.Calculate(Enumerable.Range(0,60000).Select(i=>new Frame("0","1",i+1,i)).ToArray());
++            Require(fast.history.Count == 60000 && fast.observations.ToString().Trim() ==
++                "Rates 1 1000.000000 1000.000000 1000.000000","1 kHz calculation");
++            var mixed = new StreamQueue(0,null);
++            mixed.Calculate(Enumerable.Range(0,1500).Select(i=>
++                new Frame("0",i == 1499 ? "80" : "20",i*20+80,i*20)).ToArray());
++            // 46 ordinary completions plus the stall in the final second.
++            Require(mixed.observations.ToString().Trim() ==
++                "Rates 1 47.000000 41.666667 20.000000","Tail rounding");
++            Console.Write(fast.observations);
++            Console.Write(mixed.observations);
++        }
++        void Calculate(Frame[] batch)
++        {
++            foreach (var f in batch)
++            {
++                long duration = (long)Math.Round(double.Parse(f.Duration) * 10000);
++                history.Enqueue(((long)Math.Round(f.Screen * 10000) + duration, duration));
++            }
++            var end = history.Last().End;
++            while (history.Peek().End <= end - 600000000) history.Dequeue();
++            var recent = history.Where(f => f.End > end - 10000000).Average(f => f.Duration);
++            var sorted = history.Select(f => f.Duration).OrderDescending().ToArray();
++            string Low(int n) => sorted.Length < n ? "na" :
++                (10000000 / sorted.Take((sorted.Length + n - 1) / n).Average()).ToString("F6");
++            observations.AppendLine($"Rates {batches+1} {10000000/recent:F6} {Low(100)} {Low(1000)}");
++        }
+@@ -147,0 +182 @@ static partial class Trial
++            Calculate(next);
+diff --git a/Guest.cs b/Guest.cs
+index 48ade5e..581d53a 100644
+--- a/Guest.cs
++++ b/Guest.cs
+@@ -119 +119 @@ static partial class Trial
+-                Require(process.WaitForExit(35000), "Client timed out");
++                Require(process.WaitForExit(LongRun ? 110000 : 35000), "Client timed out");
+diff --git a/Viewer.cs b/Viewer.cs
+index 67b51ef..11cc82d 100644
+--- a/Viewer.cs
++++ b/Viewer.cs
+@@ -114 +114 @@ static partial class Trial
+-        using var peer = Collect(target,other,extended ? 26 : 14,presentsOnly:true);
++        using var peer = Collect(target,other,LongRun ? 86 : extended ? 26 : 14,presentsOnly:true);
+@@ -129 +129 @@ static partial class Trial
+-            int seconds = extended ? 12 : streaming ? 6 : desktop ? (initial ? 6 : 4) : (initial ? 4 : 2);
++            int seconds = LongRun ? 42 : extended ? 12 : streaming ? 6 : desktop ? (initial ? 6 : 4) : (initial ? 4 : 2);
+@@ -189 +189 @@ static partial class Trial
+-                while (!child.HasExited && active.ElapsedMilliseconds < (extended ? 13000 : desktop ? 7500 : 5000))
++                while (!child.HasExited && active.ElapsedMilliseconds < (LongRun ? 44000 : extended ? 13000 : desktop ? 7500 : 5000))
+diff --git a/Hardware.cpp b/Hardware.cpp
+index 29f7106..bd59c7f 100644
+--- a/Hardware.cpp
++++ b/Hardware.cpp
+@@ -12 +12,2 @@ using Microsoft::WRL::ComPtr;
+-constexpr int left = 300, lifetime = 100000;
++constexpr int lifetime = 100000;
++static int left = 300;
+@@ -62,0 +64,4 @@ HRESULT Hardware(int* presented, int* occluded, int* advances, int* resets)
++        LARGE_INTEGER at, frequency;
++        QueryPerformanceFrequency(&frequency);
++        QueryPerformanceCounter(&at);
++        std::printf("Submission %lld %lld\n",at.QuadPart,frequency.QuadPart);
+@@ -93 +98 @@ HRESULT Hardware(int* presented, int* occluded, int* advances, int* resets)
+-int main()
++int main(int argc, char** argv)
+@@ -94,0 +100,2 @@ int main()
++    if (argc == 2 && argv[1][0] >= '0' && argv[1][0] <= '3')
++        left = 300 + 200 * (argv[1][0] - '0');
