@@ -366,10 +366,10 @@ function namesGuard(hook) {
   );
 }
 
-// Only own the checkout's guard, never a project's similarly named script elsewhere.
+// Repair standalone registrations only. A pipeline or a second command belongs to the project.
 function namesCodexGuard(hook) {
-  const command = typeof hook?.command === "string" ? hook.command.replaceAll("\\", "/") : "";
-  return /^node\s+["']?(?:\$\(git rev-parse --show-toplevel\)\/|\.\/)?scripts\/guard\.mjs["']?(?:\s|$)/.test(command);
+  const command = typeof hook?.command === "string" ? hook.command.trim().replaceAll("\\", "/") : "";
+  return /^node[ \t]+(["']?)(?:\$\(git rev-parse --show-toplevel\)\/|\.\/)?scripts\/guard\.mjs\1(?:[ \t]+--codex)?$/.test(command);
 }
 
 // JSON in the shape Prettier and Biome print it, so a consumer's formatter check passes on a file
