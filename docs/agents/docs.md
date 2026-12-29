@@ -74,6 +74,8 @@
   `sol-amd/`, `sol-intel/`).
 - `docs/research/presentmon.md`: evidence for the frame metrics design in #24. Revisit when
   evaluating a different PresentMon release or capture method.
+- `docs/research/capture-validation.md`: #225 trial results and reproduction steps.
+  Revisit before choosing a collector or changing the capture acceptance gates.
 - `docs/landscape.md`: competitors and the positioning this project takes. `owner-only`.
 - `GLOSSARY.md`: the project's domain language (service, startup takeover, firmware control,
   crash guard, …), one tight definition per term with the words to avoid. No implementation
