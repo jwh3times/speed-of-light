@@ -4,13 +4,17 @@ use std::{
     time::Duration,
 };
 
-fn report(out: &mut impl Write, r: Reading) -> io::Result<()> {
+pub fn report(out: &mut impl Write, r: Reading) -> io::Result<()> {
     let Some(target) = r.target else { return writeln!(out, "[simulated] Disabled") };
     let state = match r.state {
         State::Interrupted(reason) => format!("Interrupted ({reason})"),
         other => format!("{other:?}"),
     };
-    let value = |n: Option<f64>| n.map_or_else(|| "n/a".to_owned(), |v| format!("{v:.2}"));
+    let value = |n: Option<f64>| match n {
+        None => "n/a".to_owned(),
+        Some(v) if v > 0.0 && v < 0.01 => "<0.01".to_owned(),
+        Some(v) => format!("{v:.2}"),
+    };
     writeln!(
         out,
         "[simulated] {target} {} ms {state} | {} FPS | {} ms ({} intervals)",

@@ -197,3 +197,31 @@ fn demo_labels_simulated_readings_and_keeps_ordinary_status_private() {
     service.advance();
     assert_eq!(format!("{:?}", service.status()), before);
 }
+
+#[test]
+fn a_long_stall_never_displays_as_healthy_zero() {
+    let mut service = Simulation::new().unwrap();
+    service.start(
+        "Rally #1",
+        1,
+        script([(0, Displayed(1)), (100_000, Displayed(1)), (350_000, Displayed(1)), (351_000, Healthy(1))]),
+    );
+    for _ in 0..400 {
+        service.advance();
+    }
+    let mut output = Vec::new();
+    client::report(&mut output, service.read()).unwrap();
+    assert!(String::from_utf8(output).unwrap().contains("| 0.01 FPS | 100000.00 ms"));
+    for _ in 0..1000 {
+        service.advance();
+    }
+    let mut output = Vec::new();
+    client::report(&mut output, service.read()).unwrap();
+    assert!(String::from_utf8(output).unwrap().contains("<0.01 FPS | 250000.00 ms"));
+    for _ in 0..4 {
+        service.advance();
+    }
+    let mut output = Vec::new();
+    client::report(&mut output, service.read()).unwrap();
+    assert!(String::from_utf8(output).unwrap().contains("0.00 FPS | n/a ms"));
+}
