@@ -80,14 +80,19 @@ fn each_low_warms_independently_without_hiding_displayed_fps() {
     }
 }
 
-#[test]
-fn walkthrough_counts_exact_tails_even_at_a_tie() {
-    let mut service = Simulation::new().unwrap();
+fn demo_output() -> anyhow::Result<String> {
+    let mut service = Simulation::new()?;
     let mut out = Vec::new();
-    client::demo(&mut service, &mut out).unwrap();
-    let text = String::from_utf8(out).unwrap();
+    client::demo(&mut service, &mut out)?;
+    Ok(String::from_utf8(out)?)
+}
+
+#[test]
+fn walkthrough_counts_exact_tails_even_at_a_tie() -> anyhow::Result<()> {
+    let text = demo_output()?;
     // 1,498 x 10 ms, then 20 and 80 ms. The slowest 15 total 230 ms.
     assert!(text.contains("| 1% low 65.22 FPS | 0.1% low 20.00 FPS"));
+    Ok(())
 }
 
 #[test]
@@ -118,15 +123,13 @@ fn application_rate_uses_only_identified_renders_on_the_selected_chain() {
 }
 
 #[test]
-fn unknown_display_keeps_the_lows_and_repeats_add_no_interval() {
-    let mut service = Simulation::new().unwrap();
-    let mut out = Vec::new();
-    client::demo(&mut service, &mut out).unwrap();
-    let text = String::from_utf8(out).unwrap();
+fn unknown_display_keeps_the_lows_and_repeats_add_no_interval() -> anyhow::Result<()> {
+    let text = demo_output()?;
     // 15,250 to 15,260 ms is one change. A repeat at 15,255 adds nothing.
     assert!(text.contains("15500 ms Active | 89.47 FPS | 11.18 ms (68 intervals)"));
     // 1,501 intervals now use 16 for the 1% tail, totalling 240 ms.
     assert!(text.contains("1% low 66.67 FPS | 0.1% low 20.00 FPS | application n/a (unknown frame type)"));
+    Ok(())
 }
 
 #[test]
@@ -167,11 +170,8 @@ fn sparse_minute_keeps_valid_lows_and_explains_missing_live_values() {
 }
 
 #[test]
-fn application_recovers_when_uncertainty_expires_then_drops_stale_renders() {
-    let mut service = Simulation::new().unwrap();
-    let mut out = Vec::new();
-    client::demo(&mut service, &mut out).unwrap();
-    let text = String::from_utf8(out).unwrap();
+fn application_recovers_when_uncertainty_expires_then_drops_stale_renders() -> anyhow::Result<()> {
+    let text = demo_output()?;
     // Unknown at 15,750 ms, two classified renders at 16,000 and 16,250.
     for (time, expected) in [
         (16500, "application n/a (unknown frame type)"),
@@ -182,6 +182,7 @@ fn application_recovers_when_uncertainty_expires_then_drops_stale_renders() {
             text.lines().any(|line| line.contains(&format!("Rally #2 {time} ms")) && line.contains(expected))
         );
     }
+    Ok(())
 }
 
 #[test]
@@ -592,6 +593,8 @@ async fn resumed_readers_rebuild_rates_and_loss_explains_each_missing_value() {
     hub.advance();
     let line = String::from_utf8(locked.read_line().await.unwrap()).unwrap();
     assert!(line.contains(r#""minute_intervals":0,"#));
+    assert!(line.contains(r#""fps_reason":"no continuous capture""#));
+    assert!(line.contains(r#""mean_reason":"no continuous capture""#));
     for field in ["one_percent", "point_one_percent", "application"] {
         assert!(line.contains(&format!(r#""{field}":{{"fps":null,"reason":"no continuous capture"}}"#)));
     }

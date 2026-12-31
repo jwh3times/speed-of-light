@@ -77,7 +77,7 @@ pub fn demo(service: &mut Simulation, out: &mut impl Write) -> io::Result<()> {
     );
     service.start("Rally #2", 1, source);
     let result = [15250, 15500, 16500, 16750, 17250].into_iter().try_for_each(|ms| {
-        while service.read().time < Duration::from_millis(ms) {
+        for _ in (service.read().time.as_millis()..ms).step_by(250) {
             service.advance();
         }
         report(out, service.read())

@@ -38,7 +38,7 @@ pub enum Change {
 }
 pub type Event = (Duration, Change);
 
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Reading {
     pub target: Option<&'static str>,
     pub state: State,
@@ -52,6 +52,25 @@ pub struct Reading {
     pub one_percent: Rate,
     pub point_one_percent: Rate,
     pub application: Rate,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self {
+            target: None,
+            state: State::Disabled,
+            time: Duration::ZERO,
+            intervals: 0,
+            minute_intervals: 0,
+            mean_ms: None,
+            fps: None,
+            mean_reason: Some("no continuous capture"),
+            fps_reason: Some("no continuous capture"),
+            one_percent: Rate::default(),
+            point_one_percent: Rate::default(),
+            application: Rate::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -145,6 +164,13 @@ impl Simulation {
     }
 }
 
+// Keep the predecessor of the first in-window end, even across a stall.
+fn expire(times: &mut VecDeque<Duration>, now: Duration, window: Duration) {
+    while times.get(1).is_some_and(|end| now - *end >= window) {
+        times.pop_front();
+    }
+}
+
 impl Capture {
     fn new(primary: u64, source: Box<dyn Iterator<Item = Event>>) -> Self {
         Self {
@@ -214,14 +240,8 @@ impl Capture {
         if self.watch_silence && now - self.observed >= Duration::from_secs(1) {
             return Err("collector silent");
         }
-        // Keep the predecessor of the first in-window end, even across a stall.
-        while self.ticks.get(1).is_some_and(|end| now - *end >= Duration::from_secs(60)) {
-            self.ticks.pop_front();
-        }
-
-        while self.rendered.get(1).is_some_and(|end| now - *end >= Duration::from_secs(1)) {
-            self.rendered.pop_front();
-        }
+        expire(&mut self.ticks, now, Duration::from_secs(60));
+        expire(&mut self.rendered, now, Duration::from_secs(1));
         Ok(healthy)
     }
 
@@ -261,12 +281,9 @@ impl Capture {
             reading.fps = Some(1000.0 / mean);
         } else if healthy && now - baseline >= Duration::from_secs(1) {
             reading.fps = Some(0.0);
-        } else {
-            reading.fps_reason = Some("no complete interval or health evidence");
         }
-        if reading.mean_ms.is_none() {
-            reading.mean_reason = Some("no complete interval");
-        }
+        reading.fps_reason = reading.fps.is_none().then_some("no complete interval or health evidence");
+        reading.mean_reason = reading.mean_ms.is_none().then_some("no complete interval");
         reading.state = if reading.fps.is_some() { State::Active } else { State::Gathering };
     }
 }
