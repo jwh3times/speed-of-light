@@ -98,7 +98,12 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
 - `crates/sol-service/examples/frame_sim/main.rs` runs the example on Tokio's single-threaded
   runtime. In `simulation.rs`, `Reading`, `State` and `Rate` derive `serde::Serialize`. In
   `feeds.rs`, `sol_ipc::framing` writes each batch to an in-memory buffer with the reading,
-  retry deadline and simulated intervals. These batches exist only in the example.
+  retry deadline and simulated intervals. The development GUI also reads these batches in memory.
+- `crates/sol-gui/examples/frames/main.rs` uses a Tauri initialization script and tray menu,
+  a single-threaded Tokio runtime for the frame simulator and a temporary directory from
+  `tempfile`. On Windows with MSVC, `crates/sol-gui/build.rs` links the example against
+  `tauri-build`'s `resource.lib` for the common controls manifest. After a Tauri bump, check
+  that the [development GUI](../testing.md#simulated-frame-monitoring) still starts.
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/src/windows.rs` (windows-sys: the UAC prompt, the `Run` key and the
