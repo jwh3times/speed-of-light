@@ -31,7 +31,16 @@ pub struct Panel {
     pub reason: &'static str,
     pub state: &'static str,
     pub time: String,
-    pub values: [String; 5],
+    pub values: Measurements,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct Measurements {
+    pub displayed: String,
+    pub mean: String,
+    pub low: String,
+    pub very_low: String,
+    pub application: String,
 }
 
 pub struct Monitor<'a> {
@@ -87,7 +96,7 @@ impl<'a> Monitor<'a> {
                 }
                 self.read();
             }
-            Action::Pause if self.reading.state == State::Active => {
+            Action::Pause if self.reading.state == State::Active && self.fault.get().is_none() => {
                 if let Some(reader) = &mut self.reader
                     && reader.pause(true).is_ok()
                 {
@@ -129,15 +138,18 @@ impl<'a> Monitor<'a> {
 
     pub fn view(&self) -> Panel {
         let r = self.reading;
-        let state = match r.state {
-            State::Disabled if self.enabled => "Waiting",
-            State::Active => "Active",
-            State::Paused => "Paused",
-            State::Gathering => "Gathering",
-            State::Interrupted(_) => "Interrupted",
-            State::Unavailable(_) => "Unavailable",
-            State::Failed(_) => "Failed",
-            State::Disabled => "Disabled",
+        let (state, reason) = match r.state {
+            State::Disabled if self.enabled => ("Waiting", "Start the scripted game to begin."),
+            State::Disabled => ("Disabled", "Turn on monitoring to run a scenario."),
+            State::Gathering => ("Gathering", "Waiting for the first complete interval."),
+            State::Active => ("Active", "Measuring displayed changes."),
+            State::Paused => ("Paused", "Last measured values. Resume to collect fresh intervals."),
+            State::Interrupted(_) => (
+                "Interrupted",
+                "Lost frame evidence or collector offline. Retrying automatically after 1, 5 and 30 seconds.",
+            ),
+            State::Unavailable(reason) => ("Unavailable", reason),
+            State::Failed(reason) => ("Failed", reason),
         };
         let value = |n: Option<f64>, unit: &str, reason: Option<&str>| match n {
             Some(v) => format!("{v:.2} {unit}"),
@@ -147,25 +159,15 @@ impl<'a> Monitor<'a> {
             enabled: self.enabled,
             state,
             retry: matches!(r.state, State::Failed(_)),
-            reason: match r.state {
-                State::Disabled if self.enabled => "Start the scripted game to begin.",
-                State::Disabled => "Turn on monitoring to run a scenario.",
-                State::Gathering => "Waiting for the first complete interval.",
-                State::Active => "Measuring displayed changes.",
-                State::Paused => "Last measured values. Resume to collect fresh intervals.",
-                State::Interrupted(_) => {
-                    "Lost frame evidence or collector offline. Retrying automatically after 1, 5 and 30 seconds."
-                }
-                State::Unavailable(reason) | State::Failed(reason) => reason,
-            },
+            reason,
             time: if r.fps.is_some() { format!("{:.2} s", r.time.as_secs_f64()) } else { String::new() },
-            values: [
-                value(r.fps, "FPS", r.fps_reason),
-                value(r.mean_ms, "ms", r.mean_reason),
-                value(r.one_percent.fps, "FPS", r.one_percent.reason),
-                value(r.point_one_percent.fps, "FPS", r.point_one_percent.reason),
-                value(r.application.fps, "FPS", r.application.reason),
-            ],
+            values: Measurements {
+                displayed: value(r.fps, "FPS", r.fps_reason),
+                mean: value(r.mean_ms, "ms", r.mean_reason),
+                low: value(r.one_percent.fps, "FPS", r.one_percent.reason),
+                very_low: value(r.point_one_percent.fps, "FPS", r.point_one_percent.reason),
+                application: value(r.application.fps, "FPS", r.application.reason),
+            },
         }
     }
 }

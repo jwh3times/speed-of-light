@@ -25,17 +25,19 @@ async fn tray_and_window_share_measurements_without_a_gpu() {
     frames.tick();
     let first = frames.view();
     assert_eq!(first.state, "Active");
-    assert_eq!(
-        first.values,
-        ["125.00 FPS", "8.00 ms", "n/a · need 100 intervals", "n/a · need 1000 intervals", "62.50 FPS"]
-    );
+    assert_eq!(first.values.displayed, "125.00 FPS");
+    assert_eq!(first.values.mean, "8.00 ms");
+    assert_eq!(first.values.low, "n/a · need 100 intervals");
+    assert_eq!(first.values.very_low, "n/a · need 1000 intervals");
+    assert_eq!(first.values.application, "62.50 FPS");
     // No window reads while closed to the tray.
     for _ in 1..32 {
         frames.tick();
     }
     let reopened = frames.view();
     assert_eq!(reopened.time, "8.00 s");
-    assert_eq!(&reopened.values[2..4], ["125.00 FPS", "125.00 FPS"]);
+    assert_eq!(reopened.values.low, "125.00 FPS");
+    assert_eq!(reopened.values.very_low, "125.00 FPS");
     frames.act(Action::Toggle);
     assert!(!frames.view().enabled);
     assert!(frames.view().time.is_empty());
@@ -61,7 +63,7 @@ async fn pause_and_quit_are_local_to_the_frame_reader() {
     frames.tick();
     assert_eq!(frames.view().state, "Paused");
     assert_eq!(frames.view().time, "0.25 s");
-    assert_eq!(frames.view().values[0], "125.00 FPS");
+    assert_eq!(frames.view().values.displayed, "125.00 FPS");
     frames.act(Action::Play);
     assert_eq!(frames.view().state, "Gathering");
     assert!(frames.view().time.is_empty());
@@ -87,6 +89,8 @@ fn faults_clear_current_values_and_offer_retry_only_after_exhaustion() {
     frames.act(Action::Play);
     frames.tick();
     frames.act(Action::Interrupt);
+    // A queued fault wins even when Pause arrives before the next source tick.
+    frames.act(Action::Pause);
     frames.tick();
     assert_eq!(frames.view().state, "Interrupted");
     assert!(frames.view().time.is_empty());

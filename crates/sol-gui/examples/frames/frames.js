@@ -39,8 +39,14 @@ document.addEventListener("readystatechange", () => {
       </div>
       <p class="quiet">Start the game to try a problem. Exhausting retries takes 36 simulated seconds.</p>
     </section>`);
-  const labels = ["Displayed FPS", "Mean frame time", "1% low", "0.1% low", "Application FPS"];
-  const readings = labels.map((label) => {
+  const labels = {
+    displayed: "Displayed FPS",
+    mean: "Mean frame time",
+    low: "1% low",
+    very_low: "0.1% low",
+    application: "Application FPS",
+  };
+  const readings = Object.entries(labels).map(([key, label]) => {
     const pair = document.createElement("div");
     pair.className = "pair";
     const term = document.createElement("dt");
@@ -48,7 +54,7 @@ document.addEventListener("readystatechange", () => {
     const value = document.createElement("dd");
     pair.append(term, value);
     $("metrics").append(pair);
-    return value;
+    return {key, value};
   });
 
   const buttons = [...$("frames").querySelectorAll("button")];
@@ -58,12 +64,12 @@ document.addEventListener("readystatechange", () => {
     if ($("frame-state").textContent !== status) $("frame-state").textContent = status;
     const measured = time ? (state === "Paused" ? "Last measured" : "Measured") + " at " + time + " (simulation)" : "";
     $("measured").textContent = measured;
-    readings.forEach((dd, i) => {
-      if (dd.textContent !== values[i]) dd.textContent = values[i];
+    readings.forEach(({key, value}) => {
+      if (value.textContent !== values[key]) value.textContent = values[key];
     });
     $("frame-summary").hidden = !enabled;
     $("summary-text").textContent = enabled
-      ? " · Orbit.exe · " + state + (time ? " · " + values[0] + " · " + values[1] + " · " + measured : "")
+      ? " · Orbit.exe · " + state + (time ? " · " + values.displayed + " · " + values.mean + " · " + measured : "")
       : "";
     const focused = document.activeElement;
     for (const button of buttons) {
@@ -92,7 +98,7 @@ document.addEventListener("readystatechange", () => {
     }).catch((error) => {
       $("frame-summary").hidden = true;
       $("measured").textContent = "";
-      readings.forEach((dd) => { dd.textContent = "n/a"; });
+      readings.forEach(({value}) => { value.textContent = "n/a"; });
       $("frame-state").textContent = "Simulation disconnected. Reopen the example. " + error;
     });
   }
