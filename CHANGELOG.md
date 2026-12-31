@@ -15,6 +15,15 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.44] - 2026-12-31
+
+### Added
+
+- The development Frames example now graphs the last minute of frame times and keeps
+  each simulated session’s mean and worst frame times per second for an hour. Keyboard
+  controls let you revisit a hitch after a restart and distinguish it from a pause,
+  capture interruption or reader loss.
+
 ## [0.24.43] - 2026-12-31
 
 ### Added
