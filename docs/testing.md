@@ -116,12 +116,17 @@ complete interval runs from 600 to 700 ms. The pairs in the output are start
 and end times in nanoseconds since the shared source started.
 
 The harness supplies trusted synthetic users, sessions and process lifetimes.
-It admits four distinct active targets. Each reader retains up to 4,096
+Readers can share a [frame target](../GLOSSARY.md#frame-monitoring) only
+when their user and session match its owner's. Reusing a process ID
+invalidates the old readers. Up to four targets can run at once.
+
+Each reader retains up to 4,096
 intervals and reads at most 256 per JSON line, including a count of intervals
 evicted since its last read. Pause discards pending samples but preserves that
 count. A source interruption discards the incomplete tick and marks the feed
-interrupted until the client subscribes again. Cancelling or dropping the
-last client releases the source. These controls exist only in the example.
+interrupted. A new subscription starts fresh while the old reader can
+still drain earlier intervals. Cancelling or dropping the last client
+releases the source. These controls exist only in the example.
 
 ### PresentMon capture validation
 
