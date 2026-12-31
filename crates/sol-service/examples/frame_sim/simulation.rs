@@ -100,9 +100,12 @@ impl Simulation {
         let Some(capture) = &mut self.capture else { return };
         let time = self.latest.time + Duration::from_millis(250);
         self.latest = Reading { time, target: self.latest.target, ..Reading::default() };
-        if let Err(reason) = capture.collect(&mut self.latest, |_, _| {}) {
-            self.latest.state = State::Interrupted(reason);
-            self.capture = None;
+        match capture.collect(time, |_, _| {}) {
+            Ok(healthy) => capture.summarize(&mut self.latest, healthy, Duration::ZERO),
+            Err(reason) => {
+                self.latest.state = State::Interrupted(reason);
+                self.capture = None;
+            }
         }
     }
 }
@@ -121,10 +124,9 @@ impl Capture {
 
     fn collect(
         &mut self,
-        reading: &mut Reading,
+        now: Duration,
         mut interval: impl FnMut(Duration, Duration),
-    ) -> Result<(), &'static str> {
-        let now = reading.time;
+    ) -> Result<bool, &'static str> {
         let mut healthy = false;
         // Retain four batches and one predecessor after each report.
         // Also bound work on bursts of ignored submissions.
@@ -170,12 +172,14 @@ impl Capture {
             self.ticks.pop_front();
         }
 
-        self.summarize(reading, healthy, 0);
-        Ok(())
+        Ok(healthy)
     }
 
-    fn summarize(&self, reading: &mut Reading, healthy: bool, first: usize) {
+    fn summarize(&self, reading: &mut Reading, healthy: bool, after: Duration) {
         let now = reading.time;
+        // At reconnect no event at the new origin has been collected yet.
+        let first = if after.is_zero() { 0 } else { self.ticks.partition_point(|&at| at <= after) };
+        let baseline = self.ticks.back().copied().unwrap_or(self.selected).max(after);
         // Adjacent intervals telescope to the difference between the endpoints.
         reading.intervals = self.ticks.len().saturating_sub(first + 1);
         if reading.intervals > 0 {
@@ -183,9 +187,7 @@ impl Capture {
             let mean = span.as_secs_f64() * 1000.0 / reading.intervals as f64;
             reading.mean_ms = Some(mean);
             reading.fps = Some(1000.0 / mean);
-        } else if healthy
-            && now - self.ticks.back().copied().unwrap_or(self.selected) >= Duration::from_secs(1)
-        {
+        } else if healthy && now - baseline >= Duration::from_secs(1) {
             reading.fps = Some(0.0);
         }
         reading.state = if reading.fps.is_some() { State::Active } else { State::Gathering };

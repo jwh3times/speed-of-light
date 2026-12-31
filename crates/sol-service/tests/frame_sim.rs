@@ -648,3 +648,70 @@ fn a_reader_overrun_is_reported_separately_on_the_interruption() {
     assert!(gap.interrupted && gap.intervals.is_empty());
     assert_eq!(reader.read().unwrap().missed, 0);
 }
+
+#[test]
+fn slow_reader_keeps_original_gap_across_another_clients_manual_retry() {
+    let hub = Hub::default();
+    let attempts = std::cell::Cell::new(0);
+    let target = hub.supervise(7, Some(ME), move || {
+        attempts.set(attempts.get() + 1);
+        match attempts.get() {
+            1 => Ok(script(vec![(0, Lost)])),
+            2..=4 => Err(Fault::Transient("busy")),
+            _ => Ok(script(vec![(0, Displayed(1)), (20, Displayed(1))])),
+        }
+    });
+    let mut slow = hub.subscribe(Some(ME), target).unwrap();
+    let mut fast = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    assert_eq!(fast.read().unwrap().reading.state, State::Interrupted("source lost evidence"));
+    for _ in 0..144 {
+        hub.advance();
+        fast.read().unwrap();
+    }
+    fast.retry().unwrap();
+    hub.advance();
+    let gap = slow.read().unwrap();
+    assert_eq!(gap.reading.state, State::Interrupted("source lost evidence"));
+    assert_eq!(gap.reading.time, Duration::from_millis(250));
+    assert!(gap.intervals.is_empty());
+    assert_eq!(slow.read().unwrap().reading.fps, Some(50.0));
+}
+
+#[test]
+fn join_and_resume_at_reconnect_include_the_first_fresh_display() {
+    let hub = Hub::default();
+    let target = hub.supervise(12, Some(ME), || {
+        Ok(script([
+            (0, Displayed(1)),
+            (20, Displayed(1)),
+            (500, Displayed(1)),
+            (600, Displayed(1)),
+            (620, Displayed(1)),
+        ]))
+    });
+    let mut resumed = hub.subscribe(Some(ME), target).unwrap();
+    resumed.pause(true).unwrap();
+    hub.advance();
+    hub.restart();
+    assert!(resumed.read().unwrap().interrupted);
+    for _ in 0..4 {
+        hub.advance();
+    }
+    resumed.pause(false).unwrap();
+    let mut joined = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    for client in [&mut joined, &mut resumed] {
+        let b = client.read().unwrap();
+        assert_eq!(b.intervals, vec![(1_250_000_000, 1_270_000_000)]);
+        assert_eq!(b.reading.fps, Some(50.0));
+    }
+    // A later join must exclude the display already consumed at the 500 ms tick.
+    hub.advance();
+    let mut late = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    let b = late.read().unwrap();
+    assert_eq!(b.reading.intervals, 1);
+    assert_eq!(b.reading.mean_ms, Some(20.0));
+    assert_eq!(b.intervals, vec![(1_850_000_000, 1_870_000_000)]);
+}

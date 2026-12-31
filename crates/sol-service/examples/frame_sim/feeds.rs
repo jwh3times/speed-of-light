@@ -80,6 +80,10 @@ pub struct Client<'a> {
     id: u64,
 }
 
+fn at_capacity(table: &HashMap<u32, Process>) -> bool {
+    table.values().filter(|p| p.occupied()).count() >= 4
+}
+
 impl Hub {
     pub fn launch<I: Iterator<Item = Event> + 'static>(
         &self,
@@ -128,7 +132,7 @@ impl Hub {
 
     pub fn subscribe(&self, caller: Option<Identity>, target: Target) -> Result<Client<'_>, Error> {
         let mut table = self.processes.borrow_mut();
-        let full = table.values().filter(|p| p.occupied()).count() >= 4;
+        let full = at_capacity(&table);
         let process = table.get_mut(&target.pid).ok_or(Error::Unavailable)?;
         if self.stopped.get()
             || target.pid == 0
@@ -177,36 +181,31 @@ impl Hub {
                 continue;
             }
             let Some(source) = &mut process.source else { continue };
-            let mut reading = Reading { time: process.time - process.origin, ..Reading::default() };
+            let elapsed = process.time - process.origin;
             // Publish only after the entire tick passes the source checks.
             let mut intervals = Vec::new();
-            if let Err(reason) = source.collect(&mut reading, |start, end| {
-                intervals.push((start + process.origin, end + process.origin))
-            }) {
-                process.interrupt(reason);
-                continue;
-            }
+            let healthy = match source
+                .collect(elapsed, |start, end| intervals.push((start + process.origin, end + process.origin)))
+            {
+                Ok(healthy) => healthy,
+                Err(reason) => {
+                    process.interrupt(reason);
+                    continue;
+                }
+            };
+            let mut reading = Reading { time: elapsed, ..Reading::default() };
+            source.summarize(&mut reading, healthy, Duration::ZERO);
             if reading.state == State::Active {
                 process.retries = 0;
             }
-            reading.time = process.time;
-            for reader in process.readers.values_mut() {
-                if !reader.interrupted && !reader.paused {
-                    reader.reading = reading;
-                    if !reader.after.is_zero() && reader.after >= process.origin {
-                        let cutoff = reader.after - process.origin;
-                        let first = source.ticks.partition_point(|&at| at <= cutoff);
-                        let mut fresh = Reading { time: process.time - process.origin, ..Reading::default() };
-                        source.summarize(
-                            &mut fresh,
-                            reading.fps == Some(0.0) && process.time - reader.after >= Duration::from_secs(1),
-                            first,
-                        );
-                        fresh.time = process.time;
-                        reader.reading = fresh;
-                    }
+            for reader in process.readers.values_mut().filter(|r| !r.interrupted && !r.paused) {
+                reader.reading = reading;
+                if reader.after > process.origin {
+                    reader.reading = Reading { time: elapsed, ..Reading::default() };
+                    source.summarize(&mut reader.reading, healthy, reader.after - process.origin);
                 }
-                reader.publish(&intervals);
+                reader.reading.time = process.time;
+                reader.publish(&intervals, process.origin);
             }
         }
     }
@@ -291,20 +290,20 @@ impl Process {
             r.reading = Reading { state, time: self.time, ..Reading::default() };
             if self.supervised {
                 r.queue.clear();
-                r.gap = matches!(state, State::Interrupted(_)).then_some(r.reading);
+                // A different reader may retry before this one sees the original break.
+                if matches!(state, State::Interrupted(_)) {
+                    r.gap.get_or_insert(r.reading);
+                }
             }
         }
     }
 }
 
 impl Reader {
-    fn publish(&mut self, intervals: &[(Duration, Duration)]) {
-        if self.paused || self.interrupted {
-            return;
-        }
+    fn publish(&mut self, intervals: &[(Duration, Duration)], origin: Duration) {
         for &(start, end) in intervals {
             // The display at the resume tick still belongs to the previous period.
-            if self.after.is_zero() || start > self.after {
+            if self.after <= origin || start > self.after {
                 if self.queue.len() == 4096 {
                     self.queue.pop_front();
                     self.missed += 1;
@@ -331,7 +330,7 @@ impl Drop for Client<'_> {
 impl Client<'_> {
     pub fn retry(&mut self) -> Result<(), Error> {
         let mut table = self.hub.processes.borrow_mut();
-        let full = table.values().filter(|p| p.occupied()).count() >= 4;
+        let full = at_capacity(&table);
         let p = table.get_mut(&self.target.pid).ok_or(Error::Unavailable)?;
         let r = p.readers.get(&self.id).ok_or(Error::Unavailable)?;
         if !matches!(r.reading.state, State::Failed(_)) {
