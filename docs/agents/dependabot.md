@@ -96,7 +96,7 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   `crates/sol-cli/src/selftest.rs` (tempfile, a selftest recording reserved before the first
   change and named without replacing anything).
 - `crates/sol-service/examples/frame_sim/main.rs` runs the example on Tokio's single-threaded
-  runtime. In `simulation.rs`, the reading and its state derive `serde::Serialize`. In
+  runtime. In `simulation.rs`, `Reading`, `State` and `Rate` derive `serde::Serialize`. In
   `feeds.rs`, `sol_ipc::framing` writes each batch to an in-memory buffer with the reading,
   retry deadline and simulated intervals. These batches exist only in the example.
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`

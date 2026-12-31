@@ -96,12 +96,27 @@ frame simulator command.
 
 The client starts disabled, selects the scripted Rally instance, then reports
 every 250 ms of virtual time. The first two displayed intervals are 8 ms each
-(125 FPS), including a generated frame. An undisplayed submission and another
-swap chain contribute nothing. At 1,250 ms the source confirms a full second
+(125 FPS), including a generated frame. The two game renders are 16 ms apart,
+so [application FPS](../GLOSSARY.md#frame-monitoring) is 62.50. An undisplayed
+submission and another swap chain contribute nothing. At 1,250 ms the source confirms a full second
 without change. Look for zero FPS and unavailable frame time. Silence at
 1,500 ms leaves both unavailable. The next change completes a 1,734 ms stall.
 A scripted primary switch clears the baseline. Lost evidence interrupts the
-run and the client stops monitoring.
+run and the client stops monitoring that instance.
+
+Rally #2 shows how the lows use complete displayed intervals ending in the
+last 60 seconds. A stall counts in full until its end is 60 seconds old.
+The 1% low requires 100 intervals and the 0.1% low requires 1,000. For each
+low, round the fraction of the interval count up, take exactly that many
+of the longest intervals even at a tie, then divide 1,000 by their mean
+duration in milliseconds. Each missing reading has its own reason.
+
+At 15,250 ms, look for 1,500 intervals and lows of 65.22 and 20.00 FPS.
+The slowest 15 intervals total 230 ms. The slowest two last 20 and 80 ms,
+averaging 50 ms. The repeat at 15,255 ms adds no interval. The next change
+has an unknown frame type, so the displayed readings continue while
+application FPS becomes unavailable. At 16,750 ms the last unknown change
+has left the one-second window and two fresh renders give 4.00 FPS.
 
 Next the example uses `Hub::supervise` to reopen a scripted source while
 clients remain subscribed. A collector exit at the first report schedules
@@ -121,8 +136,10 @@ A new process lifetime or a change of owner or session revokes the subscription.
 The initial single-target script supplies confirmed primary selections and timestamps relative to
 start. It must signal loss explicitly. More than 1,024 observations in one
 report interrupt the simulation, including ignored submissions. This bounds
-work per report and retains at most four batches plus one earlier timestamp
-between reports. Run `cargo test --locked -p sol-service --test frame_sim`
+work per report. Between reports, the simulator keeps up to 240 quarter-second
+batches of display changes and four of identified renders, each with one
+earlier timestamp to complete the first interval across the window boundary.
+Run `cargo test --locked -p sol-service --test frame_sim`
 to check the client and service with controlled inputs.
 
 The example then runs two clients on one synthetic process. The locked reader

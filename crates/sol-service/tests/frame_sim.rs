@@ -55,6 +55,136 @@ fn script(changes: impl IntoIterator<Item = (u64, simulation::Change)>) -> impl 
     changes.into_iter().map(|(ms, event)| (Duration::from_millis(ms), event))
 }
 
+fn report(service: &Simulation) -> String {
+    let mut out = Vec::new();
+    assert!(client::report(&mut out, service.read()).is_ok());
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[test]
+fn each_low_warms_independently_without_hiding_displayed_fps() {
+    for (count, one, tenth) in [
+        (99, "n/a (need 100 intervals)", "n/a (need 1000 intervals)"),
+        (100, "1000.00 FPS", "n/a (need 1000 intervals)"),
+        (999, "1000.00 FPS", "n/a (need 1000 intervals)"),
+        (1000, "1000.00 FPS", "1000.00 FPS"),
+    ] {
+        let mut service = Simulation::new().unwrap();
+        service.start("Rally", 1, script((0..=count).map(|ms| (ms, Displayed(1)))));
+        for _ in 0..4 {
+            service.advance();
+        }
+        let line = report(&service);
+        assert!(line.contains("1000.00 FPS | 1.00 ms"), "{line}");
+        assert!(line.contains(&format!("| 1% low {one} | 0.1% low {tenth}")), "{line}");
+    }
+}
+
+fn demo_output() -> anyhow::Result<String> {
+    let mut service = Simulation::new()?;
+    let mut out = Vec::new();
+    client::demo(&mut service, &mut out)?;
+    Ok(String::from_utf8(out)?)
+}
+
+#[test]
+fn walkthrough_counts_exact_tails_even_at_a_tie() -> anyhow::Result<()> {
+    let text = demo_output()?;
+    // 1,498 x 10 ms, then 20 and 80 ms. The slowest 15 total 230 ms.
+    assert!(text.contains("| 1% low 65.22 FPS | 0.1% low 20.00 FPS"));
+    Ok(())
+}
+
+#[test]
+fn application_rate_uses_only_identified_renders_on_the_selected_chain() {
+    let mut service = Simulation::new().unwrap();
+    service.start(
+        "Rally",
+        1,
+        script([
+            (0, Displayed(1)),
+            (1, Undisplayed),
+            (5, Displayed(2)),
+            (10, Generated(1)),
+            (20, Displayed(1)),
+            (30, Generated(1)),
+            (40, Displayed(1)),
+            (251, Primary(2)),
+            (260, Generated(2)),
+            (270, Displayed(2)),
+        ]),
+    );
+    service.advance();
+    assert_eq!(service.read().fps, Some(100.0));
+    assert!(report(&service).contains("| application 50.00 FPS"));
+    service.advance();
+    assert_eq!(service.read().fps, Some(100.0));
+    assert!(report(&service).contains("| application n/a (need two rendered frames)"));
+}
+
+#[test]
+fn unknown_display_keeps_the_lows_and_repeats_add_no_interval() -> anyhow::Result<()> {
+    let text = demo_output()?;
+    // 15,250 to 15,260 ms is one change. A repeat at 15,255 adds nothing.
+    assert!(text.contains("15500 ms Active | 89.47 FPS | 11.18 ms (68 intervals)"));
+    // 1,501 intervals now use 16 for the 1% tail, totalling 240 ms.
+    assert!(text.contains("1% low 66.67 FPS | 0.1% low 20.00 FPS | application n/a (unknown frame type)"));
+    Ok(())
+}
+
+#[test]
+fn a_full_minute_at_one_thousand_fps_expires_a_stall_by_its_end() {
+    let mut service = Simulation::new().unwrap();
+    let times = std::iter::once(0).chain(1250..=61250);
+    service.start("Rally", 1, script(times.map(|ms| (ms, Displayed(1)))));
+    for _ in 0..244 {
+        service.advance();
+    }
+    // At 61 seconds the 1,250 ms stall still counts in full alongside 59 fast intervals.
+    let line = report(&service);
+    assert!(line.contains("0.1% low 45.84 FPS"), "{line}");
+    assert!(line.contains("59751 intervals in last 60 s"));
+    service.advance();
+    let line = report(&service);
+    assert!(line.contains("60000 intervals in last 60 s"));
+    assert!(line.contains("1% low 1000.00 FPS | 0.1% low 1000.00 FPS"));
+}
+
+#[test]
+fn sparse_minute_keeps_valid_lows_and_explains_missing_live_values() {
+    let mut service = Simulation::new().unwrap();
+    service.start("Rally", 1, script((0..=999).map(|i| (i * 50, Displayed(1))).chain([(60250, Healthy(1))])));
+    for _ in 0..240 {
+        service.advance();
+    }
+    let line = report(&service);
+    assert!(line.contains("1% low 20.00 FPS | 0.1% low n/a (need 1000 intervals)"));
+    assert!(line.contains("displayed FPS unavailable (no complete interval or health evidence)"));
+    assert!(line.contains("frame time unavailable (no complete interval)"));
+    assert!(line.contains("application n/a (no recent render interval)"));
+    service.advance();
+    let line = report(&service);
+    assert!(line.contains("0.00 FPS | n/a ms"));
+    assert!(!line.contains("displayed FPS unavailable"));
+    assert!(line.contains("frame time unavailable (no complete interval)"));
+}
+
+#[test]
+fn application_recovers_when_uncertainty_expires_then_drops_stale_renders() -> anyhow::Result<()> {
+    let text = demo_output()?;
+    // Unknown at 15,750 ms, two classified renders at 16,000 and 16,250.
+    for (time, expected) in [
+        (16500, "application n/a (unknown frame type)"),
+        (16750, "application 4.00 FPS"),
+        (17250, "application n/a (no recent render interval)"),
+    ] {
+        assert!(
+            text.lines().any(|line| line.contains(&format!("Rally #2 {time} ms")) && line.contains(expected))
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn only_displayed_changes_of_the_primary_chain_count() {
     let mut service = Simulation::new().unwrap();
@@ -432,6 +562,42 @@ fn interruption_discards_partial_tick_and_does_not_reconnect_old_clients() {
     assert!(old.read().unwrap().intervals.is_empty());
     assert!(old.read().unwrap().interrupted);
     assert_eq!(old.pause(false), Err(Error::Unavailable));
+}
+
+#[tokio::test]
+async fn resumed_readers_rebuild_rates_and_loss_explains_each_missing_value() {
+    let hub = Hub::default();
+    let target = hub.launch(1, Some(ME), || {
+        script((0..=250).map(|ms| (ms, Displayed(1))).chain([
+            (400, Unknown(1)),
+            (500, Displayed(1)),
+            (510, Displayed(1)),
+            (530, Displayed(1)),
+            (751, Lost),
+        ]))
+    });
+    let mut locked = hub.subscribe(Some(ME), target).unwrap();
+    let mut reader = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    reader.pause(true).unwrap();
+    hub.advance();
+    reader.pause(false).unwrap();
+    hub.advance();
+    let line = String::from_utf8(reader.read_line().await.unwrap()).unwrap();
+    assert!(line.contains(r#""minute_intervals":1,"#));
+    assert!(line.contains(r#""one_percent":{"fps":null,"reason":"need 100 intervals"}"#));
+    assert!(line.contains(r#""application":{"fps":50.0,"reason":null}"#));
+    let line = String::from_utf8(locked.read_line().await.unwrap()).unwrap();
+    assert!(line.contains(r#""minute_intervals":254,"#));
+    assert!(line.contains("unknown frame type"));
+    hub.advance();
+    let line = String::from_utf8(locked.read_line().await.unwrap()).unwrap();
+    assert!(line.contains(r#""minute_intervals":0,"#));
+    assert!(line.contains(r#""fps_reason":"no continuous capture""#));
+    assert!(line.contains(r#""mean_reason":"no continuous capture""#));
+    for field in ["one_percent", "point_one_percent", "application"] {
+        assert!(line.contains(&format!(r#""{field}":{{"fps":null,"reason":"no continuous capture"}}"#)));
+    }
 }
 
 #[tokio::test]

@@ -17,14 +17,29 @@ pub fn report(out: &mut impl Write, r: Reading) -> io::Result<()> {
         Some(v) if v > 0.0 && v < 0.01 => "<0.01".to_owned(),
         Some(v) => format!("{v:.2}"),
     };
-    writeln!(
+    let rate = |rate: crate::simulation::Rate| match rate.reason {
+        Some(reason) => format!("n/a ({reason})"),
+        None => format!("{} FPS", value(rate.fps)),
+    };
+    write!(
         out,
-        "[simulated] {target} {} ms {state} | {} FPS | {} ms ({} intervals)",
+        "[simulated] {target} {} ms {state} | {} FPS | {} ms ({} intervals) displayed | {} intervals in last 60 s | 1% low {} | 0.1% low {} | application {}",
         r.time.as_millis(),
         value(r.fps),
         value(r.mean_ms),
-        r.intervals
-    )
+        r.intervals,
+        r.minute_intervals,
+        rate(r.one_percent),
+        rate(r.point_one_percent),
+        rate(r.application)
+    )?;
+    if let Some(reason) = r.fps_reason {
+        write!(out, " | displayed FPS unavailable ({reason})")?;
+    }
+    if let Some(reason) = r.mean_reason {
+        write!(out, " | frame time unavailable ({reason})")?;
+    }
+    writeln!(out)
 }
 
 pub fn demo(service: &mut Simulation, out: &mut impl Write) -> io::Result<()> {
@@ -44,6 +59,27 @@ pub fn demo(service: &mut Simulation, out: &mut impl Write) -> io::Result<()> {
     service.start("Rally #1", 1, script.into_iter().map(|(ms, e)| (Duration::from_millis(ms), e)));
     let result = (0..9).try_for_each(|_| {
         service.advance();
+        report(out, service.read())
+    });
+    service.stop();
+    result?;
+    let changes = (0..=1498).map(|i| i * 10).chain([15000, 15080]);
+    // Align the 1,500th interval with a report, then lose classification.
+    let source = changes.map(|ms| (Duration::from_millis(170 + ms), Displayed(1))).chain(
+        [
+            (15255, Repeated),
+            (15260, Unknown(1)),
+            (15750, Unknown(1)),
+            (16000, Displayed(1)),
+            (16250, Displayed(1)),
+        ]
+        .map(|(ms, event)| (Duration::from_millis(ms), event)),
+    );
+    service.start("Rally #2", 1, source);
+    let result = [15250, 15500, 16500, 16750, 17250].into_iter().try_for_each(|ms| {
+        for _ in (service.read().time.as_millis()..ms).step_by(250) {
+            service.advance();
+        }
         report(out, service.read())
     });
     service.stop();
