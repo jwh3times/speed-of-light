@@ -101,7 +101,9 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   retry deadline and simulated intervals. The development GUI also reads these batches in memory.
 - `crates/sol-gui/examples/frames/main.rs` uses a Tauri initialization script and tray menu,
   a single-threaded Tokio runtime for the frame simulator and a temporary directory from
-  `tempfile`. On Windows with MSVC, `crates/sol-gui/build.rs` links the example against
+  `tempfile`. The example's `monitor.rs` uses `toml` to read and write targeting preferences
+  and `tempfile::NamedTempFile::persist` to replace the example's settings file.
+  On Windows with MSVC, `crates/sol-gui/build.rs` links the example against
   `tauri-build`'s `resource.lib` for the common controls manifest. After a Tauri bump, check
   that the [development GUI](../testing.md#simulated-frame-monitoring) still starts.
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`

@@ -94,6 +94,8 @@ Dashboard with one simulated GPU. Append `-- --no-gpu` to exercise the same cont
 no devices. The example uses the GUI tests' fake platform and in-memory connector.
 Only the example's per-executable targeting choices persist, in
 `%LOCALAPPDATA%\SpeedOfLight-frames-example\targeting.toml`. No desktop activity is read.
+Start with **Default** for each executable. If a preference warning appears, changes
+apply only to this session.
 Run `cargo test --locked -p sol-gui --test frames` for the deterministic checks.
 
 1. On the Dashboard, press Right on its tab, then Tab and Space to enable simulated
@@ -111,9 +113,10 @@ Run `cargo test --locked -p sol-gui --test frames` for the deterministic checks.
    lock and leave automatic targeting waiting. Restore **Default** and check PID 258
    resumes. Focus PID 259 and check it appears as run 2.
 4. Select Puzzle in both lists and set **Always include**. Check automatic selection,
-   lock Orbit, then **Return to automatic** and check Puzzle resumes. Quit and
-   reopen to check the preference persists. Restore Puzzle to **Default** and
-   focus Orbit again.
+   lock Orbit, then **Return to automatic** and check Puzzle resumes. Quit from the
+   tray and relaunch the example. Monitoring should be off. Enable it, select Puzzle
+   under **Running instance** and check **Always include** persisted. Restore Puzzle
+   to **Default** and focus Orbit again.
 5. Lose frames and watch automatic recovery. Exhaust retries, wait 36 simulated seconds
    and choose **Retry**. Try **Missing component** and follow the recovery message.
 6. Disable from the tray. The summary disappears and readings clear. Quit from the
