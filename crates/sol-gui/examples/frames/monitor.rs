@@ -1,4 +1,8 @@
 //! The development window and tray share one reader, independent of GPU polling.
+#[path = "history.rs"]
+mod history;
+pub use history::Browse;
+use history::{Chart, History};
 use simulation::feeds::Fault;
 use std::{cell::Cell, rc::Rc, time::Duration};
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -16,12 +20,14 @@ pub const OWNER: Option<Identity> = Some(Identity { user: 1, session: 1 });
 
 #[derive(Clone, Copy, serde::Deserialize)]
 pub enum Action {
+    Browse(Browse),
     Toggle,
     Focus(Option<Instance>),
     SetRule(Instance, Rule),
     Lock(Instance),
     Release,
     Restart(Instance),
+    Delay,
     Interrupt,
     Exhaust,
     Unavailable,
@@ -31,6 +37,7 @@ pub enum Action {
 #[derive(Clone, serde::Serialize)]
 pub struct Panel {
     pub preference_warning: Option<&'static str>,
+    pub chart: Option<Chart>,
     pub windows: Vec<Window>,
     pub foreground: Option<Instance>,
     pub target: Option<String>,
@@ -145,9 +152,19 @@ impl Process {
                 _ => {}
             }
             let pending = source.clone();
-            Ok(scripted_frames().map(move |(time, change)| {
-                (time, if pending.get().is_some() { Change::Lost } else { change })
-            }))
+            Ok(scripted_frames()
+                .enumerate()
+                .map(move |(i, event)| {
+                    if name == "Sprint.exe" {
+                        (Duration::from_millis(i as u64), Change::Displayed(1))
+                    } else {
+                        event
+                    }
+                })
+                .filter(move |(at, _)| name != "Puzzle.exe" || !(961..1080).contains(&at.as_millis()))
+                .map(move |(time, change)| {
+                    (time, if pending.get().is_some() { Change::Lost } else { change })
+                }))
         });
         Self { id: Instance { pid, run }, name, kind, target: game, fault }
     }
@@ -160,6 +177,8 @@ impl Process {
 pub struct Monitor<'a> {
     hub: &'a Hub,
     processes: Vec<Process>,
+    delay: u8,
+    history: History,
     preferences: Preferences,
     foreground: Option<usize>,
     selected: Option<usize>,
@@ -180,12 +199,15 @@ impl<'a> Monitor<'a> {
             (311, "Desktop.exe", Kind::Utility),
             (312, "Puzzle.exe", Kind::Uncertain),
             (313, "Splash.exe", Kind::Burst),
+            (314, "Sprint.exe", Kind::Uncertain),
         ]
         .into_iter()
         .map(|(pid, name, kind)| Process::launch(hub, pid, name, kind, 1))
         .collect();
         Self {
             hub,
+            delay: 0,
+            history: History::default(),
             preferences: Preferences::default(),
             locked: false,
             gaps: 0,
@@ -240,11 +262,13 @@ impl<'a> Monitor<'a> {
 
     fn clear(&mut self) {
         if let Some(i) = self.selected.take() {
+            self.history.gap(self.processes[i].id, "Selection ended");
             self.processes[i].fault.set(None);
         }
         self.locked = false;
         self.gaps = 0;
         self.evidence = 0;
+        self.delay = 0;
         self.reader = None;
         self.reading = Reading::default();
     }
@@ -268,6 +292,10 @@ impl<'a> Monitor<'a> {
             && let Some(reader) = &mut self.reader
             && reader.pause(true).is_ok()
         {
+            if let Some(i) = self.selected {
+                self.history.gap(self.processes[i].id, "Paused");
+            }
+            self.delay = 0;
             self.gaps += 1;
             self.reading.state = State::Paused;
         }
@@ -275,7 +303,9 @@ impl<'a> Monitor<'a> {
 
     pub fn act(&mut self, action: Action) {
         match action {
+            Action::Browse(action) if self.enabled => self.history.browse(action),
             Action::Toggle => {
+                self.history = History::default();
                 self.enabled = !self.enabled;
                 self.clear();
                 self.foreground = None;
@@ -297,6 +327,7 @@ impl<'a> Monitor<'a> {
                         self.evidence = 0;
                     }
                     let p = &self.processes[i];
+                    self.history.complete(id);
                     self.hub.exit(p.target);
                     self.processes[i] = Process::launch(self.hub, id.pid, p.name, p.kind, id.run + 1);
                 }
@@ -307,6 +338,10 @@ impl<'a> Monitor<'a> {
                 if !self.locked && self.selected != self.foreground {
                     self.pause();
                 }
+            }
+            Action::Delay if self.reading.state == State::Active => {
+                self.delay = 17;
+                self.reading = Reading { state: State::Gathering, ..Reading::default() };
             }
             Action::Interrupt | Action::Exhaust | Action::Unavailable
                 if self.reading.state == State::Active =>
@@ -330,12 +365,19 @@ impl<'a> Monitor<'a> {
 
     pub fn tick(&mut self) {
         self.hub.advance();
+        if self.enabled {
+            self.history.advance();
+        }
         if let Some(i) = self.selected {
             let fault = &self.processes[i].fault;
             if matches!(fault.get(), Some(Action::Interrupt)) {
                 fault.set(None);
             }
-            self.read();
+            if self.delay > 0 {
+                self.delay -= 1;
+            } else {
+                self.read();
+            }
         }
         if self.locked {
             return;
@@ -358,12 +400,29 @@ impl<'a> Monitor<'a> {
 
     fn read(&mut self) {
         if let Some(reader) = &mut self.reader {
-            let Ok(batch) = reader.read() else {
-                self.clear();
-                return;
-            };
-            if batch.reading.state != State::Paused || self.reading.state != State::Paused {
-                self.reading = batch.reading;
+            self.delay = 0;
+            // At most 4096 queued intervals in batches of 256. Never drain indefinitely.
+            for _ in 0..16 {
+                let Ok(batch) = reader.read() else {
+                    self.clear();
+                    return;
+                };
+                if let Some(i) = self.selected {
+                    let id = self.processes[i].id;
+                    if batch.interrupted {
+                        self.history.gap(id, "Capture interrupted");
+                    }
+                    if batch.missed != 0 {
+                        self.history.gap(id, "Reader loss");
+                    }
+                    self.history.record(&self.processes[i], batch.reading.time.as_nanos(), &batch.intervals);
+                }
+                if batch.reading.state != State::Paused || self.reading.state != State::Paused {
+                    self.reading = batch.reading;
+                }
+                if batch.intervals.len() < 256 {
+                    break;
+                }
             }
         }
     }
@@ -375,6 +434,9 @@ impl<'a> Monitor<'a> {
                 ("Waiting", "Waiting for two active samples from an eligible foreground game.")
             }
             State::Disabled => ("Disabled", "Turn on monitoring to run a scenario."),
+            State::Gathering if self.delay > 0 => {
+                ("Delayed", "Reader paused for the queue overflow simulation.")
+            }
             State::Gathering => ("Gathering", "Waiting for the first complete interval."),
             State::Active => ("Active", "Measuring displayed changes."),
             State::Paused => ("Paused", "Last measured values. Refocus the game for fresh intervals."),
@@ -390,6 +452,7 @@ impl<'a> Monitor<'a> {
             None => format!("n/a · {}", reason.unwrap_or("no measurement")),
         };
         Panel {
+            chart: self.history.chart(),
             preference_warning: self.preferences.warning,
             windows: self
                 .processes

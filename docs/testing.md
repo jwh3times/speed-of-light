@@ -124,6 +124,30 @@ Run `cargo test --locked -p sol-gui --test frames` for the deterministic checks.
    [GUI accessibility pass](#gui-accessibility-pass-manual-gui-5) below.
    The ordinary `sol-gui` has no Frames screen or simulation checkbox.
 
+#### Inspect a simulated hitch
+
+With monitoring on, choose Puzzle under **Running instance** and **Lock instance**.
+Puzzle skips displays between 960 and 1080 ms. After two seconds, use **Worst frame**
+in **Last minute** to find the 120 ms interval. Use **Previous sample** and
+**Next sample** to inspect individual intervals, or use the arrow keys on
+**Inspect time** to move across the plot. Times on this graph start when monitoring
+is enabled. Live readings use the capture clock.
+
+Switch to **Last hour** and choose **Worst frame** again. Each second includes
+intervals ending in that second, even when a stall began in the previous one.
+Bars show the peak in each column, with a tick for the corresponding second's mean.
+After a minute, the hitch leaves the detail view but remains in the hourly view.
+Restart Puzzle and lock the new run. Check the completed session separately with
+**Older session** and **Newer session**. **Follow live** returns to the latest readings.
+
+Lock Sprint (1,000 FPS) and choose **Delay reader**. After about five seconds,
+**Inspect gaps** should identify reader loss. Try **Lose frames** to see a capture
+interruption. Repeat **Inspect gaps** to cycle through breaks, marked × on the
+graph. The example keeps history in memory while closed to the tray. Turning off
+monitoring or quitting clears it.
+
+#### Offline service walkthrough
+
 Run `cargo run --locked -p sol-service --example frame_sim` for an offline
 walkthrough. The example starts a transport-free service with no GPU devices.
 It never starts ETW or installs anything. The normal service and CLI have no
