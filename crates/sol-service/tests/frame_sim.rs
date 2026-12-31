@@ -225,3 +225,183 @@ fn a_long_stall_never_displays_as_healthy_zero() {
     client::report(&mut output, service.read()).unwrap();
     assert!(String::from_utf8(output).unwrap().contains("0.00 FPS | n/a ms"));
 }
+
+use simulation::feeds::{Error, Hub, Identity};
+const ME: Identity = Identity { user: 1, session: 2 };
+
+#[test]
+fn access_is_bound_to_resolved_user_session_and_instance() {
+    let hub = Hub::default();
+    let target = hub.launch(42, Some(ME), std::iter::empty);
+    for caller in [None, Some(Identity { user: 2, ..ME }), Some(Identity { session: 3, ..ME })] {
+        assert_eq!(hub.subscribe(caller, target).err(), Some(Error::Unavailable));
+    }
+    for bad in [hub.launch(0, Some(ME), std::iter::empty), hub.launch(7, None, std::iter::empty)] {
+        assert_eq!(hub.subscribe(Some(ME), bad).err(), Some(Error::Unavailable));
+    }
+    let unresolved = hub.launch(8, None, std::iter::empty);
+    assert_eq!(hub.subscribe(None, unresolved).err(), Some(Error::Unavailable));
+    let mut old = hub.subscribe(Some(ME), target).unwrap();
+    let replacement = hub.launch(42, Some(ME), std::iter::empty);
+    assert_eq!(old.read().err(), Some(Error::Unavailable));
+    assert_eq!(hub.subscribe(Some(ME), target).err(), Some(Error::Unavailable));
+    assert!(hub.subscribe(Some(ME), replacement).is_ok());
+}
+
+#[test]
+fn four_sources_are_shared_and_released_on_final_disconnect_or_shutdown() {
+    let hub = Hub::default();
+    let leases = Rc::new(());
+    let targets = [1, 2, 3, 4, 5].map(|pid| {
+        let weak = Rc::downgrade(&leases);
+        hub.launch(pid, Some(ME), move || {
+            let lease = weak.upgrade().unwrap();
+            std::iter::from_fn(move || {
+                let _keep = &lease;
+                None::<Event>
+            })
+        })
+    });
+    let mut clients: Vec<_> = targets[..4].iter().map(|&t| hub.subscribe(Some(ME), t).unwrap()).collect();
+    let shared = hub.subscribe(Some(ME), targets[0]).unwrap();
+    assert_eq!(Rc::strong_count(&leases), 5);
+    assert_eq!(hub.subscribe(Some(ME), targets[4]).err(), Some(Error::Capacity));
+    assert_eq!(hub.subscribe(None, targets[4]).err(), Some(Error::Unavailable));
+    shared.cancel();
+    assert_eq!(Rc::strong_count(&leases), 5);
+    for c in &mut clients {
+        c.read().unwrap();
+    }
+    drop(clients.remove(0));
+    assert_eq!(Rc::strong_count(&leases), 4);
+    let mut fifth = hub.subscribe(Some(ME), targets[4]).unwrap();
+    assert_eq!(Rc::strong_count(&leases), 5);
+    hub.shutdown();
+    assert_eq!(Rc::strong_count(&leases), 1);
+    assert_eq!(fifth.read().err(), Some(Error::Unavailable));
+    assert!(hub.subscribe(Some(ME), targets[0]).is_err());
+}
+
+#[test]
+fn independent_reads_skip_background_and_never_bridge_a_pause_or_switch() {
+    let hub = Hub::default();
+    let target = hub.launch(12, Some(ME), || {
+        script([
+            (0, Displayed(1)),
+            (10, Generated(1)),
+            (11, Undisplayed),
+            (12, Displayed(2)),
+            (300, Displayed(1)),
+            (480, Displayed(1)),
+            (510, Displayed(1)),
+            (530, Displayed(1)),
+            (550, Primary(2)),
+            (560, Displayed(2)),
+            (590, Displayed(2)),
+        ])
+    });
+    let mut locked = hub.subscribe(Some(ME), target).unwrap();
+    let mut auto = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    assert_eq!(locked.read().unwrap().intervals, vec![(0, 10_000_000)]);
+    assert!(locked.read().unwrap().intervals.is_empty());
+    auto.pause(true).unwrap();
+    hub.advance();
+    assert!(auto.read().unwrap().intervals.is_empty());
+    assert_eq!(locked.read().unwrap().intervals.len(), 2);
+    auto.pause(false).unwrap();
+    let mut late = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    let fresh = vec![(510_000_000, 530_000_000), (560_000_000, 590_000_000)];
+    assert_eq!(auto.read().unwrap().intervals, fresh);
+    assert_eq!(late.read().unwrap().intervals, fresh);
+    assert_eq!(locked.read().unwrap().intervals.len(), 3);
+}
+
+#[test]
+fn four_fast_streams_keep_exact_independent_pages_and_loss_counts() {
+    let hub = Hub::default();
+    let targets = [1, 2, 3, 4].map(|pid| {
+        hub.launch(pid, Some(ME), move || {
+            (0..).map(move |n: u64| (Duration::from_nanos(n * 1_000_000 + u64::from(pid)), Displayed(1)))
+        })
+    });
+    let mut fast = targets.map(|t| hub.subscribe(Some(ME), t).unwrap());
+    let mut slow = hub.subscribe(Some(ME), targets[2]).unwrap();
+    for tick in 0..40 {
+        hub.advance();
+        for (i, reader) in fast.iter_mut().enumerate() {
+            let b = reader.read().unwrap();
+            assert_eq!(b.missed, 0);
+            assert!(!b.interrupted);
+            let expected: Vec<_> = ((tick * 250u128).max(1)..(tick + 1) * 250)
+                .map(|n| {
+                    let end = n * 1_000_000 + i as u128 + 1;
+                    (end - 1_000_000, end)
+                })
+                .collect();
+            assert_eq!(b.intervals, expected);
+        }
+    }
+    for page in 0..16 {
+        let b = slow.read().unwrap();
+        assert_eq!(b.missed, if page == 0 { 9999 - 4096 } else { 0 });
+        assert!(!b.interrupted);
+        assert_eq!(b.intervals.len(), 256);
+        assert_eq!(b.intervals[0].0, (9999 - 4096 + page * 256) * 1_000_000 + 3);
+    }
+    assert!(slow.read().unwrap().intervals.is_empty());
+}
+
+#[test]
+fn interruption_discards_partial_tick_and_does_not_reconnect_old_clients() {
+    let hub = Hub::default();
+    let target = hub.launch(10, Some(ME), || {
+        script([(0, Displayed(1)), (50, Displayed(1)), (300, Displayed(1)), (320, Lost)])
+    });
+    let mut old = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    hub.advance();
+    let batch = old.read().unwrap();
+    assert!(batch.interrupted);
+    assert_eq!(batch.missed, 0);
+    assert_eq!(batch.intervals, vec![(0, 50_000_000)]);
+    let mut new = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    assert_eq!(new.read().unwrap().intervals.len(), 1);
+    assert!(old.read().unwrap().intervals.is_empty());
+    assert!(old.read().unwrap().interrupted);
+    assert_eq!(old.pause(false), Err(Error::Unavailable));
+}
+
+#[tokio::test]
+async fn framed_client_pages_are_complete_and_bounded_including_newline() {
+    let hub = Hub::default();
+    let target = hub.launch(1, Some(ME), || (0..=257).map(|n| (Duration::from_nanos(n), Displayed(1))));
+    let mut reader = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    let line = reader.read_line().await.unwrap();
+    assert!(line.len() <= 1024 * 1024);
+    assert!(line.ends_with(b"[255,256]]}\n"));
+    assert_eq!(line.iter().filter(|&&b| b == b'\n').count(), 1);
+    let next = reader.read_line().await.unwrap();
+    assert!(next.ends_with(b"[[256,257]]}\n"));
+}
+
+#[test]
+fn pausing_keeps_the_overrun_count_but_skips_background_intervals() {
+    let hub = Hub::default();
+    let target = hub.launch(7, Some(ME), || (0..).map(|n| (Duration::from_millis(n), Displayed(1))));
+    let mut reader = hub.subscribe(Some(ME), target).unwrap();
+    for _ in 0..17 {
+        hub.advance();
+    }
+    reader.pause(true).unwrap();
+    hub.advance();
+    reader.pause(false).unwrap();
+    hub.advance();
+    let batch = reader.read().unwrap();
+    assert_eq!(batch.missed, 154);
+    assert_eq!(batch.intervals.len(), 249);
+    assert_eq!(batch.intervals[0], (4_501_000_000, 4_502_000_000));
+}
