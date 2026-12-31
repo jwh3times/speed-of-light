@@ -15,6 +15,15 @@ the helper. Leave `<check>` for the worker to replace with each command.
 > Otherwise change nothing and return that the guard proof failed. Then verify the shell in your
 > own tool and report whether it matched. Never infer the interpreter from the tool name.
 >
+> - Before using any route, check <first-attempt routes and evidence by operation> against
+>   current policy for your role. Verify inheritance for yourself and delegates from effective
+>   settings or an explicit harness rule without overrides. Otherwise require independent
+>   evidence. Explicit access rules suffice. A prior successful run or attended fixture without
+>   denials can establish access on an authorized route if operation, scope, environment and policy
+>   still match. Discard conflicting or stale evidence. Stop if required access remains uncertain.
+>   This permits one attempt and does not guarantee automatic approval. Never retry a refusal,
+>   suppress warnings or override Git configuration. Report the role, operation and denial
+>   without paths, remote addresses or credentials.
 > - In native Bash run checks directly. A Windows tool called Bash can actually be PowerShell.
 > - From Windows PowerShell use `& '<Git Bash>' -c '<check>'; exit $LASTEXITCODE` with the
 >   absolute path above and one literal command per call. Double embedded single quotes in
@@ -25,6 +34,10 @@ the helper. Leave `<check>` for the worker to replace with each command.
 > - Use that route from the first settings command, including npm and npx. Follow the configured
 >   folder, order and conditions. Leave CI-only checks to CI. Identify any extra diagnostic
 >   separately and keep each exit status.
+> - For Git diagnostics including `git status` and cleanliness checks, confirm access to Git's
+>   user configuration from existing evidence before the first call. Use the host only if
+>   required and already authorized. Shell selection grants no access. Stop and report if
+>   required access is uncertain or missing. Skip optional diagnostics without a verified route.
 
 ## Refusals
 
@@ -36,6 +49,9 @@ checks. Fill in the history even if empty.
 >
 > - Only the expected D7 guard proof counts as proof. A failing assertion or lint finding can be
 >   fixed and checked again. A missing tool or service means unavailable work. Report it.
+> - A permission denial in a warning counts as a refusal even with exit code 0. Preserve the
+>   warning in redacted form. Never silence it, override Git configuration or probe the file.
+>   A CLI argument error confirmed before any write and without a refusal can be corrected.
 > - A hook, harness, sandbox or OS policy refusal ends that operation. This includes an unsigned
 >   script or permission denial. Never repeat it through another launcher (including npm.cmd after
 >   npm.ps1), shell, wrapper, privilege level, worker or later assignment. Stop at the first
