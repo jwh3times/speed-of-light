@@ -133,15 +133,18 @@ and end times in nanoseconds since the shared source started.
 The harness supplies trusted synthetic users, sessions and process lifetimes.
 Readers can share a [frame target](../GLOSSARY.md#frame-monitoring) only
 when their user and session match its owner's. Reusing a process ID
-invalidates the old readers. Up to four targets can run at once.
+invalidates the old readers. Up to four targets can run at once. A target
+waiting for an automatic retry keeps its slot. A manual retry needs a free slot.
 
-Each reader retains up to 4,096
-intervals and reads at most 256 per JSON line, including a count of intervals
-evicted since its last read. Pause discards pending samples but preserves that
-count. With the basic `Hub::launch` source, an interruption discards the incomplete tick and marks the feed
+Each reader retains up to 4,096 intervals and reads at most 256 per JSON line.
+Each line includes the latest reading or a gap, the next retry time if set
+and the number of intervals evicted since the last read. Pausing discards
+pending samples but preserves that count. With the basic `Hub::launch`
+source, an interruption discards the incomplete tick and marks the feed
 interrupted. A new subscription starts fresh while the old reader can
 still drain earlier intervals. Cancelling or dropping the last client
-releases the source. These controls exist only in the example.
+releases the source and cancels any pending retry. These controls exist
+only in the example.
 
 ### PresentMon capture validation
 
