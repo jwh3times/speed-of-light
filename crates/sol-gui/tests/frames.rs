@@ -7,17 +7,23 @@ mod monitor;
 use common::*;
 use monitor::{Action, Browse, Monitor, simulation::feeds::Hub};
 
+fn scripted_instance(m: &Monitor<'_>, name: &str) -> monitor::Instance {
+    m.view().windows.iter().find(|w| w.label.starts_with(name)).unwrap().id
+}
+
 #[test]
 fn graph_retains_peaks_and_keyboard_inspection_is_stable_as_time_advances() {
     let hub = Hub::default();
     let mut m = Monitor::new(&hub);
     m.act(Action::Toggle);
-    m.act(Action::Lock(m.view().windows[4].id));
+    m.act(Action::Lock(scripted_instance(&m, "Puzzle.exe")));
     for _ in 0..8 {
         m.tick();
     }
     m.act(Action::Browse(Browse::Seek(0)));
     assert_eq!(m.view().chart.unwrap().inspection, "0.008 s · 8.00 ms");
+    m.act(Action::Browse(Browse::Seek(100)));
+    assert_eq!(m.view().chart.unwrap().inspection, "2.000 s · 8.00 ms");
     m.act(Action::Browse(Browse::Worst));
     let plot = m.view().chart.unwrap();
     assert!(plot.columns.len() <= 320);
@@ -43,7 +49,7 @@ fn delayed_reader_drains_bounded_batches_and_flags_only_the_lost_part() {
     let hub = Hub::default();
     let mut m = Monitor::new(&hub);
     m.act(Action::Toggle);
-    let sprint = m.view().windows.iter().find(|w| w.label.starts_with("Sprint.exe")).unwrap().id;
+    let sprint = scripted_instance(&m, "Sprint.exe");
     m.act(Action::Lock(sprint));
     m.tick();
     assert_eq!(m.view().chart.unwrap().samples, 250);
@@ -57,18 +63,26 @@ fn delayed_reader_drains_bounded_batches_and_flags_only_the_lost_part() {
     assert_eq!(chart.samples, 4346);
     assert_eq!(chart.inspection, "0.250 s · Reader loss");
     assert_eq!(m.view().values.displayed, "1000.00 FPS");
-    for _ in 0..244 {
+    for _ in 0..222 {
         m.tick();
     }
     let minute = m.view().chart.unwrap();
-    assert_eq!(minute.samples, 60_000);
+    assert_eq!(minute.samples, 59_596);
     assert_eq!(minute.gaps, 0);
+    // At exactly 60 seconds the gap expires. Step from the displayed frame.
+    assert_eq!(minute.inspection, "60.250 s · 1.00 ms");
+    m.act(Action::Browse(Browse::Previous));
+    assert_eq!(m.view().chart.unwrap().inspection, "60.249 s · 1.00 ms");
+    for _ in 0..22 {
+        m.tick();
+    }
+    assert_eq!(m.view().chart.unwrap().samples, 60_000);
     m.act(Action::Browse(Browse::Hour));
     let hour = m.view().chart.unwrap();
     assert_eq!(hour.gaps, 1);
     assert_eq!(hour.samples, 66);
     m.act(Action::Restart(sprint));
-    m.act(Action::Lock(m.view().windows.last().unwrap().id));
+    m.act(Action::Lock(scripted_instance(&m, "Sprint.exe")));
     m.tick();
     assert_eq!(m.view().chart.unwrap().session, "Sprint.exe · PID 314 · run 1 · completed");
     m.act(Action::Browse(Browse::Follow));
@@ -128,13 +142,13 @@ async fn browsing_completed_runs_preserves_live_values_and_leaves_no_record() {
     let hub = Hub::default();
     let mut m = Monitor::new(&hub).with_preferences(dir.path().join("preferences.toml"));
     m.act(Action::Toggle);
-    let puzzle = m.view().windows[4].id;
+    let puzzle = scripted_instance(&m, "Puzzle.exe");
     m.act(Action::Lock(puzzle));
     for _ in 0..8 {
         m.tick();
     }
     m.act(Action::Restart(puzzle));
-    m.act(Action::Lock(m.view().windows[4].id));
+    m.act(Action::Lock(scripted_instance(&m, "Puzzle.exe")));
     m.tick();
     let current = m.view().chart.unwrap();
     assert_eq!(current.session, "Puzzle.exe · PID 312 · run 2 · running");
@@ -174,7 +188,7 @@ fn hitch_belongs_to_its_ending_second_and_survives_detail_expiry() {
     let hub = Hub::default();
     let mut m = Monitor::new(&hub);
     m.act(Action::Toggle);
-    let puzzle = m.view().windows[4].id;
+    let puzzle = scripted_instance(&m, "Puzzle.exe");
     m.act(Action::Lock(puzzle));
     for _ in 0..8 {
         m.tick();

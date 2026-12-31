@@ -3,6 +3,8 @@ use super::{Instance, Process};
 use std::collections::VecDeque;
 
 const SECOND: u64 = 1_000_000_000;
+const MINUTE: u64 = 60 * SECOND;
+const HOUR: u64 = 60 * MINUTE;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 pub enum Browse {
@@ -78,16 +80,16 @@ struct Session {
 
 impl Session {
     fn expire(&mut self, now: u64) {
-        while self.gaps.front().is_some_and(|g| g.at + 3600 * SECOND <= now) {
+        while self.gaps.front().is_some_and(|g| g.at + HOUR <= now) {
             self.gaps.pop_front();
         }
-        while self.detail.front().is_some_and(|p| p.end + 60 * SECOND <= now) {
+        while self.detail.front().is_some_and(|p| p.end + MINUTE <= now) {
             self.detail.pop_front();
         }
         if self.detail.capacity() > 4 * self.detail.len() {
             self.detail.shrink_to_fit();
         }
-        while self.seconds.front().is_some_and(|p| p.end + 3600 * SECOND <= now) {
+        while self.seconds.front().is_some_and(|p| p.end + HOUR <= now) {
             self.seconds.pop_front();
         }
     }
@@ -171,8 +173,12 @@ impl History {
         }
     }
 
+    fn span(&self) -> u64 {
+        if self.hour { HOUR } else { MINUTE }
+    }
+
     fn gaps<'a>(&self, s: &'a Session) -> impl DoubleEndedIterator<Item = &'a Gap> {
-        let span = if self.hour { 3600 * SECOND } else { 60 * SECOND };
+        let span = self.span();
         s.gaps.iter().filter(move |g| g.at + span > self.now)
     }
 
@@ -204,12 +210,14 @@ impl History {
                 let Some(last) = points.len().checked_sub(1) else {
                     return;
                 };
-                let at = cursor.or(previous).unwrap_or(points[last].end);
+                // An expired selection falls back to the latest visible point.
+                let at =
+                    cursor.or(previous).filter(|at| *at + self.span() > self.now).unwrap_or(points[last].end);
                 let index = match action {
                     Browse::Previous => points.partition_point(|p| p.end < at).saturating_sub(1),
-                    Browse::Seek(column) => {
+                    Browse::Seek(percent) => {
                         let (start, end) = self.range();
-                        let time = start + (end - start) * u64::from(column.min(WIDTH as u16)) / WIDTH as u64;
+                        let time = start + (end - start) * u64::from(percent.min(100)) / 100;
                         points.partition_point(|p| p.end < time).min(last)
                     }
                     _ => points.partition_point(|p| p.end <= at).min(last),
@@ -240,8 +248,7 @@ impl History {
 
     fn range(&self) -> (u64, u64) {
         let end = if self.hour { self.now.div_ceil(SECOND) * SECOND } else { self.now };
-        let span = if self.hour { 3600 } else { 60 };
-        (end.saturating_sub(span * SECOND), end)
+        (end.saturating_sub(self.span()), end)
     }
 
     pub fn chart(&self) -> Option<Chart> {

@@ -6,6 +6,9 @@ use std::{
     time::Duration,
 };
 
+pub const QUEUE_LIMIT: usize = 4096;
+pub const BATCH_LIMIT: usize = 256;
+
 #[derive(Debug, Default, serde::Serialize)]
 pub struct Batch {
     pub reading: Reading,
@@ -304,7 +307,7 @@ impl Reader {
         for &(start, end) in intervals {
             // The display at the resume tick still belongs to the previous period.
             if self.after <= origin || start > self.after {
-                if self.queue.len() == 4096 {
+                if self.queue.len() == QUEUE_LIMIT {
                     self.queue.pop_front();
                     self.missed += 1;
                 }
@@ -399,7 +402,7 @@ impl Client<'_> {
                 retry_at: r.retry_at,
                 missed: std::mem::take(&mut r.missed),
                 interrupted: r.interrupted,
-                intervals: r.queue.drain(..r.queue.len().min(256)).collect(),
+                intervals: r.queue.drain(..r.queue.len().min(BATCH_LIMIT)).collect(),
             }
         })
     }

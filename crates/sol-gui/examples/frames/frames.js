@@ -73,7 +73,7 @@ document.addEventListener("readystatechange", () => {
           </svg>
           <p id="frame-scale" class="quiet"></p>
           <label class="inline">Inspect time
-            <input id="frame-seek" type="range" min="0" max="319" step="1">
+            <input id="frame-seek" type="range" min="0" max="100" step="1">
           </label>
           <p><strong id="inspection"></strong></p>
           <div class="actions">
@@ -111,6 +111,12 @@ document.addEventListener("readystatechange", () => {
     $("metrics").append(pair);
     return {key, value};
   });
+
+  function describeSeek() {
+    const seek = $("frame-seek");
+    const value = seek.value + "% of the time window";
+    if (seek.getAttribute("aria-valuetext") !== value) seek.setAttribute("aria-valuetext", value);
+  }
 
   // A column is a peak, never a line joining observations across missing time.
   function paintHistory(chart, browse) {
@@ -153,8 +159,11 @@ document.addEventListener("readystatechange", () => {
       + (hour ? ", ticks show the peak second’s mean" : "") + ". × marks a gap.";
     if ($("inspection").textContent !== inspection) $("inspection").textContent = inspection;
     const seek = $("frame-seek");
-    if (document.activeElement !== seek) seek.value = marker ?? 0;
-    if (seek.getAttribute("aria-valuetext") !== inspection) seek.setAttribute("aria-valuetext", inspection);
+    // Keep the requested position separate from the nearest available sample.
+    if (document.activeElement !== seek) {
+      seek.value = Math.round(100 * (marker ?? 0) / (columns.length - 1));
+      describeSeek();
+    }
     // Announce navigation, never the four live updates per second.
     if (browse) {
       const message = browse === "Gap" && !gaps ? "No gaps in this window." : inspection;
@@ -244,6 +253,7 @@ document.addEventListener("readystatechange", () => {
   for (const button of $("history-controls").querySelectorAll("[data-browse]")) {
     button.onclick = () => update({Browse: button.dataset.browse});
   }
+  $("frame-seek").oninput = describeSeek;
   $("frame-seek").onchange = () => update({Browse: {Seek: $("frame-seek").valueAsNumber}});
   const instance = () => JSON.parse($("instance").value);
   $("foreground").onchange = () => update({Focus: JSON.parse($("foreground").value || "null")});

@@ -3,7 +3,7 @@
 mod history;
 pub use history::Browse;
 use history::{Chart, History};
-use simulation::feeds::Fault;
+
 use std::{cell::Cell, rc::Rc, time::Duration};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -13,7 +13,7 @@ pub mod simulation;
 
 use simulation::{
     Change, Reading, State,
-    feeds::{Client, Hub, Identity, Target},
+    feeds::{BATCH_LIMIT, Client, Fault, Hub, Identity, QUEUE_LIMIT, Target},
 };
 
 pub const OWNER: Option<Identity> = Some(Identity { user: 1, session: 1 });
@@ -401,8 +401,8 @@ impl<'a> Monitor<'a> {
     fn read(&mut self) {
         if let Some(reader) = &mut self.reader {
             self.delay = 0;
-            // At most 4096 queued intervals in batches of 256. Never drain indefinitely.
-            for _ in 0..16 {
+            // Bound the work even when every batch is full.
+            for _ in 0..QUEUE_LIMIT.div_ceil(BATCH_LIMIT) {
                 let Ok(batch) = reader.read() else {
                     self.clear();
                     return;
@@ -420,7 +420,7 @@ impl<'a> Monitor<'a> {
                 if batch.reading.state != State::Paused || self.reading.state != State::Paused {
                     self.reading = batch.reading;
                 }
-                if batch.intervals.len() < 256 {
+                if batch.intervals.len() < BATCH_LIMIT {
                     break;
                 }
             }
