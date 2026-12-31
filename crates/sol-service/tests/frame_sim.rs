@@ -157,6 +157,66 @@ fn a_burst_over_the_budget_interrupts_instead_of_publishing_partial_numbers() {
 }
 
 #[test]
+fn pending_reconnect_cannot_outlive_interest_instance_or_session() {
+    for action in ["cancel", "drop", "exit", "reuse", "session", "shutdown"] {
+        let hub = Hub::default();
+        let opened = Rc::new(std::cell::Cell::new(0));
+        let observed = opened.clone();
+        let target = hub.supervise(8, Some(ME), move || {
+            observed.set(observed.get() + 1);
+            Ok(script([(10, CollectorExit)]))
+        });
+        let mut client = hub.subscribe(Some(ME), target).unwrap();
+        hub.advance();
+        assert_eq!(client.read().unwrap().reading.state, State::Interrupted("collector exited"));
+        match action {
+            "cancel" => client.cancel(),
+            "drop" => drop(client),
+            _ => {
+                match action {
+                    "exit" => hub.exit(target),
+                    "reuse" => {
+                        hub.launch(8, Some(ME), std::iter::empty);
+                    }
+                    "session" => hub.identify(target, Some(Identity { session: 9, ..ME })),
+                    _ => hub.shutdown(),
+                }
+                assert_eq!(client.read().err(), Some(Error::Unavailable));
+            }
+        }
+        for _ in 0..8 {
+            hub.advance();
+        }
+        assert_eq!(opened.get(), 1, "{action}");
+    }
+}
+
+#[test]
+fn silent_source_stops_before_a_late_frame_but_covered_stalls_survive() {
+    let hub = Hub::default();
+    let silent = hub.launch(1, Some(ME), || script([(0, Displayed(1)), (1100, Displayed(1))]));
+    let healthy = hub.launch(2, Some(ME), || {
+        script([(0, Displayed(1)), (500, Undisplayed), (1000, Healthy(1)), (1100, Displayed(1))])
+    });
+    let mut a = hub.subscribe(Some(ME), silent).unwrap();
+    let mut b = hub.subscribe(Some(ME), healthy).unwrap();
+    for _ in 0..3 {
+        hub.advance();
+    }
+    assert_eq!(a.read().unwrap().reading.state, State::Gathering);
+    hub.advance();
+    let gap = a.read().unwrap();
+    assert_eq!(gap.reading.state, State::Interrupted("collector silent"));
+    assert_eq!(gap.reading.fps, None);
+    assert_eq!(b.read().unwrap().reading.fps, Some(0.0));
+    hub.advance();
+    assert!(a.read().unwrap().intervals.is_empty());
+    let stall = b.read().unwrap();
+    assert_eq!(stall.reading.mean_ms, Some(1100.0));
+    assert_eq!(stall.intervals, vec![(0, 1_100_000_000)]);
+}
+
+#[test]
 fn broken_evidence_clears_readings_and_requires_a_fresh_start() {
     for bad in [(300, Lost), (250, Displayed(1)), (200, Displayed(1)), (260, Displayed(1))] {
         let mut service = Simulation::new().unwrap();
@@ -404,4 +464,254 @@ fn pausing_keeps_the_overrun_count_but_skips_background_intervals() {
     assert_eq!(batch.missed, 154);
     assert_eq!(batch.intervals.len(), 249);
     assert_eq!(batch.intervals[0], (4_501_000_000, 4_502_000_000));
+}
+
+#[test]
+fn broken_ticks_report_a_reason_before_delivering_any_affected_interval() {
+    for (fault, reason) in [
+        (Lost, "source lost evidence"),
+        (CollectorExit, "collector exited"),
+        (Displayed(1), "duplicate display timestamp"),
+    ] {
+        let hub = Hub::default();
+        let target = hub.launch(4, Some(ME), move || {
+            script([(0, Displayed(1)), (10, Displayed(1)), (300, Displayed(1)), (300, fault)])
+        });
+        let mut client = hub.subscribe(Some(ME), target).unwrap();
+        hub.advance();
+        assert_eq!(client.read().unwrap().reading.fps, Some(100.0));
+        hub.advance();
+        let b = client.read().unwrap();
+        assert_eq!(b.reading.state, State::Interrupted(reason));
+        assert!(b.intervals.is_empty());
+        assert_eq!((b.reading.fps, b.reading.mean_ms, b.reading.intervals), (None, None, 0));
+    }
+}
+
+#[test]
+fn reconnect_waits_a_second_then_starts_with_a_new_baseline() {
+    let hub = Hub::default();
+    let first = std::cell::Cell::new(true);
+    let target = hub.supervise(1, Some(ME), move || {
+        Ok(if first.replace(false) {
+            script(vec![(0, Displayed(1)), (10, Displayed(1)), (300, Lost)])
+        } else {
+            script(vec![(5, Displayed(1)), (305, Displayed(1))])
+        })
+    });
+    let mut c = hub.subscribe(Some(ME), target).unwrap();
+    let mut slow = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    assert_eq!(c.read().unwrap().reading.fps, Some(100.0));
+    hub.advance();
+    for _ in 0..4 {
+        let b = c.read().unwrap();
+        assert_eq!(b.retry_at, Some(Duration::from_millis(1500)));
+        assert_eq!(b.reading.state, State::Interrupted("source lost evidence"));
+        hub.advance();
+    }
+    assert_eq!(c.read().unwrap().reading.state, State::Gathering);
+    hub.advance();
+    assert_eq!(c.read().unwrap().reading.fps, None);
+    hub.advance();
+    let fresh = c.read().unwrap();
+    assert_eq!(fresh.reading.mean_ms, Some(300.0));
+    assert_eq!(fresh.intervals, vec![(1_505_000_000, 1_805_000_000)]);
+    let gap = slow.read().unwrap();
+    assert_eq!(gap.reading.state, State::Interrupted("source lost evidence"));
+    assert!(gap.intervals.is_empty());
+    assert_eq!(slow.read().unwrap().intervals, fresh.intervals);
+}
+
+use simulation::feeds::Fault;
+
+#[test]
+fn retries_wait_one_five_and_thirty_seconds_then_require_manual_retry() {
+    let hub = Hub::default();
+    let attempts = std::cell::Cell::new(0);
+    let target = hub.supervise(4, Some(ME), move || {
+        attempts.set(attempts.get() + 1);
+        if attempts.get() <= 4 {
+            Err(Fault::Transient("collector busy"))
+        } else {
+            Ok(script([(0, Displayed(1)), (20, Displayed(1))]))
+        }
+    });
+    let mut client = hub.subscribe(Some(ME), target).unwrap();
+    for (ticks, deadline) in [(4, 1), (20, 6), (120, 36)] {
+        for _ in 0..ticks {
+            let b = client.read().unwrap();
+            assert_eq!(b.reading.state, State::Interrupted("collector busy"));
+            assert_eq!(b.retry_at, Some(Duration::from_secs(deadline)));
+            assert!(client.retry().is_err());
+            hub.advance();
+        }
+    }
+    for _ in 0..8 {
+        let b = client.read().unwrap();
+        assert_eq!(b.reading.state, State::Failed("collector busy"));
+        assert!(b.retry_at.is_none());
+        hub.advance();
+    }
+    client.retry().unwrap();
+    hub.advance();
+    assert_eq!(client.read().unwrap().reading.fps, Some(50.0));
+    assert!(client.retry().is_err());
+}
+
+#[test]
+fn restart_reconnects_only_interested_readers_and_permanent_faults_offer_a_remedy() {
+    let hub = Hub::default();
+    let first = std::cell::Cell::new(true);
+    let target = hub.supervise(2, Some(ME), move || {
+        if first.replace(false) {
+            Ok(script([(0, Displayed(1)), (10, Displayed(1))]))
+        } else {
+            Err(Fault::Permanent("restore collector access"))
+        }
+    });
+    let mut client = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    hub.restart();
+    let b = client.read().unwrap();
+    assert_eq!(b.reading.state, State::Interrupted("service restarted"));
+    assert!(b.intervals.is_empty());
+    for _ in 0..4 {
+        hub.advance();
+    }
+    for _ in 0..24 {
+        let b = client.read().unwrap();
+        assert_eq!(b.reading.state, State::Unavailable("restore collector access"));
+        assert_eq!((b.reading.fps, b.retry_at), (None, None));
+        assert!(client.retry().is_err());
+        hub.advance();
+    }
+}
+
+#[test]
+fn joining_a_retry_and_resuming_after_recovery_never_exposes_background_stats() {
+    let hub = Hub::default();
+    let first = std::cell::Cell::new(true);
+    let target = hub.supervise(3, Some(ME), move || {
+        if first.replace(false) {
+            Err(Fault::Transient("busy"))
+        } else {
+            Ok(script([(0, Displayed(1)), (10, Displayed(1)), (300, Displayed(1)), (400, Displayed(1))]))
+        }
+    });
+    let original = hub.subscribe(Some(ME), target).unwrap();
+    let mut other = hub.subscribe(Some(ME), target).unwrap();
+    assert_eq!(other.read().unwrap().retry_at, Some(Duration::from_secs(1)));
+    original.cancel();
+    for _ in 0..4 {
+        hub.advance();
+    }
+    other.pause(true).unwrap();
+    hub.advance();
+    assert_eq!(other.read().unwrap().reading.state, State::Paused);
+    other.pause(false).unwrap();
+    assert_eq!(other.read().unwrap().reading.fps, None);
+    let late = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    for mut c in [other, late] {
+        let b = c.read().unwrap();
+        assert_eq!(b.reading.mean_ms, Some(100.0));
+        assert_eq!(b.reading.intervals, 1);
+    }
+}
+
+#[test]
+fn walkthrough_shows_deadlines_manual_action_and_recovered_numbers() {
+    let mut out = Vec::new();
+    client::recovery_demo(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("Interrupted (collector exited)"));
+    assert!(text.contains("retry at 1250 ms"));
+    assert!(text.contains("Failed (collector busy)"));
+    assert!(text.contains("Retry manually"));
+    assert!(text.contains("Active | 50.00 FPS | 20.00 ms"));
+    assert!(text.contains("Unavailable (restore collector access)"));
+}
+
+#[test]
+fn a_reader_overrun_is_reported_separately_on_the_interruption() {
+    let hub = Hub::default();
+    let target =
+        hub.supervise(6, Some(ME), || Ok((0..=4250).map(|n| (Duration::from_millis(n), Displayed(1)))));
+    let mut reader = hub.subscribe(Some(ME), target).unwrap();
+    for _ in 0..17 {
+        hub.advance();
+    }
+    hub.restart();
+    let gap = reader.read().unwrap();
+    assert_eq!(gap.missed, 154);
+    assert!(gap.interrupted && gap.intervals.is_empty());
+    assert_eq!(reader.read().unwrap().missed, 0);
+}
+
+#[test]
+fn slow_reader_keeps_original_gap_across_another_clients_manual_retry() {
+    let hub = Hub::default();
+    let attempts = std::cell::Cell::new(0);
+    let target = hub.supervise(7, Some(ME), move || {
+        attempts.set(attempts.get() + 1);
+        match attempts.get() {
+            1 => Ok(script(vec![(0, Lost)])),
+            2..=4 => Err(Fault::Transient("busy")),
+            _ => Ok(script(vec![(0, Displayed(1)), (20, Displayed(1))])),
+        }
+    });
+    let mut slow = hub.subscribe(Some(ME), target).unwrap();
+    let mut fast = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    assert_eq!(fast.read().unwrap().reading.state, State::Interrupted("source lost evidence"));
+    for _ in 0..144 {
+        hub.advance();
+        fast.read().unwrap();
+    }
+    fast.retry().unwrap();
+    hub.advance();
+    let gap = slow.read().unwrap();
+    assert_eq!(gap.reading.state, State::Interrupted("source lost evidence"));
+    assert_eq!(gap.reading.time, Duration::from_millis(250));
+    assert!(gap.intervals.is_empty());
+    assert_eq!(slow.read().unwrap().reading.fps, Some(50.0));
+}
+
+#[test]
+fn join_and_resume_at_reconnect_include_the_first_fresh_display() {
+    let hub = Hub::default();
+    let target = hub.supervise(12, Some(ME), || {
+        Ok(script([
+            (0, Displayed(1)),
+            (20, Displayed(1)),
+            (500, Displayed(1)),
+            (600, Displayed(1)),
+            (620, Displayed(1)),
+        ]))
+    });
+    let mut resumed = hub.subscribe(Some(ME), target).unwrap();
+    resumed.pause(true).unwrap();
+    hub.advance();
+    hub.restart();
+    assert!(resumed.read().unwrap().interrupted);
+    for _ in 0..4 {
+        hub.advance();
+    }
+    resumed.pause(false).unwrap();
+    let mut joined = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    for client in [&mut joined, &mut resumed] {
+        let b = client.read().unwrap();
+        assert_eq!(b.intervals, vec![(1_250_000_000, 1_270_000_000)]);
+        assert_eq!(b.reading.fps, Some(50.0));
+    }
+    // A later join must exclude the display already consumed at the 500 ms tick.
+    hub.advance();
+    let mut late = hub.subscribe(Some(ME), target).unwrap();
+    hub.advance();
+    let b = late.read().unwrap();
+    assert_eq!(b.reading.intervals, 1);
+    assert_eq!(b.reading.mean_ms, Some(20.0));
+    assert_eq!(b.intervals, vec![(1_850_000_000, 1_870_000_000)]);
 }

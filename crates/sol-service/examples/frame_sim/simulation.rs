@@ -9,16 +9,21 @@ use std::{collections::VecDeque, iter::Peekable, time::Duration};
 #[path = "feeds.rs"]
 pub mod feeds;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
 pub enum State {
     #[default]
     Disabled,
     Gathering,
+    Paused,
     Active,
+    Unavailable(&'static str),
+    Failed(&'static str),
     Interrupted(&'static str),
 }
 
+#[derive(Clone, Copy)]
 pub enum Change {
+    CollectorExit,
     Displayed(u64),
     Generated(u64),
     Undisplayed,
@@ -30,7 +35,7 @@ pub enum Change {
 }
 pub type Event = (Duration, Change);
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Reading {
     pub target: Option<&'static str>,
     pub state: State,
@@ -45,6 +50,7 @@ struct Capture {
     source: Peekable<Box<dyn Iterator<Item = Event>>>,
     selected: Duration,
     observed: Duration,
+    watch_silence: bool,
     ticks: VecDeque<Duration>,
 }
 
@@ -94,9 +100,12 @@ impl Simulation {
         let Some(capture) = &mut self.capture else { return };
         let time = self.latest.time + Duration::from_millis(250);
         self.latest = Reading { time, target: self.latest.target, ..Reading::default() };
-        if let Err(reason) = capture.collect(&mut self.latest, |_, _| {}) {
-            self.latest.state = State::Interrupted(reason);
-            self.capture = None;
+        match capture.collect(time, |_, _| {}) {
+            Ok(healthy) => capture.summarize(&mut self.latest, healthy, Duration::ZERO),
+            Err(reason) => {
+                self.latest.state = State::Interrupted(reason);
+                self.capture = None;
+            }
         }
     }
 }
@@ -108,16 +117,16 @@ impl Capture {
             source: source.peekable(),
             selected: Duration::ZERO,
             observed: Duration::ZERO,
+            watch_silence: false,
             ticks: VecDeque::new(),
         }
     }
 
     fn collect(
         &mut self,
-        reading: &mut Reading,
+        now: Duration,
         mut interval: impl FnMut(Duration, Duration),
-    ) -> Result<(), &'static str> {
-        let now = reading.time;
+    ) -> Result<bool, &'static str> {
         let mut healthy = false;
         // Retain four batches and one predecessor after each report.
         // Also bound work on bursts of ignored submissions.
@@ -130,8 +139,12 @@ impl Capture {
             if at < self.observed {
                 return Err("out-of-order observation");
             }
+            if self.watch_silence && at - self.observed > Duration::from_secs(1) {
+                return Err("collector silent");
+            }
             self.observed = at;
             match change {
+                Change::CollectorExit => return Err("collector exited"),
                 Change::Lost => return Err("source lost evidence"),
                 Change::Displayed(chain) | Change::Generated(chain) if chain == self.primary => {
                     if self.ticks.back() == Some(&at) {
@@ -151,24 +164,32 @@ impl Capture {
                 _ => {}
             }
         }
+        if self.watch_silence && now - self.observed >= Duration::from_secs(1) {
+            return Err("collector silent");
+        }
         // Keep the predecessor of the first in-window end, even across a stall.
         while self.ticks.get(1).is_some_and(|end| now - *end >= Duration::from_secs(1)) {
             self.ticks.pop_front();
         }
 
+        Ok(healthy)
+    }
+
+    fn summarize(&self, reading: &mut Reading, healthy: bool, after: Duration) {
+        let now = reading.time;
+        // At reconnect no event at the new origin has been collected yet.
+        let first = if after.is_zero() { 0 } else { self.ticks.partition_point(|&at| at <= after) };
+        let baseline = self.ticks.back().copied().unwrap_or(self.selected).max(after);
         // Adjacent intervals telescope to the difference between the endpoints.
-        reading.intervals = self.ticks.len().saturating_sub(1);
+        reading.intervals = self.ticks.len().saturating_sub(first + 1);
         if reading.intervals > 0 {
-            let span = self.ticks[reading.intervals] - self.ticks[0];
+            let span = self.ticks[first + reading.intervals] - self.ticks[first];
             let mean = span.as_secs_f64() * 1000.0 / reading.intervals as f64;
             reading.mean_ms = Some(mean);
             reading.fps = Some(1000.0 / mean);
-        } else if healthy
-            && now - self.ticks.back().copied().unwrap_or(self.selected) >= Duration::from_secs(1)
-        {
+        } else if healthy && now - baseline >= Duration::from_secs(1) {
             reading.fps = Some(0.0);
         }
         reading.state = if reading.fps.is_some() { State::Active } else { State::Gathering };
-        Ok(())
     }
 }

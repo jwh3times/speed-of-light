@@ -103,7 +103,22 @@ without change. Look for zero FPS and unavailable frame time. Silence at
 A scripted primary switch clears the baseline. Lost evidence interrupts the
 run and the client stops monitoring.
 
-The script supplies confirmed primary selections and timestamps relative to
+Next the example uses `Hub::supervise` to reopen a scripted source while
+clients remain subscribed. A collector exit at the first report schedules
+retries at 1,250, 6,250 and 36,250 ms (successive waits of 1, 5 and 30 seconds).
+After three failures the example selects manual retry. Look for a fresh
+20 ms interval at 50 FPS, then a simulated service restart and an immediate
+remedy when the next attempt reports a permanent error.
+
+The feed simulator treats a full second without any observation as a silent
+collector. This is a scripted timeout for the example. A long frame can span
+many seconds if the script provides continuing health evidence. A dropped
+submission alone neither completes a frame nor proves zero FPS. Supervised
+feeds discard pending intervals at a break and signal the gap before returning
+fresh intervals. Their timestamps stay relative to the original subscription.
+A new process lifetime or a change of owner or session revokes the subscription.
+
+The initial single-target script supplies confirmed primary selections and timestamps relative to
 start. It must signal loss explicitly. More than 1,024 observations in one
 report interrupt the simulation, including ignored submissions. This bounds
 work per report and retains at most four batches plus one earlier timestamp
@@ -118,15 +133,18 @@ and end times in nanoseconds since the shared source started.
 The harness supplies trusted synthetic users, sessions and process lifetimes.
 Readers can share a [frame target](../GLOSSARY.md#frame-monitoring) only
 when their user and session match its owner's. Reusing a process ID
-invalidates the old readers. Up to four targets can run at once.
+invalidates the old readers. Up to four targets can run at once. A target
+waiting for an automatic retry keeps its slot. A manual retry needs a free slot.
 
-Each reader retains up to 4,096
-intervals and reads at most 256 per JSON line, including a count of intervals
-evicted since its last read. Pause discards pending samples but preserves that
-count. A source interruption discards the incomplete tick and marks the feed
+Each reader retains up to 4,096 intervals and reads at most 256 per JSON line.
+Each line includes the latest reading or a gap, the next retry time if set
+and the number of intervals evicted since the last read. Pausing discards
+pending samples but preserves that count. With the basic `Hub::launch`
+source, an interruption discards the incomplete tick and marks the feed
 interrupted. A new subscription starts fresh while the old reader can
 still drain earlier intervals. Cancelling or dropping the last client
-releases the source. These controls exist only in the example.
+releases the source and cancels any pending retry. These controls exist
+only in the example.
 
 ### PresentMon capture validation
 
