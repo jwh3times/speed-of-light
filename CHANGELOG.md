@@ -15,6 +15,15 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.41] - 2026-12-31
+
+### Added
+
+- Developers can run `cargo run -p sol-gui --example frames` on Windows to inspect
+  simulated frame rates and lows, pause a scripted game and try capture recovery
+  from the Frames tab. The Dashboard and tray share the monitoring setting.
+  The example works without a GPU and stays out of release packages.
+
 ## [0.24.40] - 2026-12-31
 
 ### Changed
