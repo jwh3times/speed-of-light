@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.38] - 2026-12-31
+
+### Added
+
+- Developers can use the `frame_sim` example to see how clients handle an interrupted
+  frame source. The walkthrough shows automatic retries, a manual retry and fresh
+  readings after recovery. Slow readers see the gap before any new intervals.
+
 ## [0.24.37] - 2026-12-30
 
 ### Added
