@@ -96,11 +96,17 @@ document.addEventListener("readystatechange", () => {
   }
   function paint({enabled, state, reason, values, time, retry, windows, foreground,
                   locked, gaps, target, preference_warning}) {
+    const focused = document.activeElement;
+    if (!enabled && $("targets").contains(focused)) $("monitor").focus();
+    else if (!locked && focused === $("release")) $("lock").focus();
     showWindows(windows, foreground);
     $("targets").disabled = !enabled;
     $("release").disabled = !locked;
-    $("preference-warning").hidden = !preference_warning;
-    $("preference-warning").textContent = preference_warning ?? "";
+    const warning = $("preference-warning");
+    if (warning.textContent !== (preference_warning ?? "")) {
+      warning.hidden = !preference_warning;
+      warning.textContent = preference_warning ?? "";
+    }
     const selection = (locked ? "Locked" : "Automatic") + (target ? " · " + target : "")
       + (gaps ? " · Gaps: " + gaps : "");
     $("frame-target").textContent = selection;
@@ -116,7 +122,6 @@ document.addEventListener("readystatechange", () => {
     $("summary-text").textContent = enabled
       ? " · " + selection + " · " + state + (time ? " · " + values.displayed + " · " + values.mean + " · " + measured : "")
       : "";
-    const focused = document.activeElement;
     for (const button of buttons) {
       switch (button.dataset.action) {
         case "Retry":
@@ -126,7 +131,6 @@ document.addEventListener("readystatechange", () => {
           button.disabled = state !== "Active";
       }
     }
-    if (focused === $("release") && !locked) $("lock").focus();
     if (buttons.includes(focused) && (focused.disabled || focused.hidden)) {
       (buttons.find((b) => !b.disabled && !b.hidden) ?? $("monitor")).focus();
     }
