@@ -126,17 +126,8 @@ impl Hub {
                 }
                 continue;
             }
-            for reader in process.readers.values_mut().filter(|r| !r.paused && !r.interrupted) {
-                for &(start, end) in &intervals {
-                    // The display at the resume tick still belongs to the previous period.
-                    if reader.after.is_zero() || start > reader.after {
-                        if reader.queue.len() == 4096 {
-                            reader.queue.pop_front();
-                            reader.missed += 1;
-                        }
-                        reader.queue.push_back((start.as_nanos(), end.as_nanos()));
-                    }
-                }
+            for reader in process.readers.values_mut() {
+                reader.publish(&intervals);
             }
         }
     }
@@ -144,6 +135,24 @@ impl Hub {
     pub fn shutdown(&self) {
         self.stopped.set(true);
         self.processes.borrow_mut().clear();
+    }
+}
+
+impl Reader {
+    fn publish(&mut self, intervals: &[(Duration, Duration)]) {
+        if self.paused || self.interrupted {
+            return;
+        }
+        for &(start, end) in intervals {
+            // The display at the resume tick still belongs to the previous period.
+            if self.after.is_zero() || start > self.after {
+                if self.queue.len() == 4096 {
+                    self.queue.pop_front();
+                    self.missed += 1;
+                }
+                self.queue.push_back((start.as_nanos(), end.as_nanos()));
+            }
+        }
     }
 }
 
