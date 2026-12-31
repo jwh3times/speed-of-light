@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.43] - 2026-12-31
+
+### Added
+
+- The development Frames example can follow a simulated foreground game or lock onto one
+  running instance. It remembers which executables to include or exclude, marks gaps when
+  focus moves away and releases the lock when the game restarts.
+
 ## [0.24.42] - 2026-12-31
 
 ### Changed
