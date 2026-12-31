@@ -9,16 +9,21 @@ use std::{collections::VecDeque, iter::Peekable, time::Duration};
 #[path = "feeds.rs"]
 pub mod feeds;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
 pub enum State {
     #[default]
     Disabled,
     Gathering,
+    Paused,
     Active,
+    Unavailable(&'static str),
+    Failed(&'static str),
     Interrupted(&'static str),
 }
 
+#[derive(Clone, Copy)]
 pub enum Change {
+    CollectorExit,
     Displayed(u64),
     Generated(u64),
     Undisplayed,
@@ -30,7 +35,7 @@ pub enum Change {
 }
 pub type Event = (Duration, Change);
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Reading {
     pub target: Option<&'static str>,
     pub state: State,
@@ -45,6 +50,7 @@ struct Capture {
     source: Peekable<Box<dyn Iterator<Item = Event>>>,
     selected: Duration,
     observed: Duration,
+    watch_silence: bool,
     ticks: VecDeque<Duration>,
 }
 
@@ -108,6 +114,7 @@ impl Capture {
             source: source.peekable(),
             selected: Duration::ZERO,
             observed: Duration::ZERO,
+            watch_silence: false,
             ticks: VecDeque::new(),
         }
     }
@@ -130,8 +137,12 @@ impl Capture {
             if at < self.observed {
                 return Err("out-of-order observation");
             }
+            if self.watch_silence && at - self.observed > Duration::from_secs(1) {
+                return Err("collector silent");
+            }
             self.observed = at;
             match change {
+                Change::CollectorExit => return Err("collector exited"),
                 Change::Lost => return Err("source lost evidence"),
                 Change::Displayed(chain) | Change::Generated(chain) if chain == self.primary => {
                     if self.ticks.back() == Some(&at) {
@@ -151,15 +162,24 @@ impl Capture {
                 _ => {}
             }
         }
+        if self.watch_silence && now - self.observed >= Duration::from_secs(1) {
+            return Err("collector silent");
+        }
         // Keep the predecessor of the first in-window end, even across a stall.
         while self.ticks.get(1).is_some_and(|end| now - *end >= Duration::from_secs(1)) {
             self.ticks.pop_front();
         }
 
+        self.summarize(reading, healthy, 0);
+        Ok(())
+    }
+
+    fn summarize(&self, reading: &mut Reading, healthy: bool, first: usize) {
+        let now = reading.time;
         // Adjacent intervals telescope to the difference between the endpoints.
-        reading.intervals = self.ticks.len().saturating_sub(1);
+        reading.intervals = self.ticks.len().saturating_sub(first + 1);
         if reading.intervals > 0 {
-            let span = self.ticks[reading.intervals] - self.ticks[0];
+            let span = self.ticks[first + reading.intervals] - self.ticks[first];
             let mean = span.as_secs_f64() * 1000.0 / reading.intervals as f64;
             reading.mean_ms = Some(mean);
             reading.fps = Some(1000.0 / mean);
@@ -169,6 +189,5 @@ impl Capture {
             reading.fps = Some(0.0);
         }
         reading.state = if reading.fps.is_some() { State::Active } else { State::Gathering };
-        Ok(())
     }
 }

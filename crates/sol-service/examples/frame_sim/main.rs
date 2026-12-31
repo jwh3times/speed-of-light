@@ -8,6 +8,7 @@ async fn main() -> anyhow::Result<()> {
     let mut service = simulation::Simulation::new()?;
     anyhow::ensure!(matches!(service.status(),sol_ipc::Response::Status{devices,..} if devices.is_empty()));
     client::demo(&mut service, &mut std::io::stdout().lock())?;
+    client::recovery_demo(&mut std::io::stdout().lock())?;
     shared_demo().await.map_err(|e| anyhow::anyhow!("simulation failed {e:?}"))
 }
 
