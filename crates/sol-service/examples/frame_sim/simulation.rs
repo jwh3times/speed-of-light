@@ -6,6 +6,9 @@ use sol_service::{Service, ServiceOptions, config::ServiceConfig};
 
 use std::{collections::VecDeque, iter::Peekable, time::Duration};
 
+#[path = "feeds.rs"]
+pub mod feeds;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum State {
     #[default]
@@ -74,13 +77,7 @@ impl Simulation {
     ) {
         let source: Box<dyn Iterator<Item = Event>> = Box::new(source);
         self.latest = Reading { target: Some(target), state: State::Gathering, ..Reading::default() };
-        self.capture = Some(Capture {
-            primary,
-            source: source.peekable(),
-            selected: Duration::ZERO,
-            observed: Duration::ZERO,
-            ticks: VecDeque::new(),
-        });
+        self.capture = Some(Capture::new(primary, source));
     }
 
     pub fn stop(&mut self) {
@@ -97,7 +94,7 @@ impl Simulation {
         let Some(capture) = &mut self.capture else { return };
         let time = self.latest.time + Duration::from_millis(250);
         self.latest = Reading { time, target: self.latest.target, ..Reading::default() };
-        if let Err(reason) = capture.collect(&mut self.latest) {
+        if let Err(reason) = capture.collect(&mut self.latest, |_, _| {}) {
             self.latest.state = State::Interrupted(reason);
             self.capture = None;
         }
@@ -105,7 +102,21 @@ impl Simulation {
 }
 
 impl Capture {
-    fn collect(&mut self, reading: &mut Reading) -> Result<(), &'static str> {
+    fn new(primary: u64, source: Box<dyn Iterator<Item = Event>>) -> Self {
+        Self {
+            primary,
+            source: source.peekable(),
+            selected: Duration::ZERO,
+            observed: Duration::ZERO,
+            ticks: VecDeque::new(),
+        }
+    }
+
+    fn collect(
+        &mut self,
+        reading: &mut Reading,
+        mut interval: impl FnMut(Duration, Duration),
+    ) -> Result<(), &'static str> {
         let now = reading.time;
         let mut healthy = false;
         // Retain four batches and one predecessor after each report.
@@ -125,6 +136,9 @@ impl Capture {
                 Change::Displayed(chain) | Change::Generated(chain) if chain == self.primary => {
                     if self.ticks.back() == Some(&at) {
                         return Err("duplicate display timestamp");
+                    }
+                    if let Some(&start) = self.ticks.back() {
+                        interval(start, at);
                     }
                     self.ticks.push_back(at);
                 }

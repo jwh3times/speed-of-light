@@ -110,6 +110,24 @@ work per report and retains at most four batches plus one earlier timestamp
 between reports. Run `cargo test --locked -p sol-service --test frame_sim`
 to check the client and service with controlled inputs.
 
+The example then runs two clients on one synthetic process. The locked reader
+keeps collecting while the automatic reader pauses. After resume, its first
+complete interval runs from 600 to 700 ms. The pairs in the output are start
+and end times in nanoseconds since the shared source started.
+
+The harness supplies trusted synthetic users, sessions and process lifetimes.
+Readers can share a [frame target](../GLOSSARY.md#frame-monitoring) only
+when their user and session match its owner's. Reusing a process ID
+invalidates the old readers. Up to four targets can run at once.
+
+Each reader retains up to 4,096
+intervals and reads at most 256 per JSON line, including a count of intervals
+evicted since its last read. Pause discards pending samples but preserves that
+count. A source interruption discards the incomplete tick and marks the feed
+interrupted. A new subscription starts fresh while the old reader can
+still drain earlier intervals. Cancelling or dropping the last client
+releases the source. These controls exist only in the example.
+
 ### PresentMon capture validation
 
 Run `node --test scripts/validate-frames.test.mjs` to check frame rates and lows,
