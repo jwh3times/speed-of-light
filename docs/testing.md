@@ -104,7 +104,7 @@ Run `cargo test --locked -p sol-gui --test frames` for the deterministic checks.
    Expect 125 displayed FPS, 8 ms and 62.50 application FPS. Both lows reach 125 FPS
    after eight seconds.
 2. Choose **No game in focus**. Both screens should show a gap and the same fixed
-   last measurement time. Try Launcher, Desktop, Puzzle and Splash. None should take
+   last measurement time. Try Launcher, Desktop, Puzzle, Sprint and Splash. None should take
    over by default. Refocus Orbit and check that lows start fresh. Close to the tray
    and reopen from **Open simulation**. Time should have advanced.
 3. Under **Running instance**, choose Orbit PID 259 and **Always exclude**. Both
@@ -126,12 +126,14 @@ Run `cargo test --locked -p sol-gui --test frames` for the deterministic checks.
 
 #### Inspect a simulated hitch
 
-With monitoring on, choose Puzzle under **Running instance** and **Lock instance**.
+Enable monitoring with **No game in focus**. Choose Puzzle under **Running instance**
+and **Lock instance**.
 Puzzle skips displays between 960 and 1080 ms. After two seconds, use **Worst frame**
 in **Last minute** to find the 120 ms interval. Use **Previous sample** and
 **Next sample** to inspect individual intervals, or use the arrow keys on
 **Inspect time** to move across the plot. Times on this graph start when monitoring
-is enabled. Live readings use the capture clock.
+is enabled. Live readings use the capture clock. Inspecting a sample pins the graph
+to that session while the live readings continue to update.
 
 Switch to **Last hour** and choose **Worst frame** again. Each second includes
 intervals ending in that second, even when a stall began in the previous one.
@@ -140,11 +142,14 @@ After a minute, the hitch leaves the detail view but remains in the hourly view.
 Restart Puzzle and lock the new run. Check the completed session separately with
 **Older session** and **Newer session**. **Follow live** returns to the latest readings.
 
-Lock Sprint (1,000 FPS) and choose **Delay reader**. After about five seconds,
-**Inspect gaps** should identify reader loss. Try **Lose frames** to see a capture
+Lock Sprint (1,000 FPS). Once **Active**, choose **Delay reader**. After about five
+seconds, **Inspect gaps** should report **Reader loss**. The reader fell behind
+its 4,096-interval queue. The GUI drains the remaining intervals in batches of up
+to 256. Try **Lose frames** to see a capture
 interruption. Repeat **Inspect gaps** to cycle through breaks, marked × on the
-graph. The example keeps history in memory while closed to the tray. Turning off
-monitoring or quitting clears it.
+graph. Check that Narrator reads the selected time and gap reason and that the
+marks remain visible in a contrast theme. The example keeps history in memory
+while closed to the tray. Turning off monitoring or quitting clears it.
 
 #### Offline service walkthrough
 
