@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.37] - 2026-12-30
+
+### Added
+
+- Developers can use the `frame_sim` example to follow up to four simulated targets.
+  Clients can pause and resume independently while sharing a source. A slow reader
+  sees how many intervals it missed separately from any interruption in the source.
+
 ## [0.24.36] - 2026-12-30
 
 ### Changed
