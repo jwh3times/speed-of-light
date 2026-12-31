@@ -99,7 +99,9 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   copy), which the tests fake and `windows` implements; `pipe` is the Windows connector, `main.rs`
   the thin Tauri shell, and `ui/` the no-build-step frontend (ADR 0005), which only presents. Its
   libraries are vendored in `ui/vendor/`, each listed with its SHA-256 and licence in
-  `manifest.json`, which `scripts/check-vendored.mjs` checks.
+  `manifest.json`, which `scripts/check-vendored.mjs` checks. The separate development GUI in
+  `examples/frames/` uses the service example's simulator and the GUI tests' fake platform
+  and connector (`tests/frames.rs`). See [Simulated frame monitoring](docs/testing.md#simulated-frame-monitoring).
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `site/`: open `index.html` from disk to preview the download page. The kit assets are copied
   here so the page stands alone. `scripts/site.mjs` checks and stamps it, tested in

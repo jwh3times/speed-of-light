@@ -96,16 +96,17 @@ Nothing is installed or remembered. Run `cargo test --locked -p sol-gui --test f
 for the deterministic checks.
 
 1. On the Dashboard, press Right on its tab, then Tab and Space to enable simulated
-   frames. Check the tray checkbox agrees. Start Orbit.exe. Expect 125 displayed FPS,
-   8 ms and 62.50 application FPS. Both lows reach 125 FPS after eight seconds.
+   frames. Check the tray checkbox agrees. Choose **Start game** to simulate Orbit.exe.
+   Expect 125 displayed FPS, 8 ms and 62.50 application FPS. Both lows reach 125 FPS
+   after eight seconds.
 2. Pause and check the last measurement time stays fixed on both screens. Resume,
    close to the tray and reopen from **Open simulation**. Time should have advanced.
 3. Lose frames and watch automatic recovery. Exhaust retries, wait 36 simulated seconds
    and choose **Retry**. Try **Missing component** and follow the recovery message.
 4. Disable from the tray. The summary disappears and readings clear. Quit from the
-   tray. Repeat with contrast themes and Narrator using the GUI accessibility pass below.
+   tray. Repeat with contrast themes and Narrator using the
+   [GUI accessibility pass](#gui-accessibility-pass-manual-gui-5) below.
    The ordinary `sol-gui` has no Frames screen or simulation checkbox.
-
 
 Run `cargo run --locked -p sol-service --example frame_sim` for an offline
 walkthrough. The example starts a transport-free service with no GPU devices.
