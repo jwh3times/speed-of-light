@@ -73,6 +73,11 @@ mod desktop {
     async fn collect(mut rx: mpsc::Receiver<Request>, check: CheckMenuItem<Wry>) {
         let hub = Hub::default();
         let mut monitor = Monitor::new(&hub);
+        if let Some(root) = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()) {
+            monitor = monitor.with_preferences(
+                std::path::PathBuf::from(root).join("SpeedOfLight-frames-example").join("targeting.toml"),
+            );
+        }
         let mut clock = tokio::time::interval(Duration::from_millis(250));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

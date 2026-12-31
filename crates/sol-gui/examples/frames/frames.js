@@ -20,12 +20,29 @@ document.addEventListener("readystatechange", () => {
       <h2>Frames · Simulation</h2>
       <label class="inline"><input id="monitor" type="checkbox" data-action="Toggle">
         Monitor simulated frames</label>
+      <fieldset id="targets" disabled>
+        <legend>Scripted windows</legend>
+        <label>Foreground <select id="foreground"></select></label>
+        <p class="quiet">Orbit is a game. Puzzle needs Always include. Splash only presents briefly.</p>
+        <label>Running instance <select id="instance"></select></label>
+        <label>Automatic targeting for this executable
+          <select id="rule">
+            <option value="Default">Default</option>
+            <option value="Include">Always include</option>
+            <option value="Exclude">Always exclude</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button id="lock">Lock instance</button>
+          <button id="release">Return to automatic</button>
+          <button id="restart">Restart instance</button>
+        </div>
+        <p id="preference-warning" role="alert" hidden></p>
+      </fieldset>
       <section class="gpu" aria-label="Scripted game">
-        <strong>Orbit.exe · PID 258</strong>
+        <strong id="frame-target"></strong>
         <p role="status" id="frame-state"></p>
         <div class="actions">
-          <button data-action="Play">Start game</button>
-          <button data-action="Pause">Pause</button>
           <button data-action="Retry" hidden>Retry</button>
         </div>
         <p id="measured" class="quiet"></p>
@@ -37,7 +54,7 @@ document.addEventListener("readystatechange", () => {
         <button data-action="Exhaust">Exhaust retries</button>
         <button data-action="Unavailable">Missing component</button>
       </div>
-      <p class="quiet">Start the game to try a problem. Exhausting retries takes 36 simulated seconds.</p>
+      <p class="quiet">Try a problem during active monitoring. Exhausting retries takes 36 simulated seconds.</p>
     </section>`);
   const labels = {
     displayed: "Displayed FPS",
@@ -57,8 +74,42 @@ document.addEventListener("readystatechange", () => {
     return {key, value};
   });
 
-  const buttons = [...$("frames").querySelectorAll("button")];
-  function paint({enabled, state, reason, values, time, retry}) {
+  const buttons = [...$("frames").querySelectorAll("button[data-action]")];
+  const key = (id) => id ? JSON.stringify(id) : "";
+  let catalog = [];
+  function showRule() {
+    const current = catalog[$("instance").selectedIndex];
+    if (current && $("rule").value !== current.rule) $("rule").value = current.rule;
+  }
+  function showWindows(windows, foreground) {
+    // Leave native selects intact while the user navigates them between polls.
+    if (windows.some((w, i) => key(w.id) !== key(catalog[i]?.id))) {
+      const index = Math.max(0, $("instance").selectedIndex);
+      const options = () => windows.map(w => new Option(w.label, key(w.id)));
+      $("foreground").replaceChildren(new Option("No game in focus", ""), ...options());
+      $("instance").replaceChildren(...options());
+      $("instance").selectedIndex = index;
+    }
+    catalog = windows;
+    if ($("foreground").value !== key(foreground)) $("foreground").value = key(foreground);
+    showRule();
+  }
+  function paint({enabled, state, reason, values, time, retry, windows, foreground,
+                  locked, gaps, target, preference_warning}) {
+    const focused = document.activeElement;
+    if (!enabled && $("targets").contains(focused)) $("monitor").focus();
+    else if (!locked && focused === $("release")) $("lock").focus();
+    showWindows(windows, foreground);
+    $("targets").disabled = !enabled;
+    $("release").disabled = !locked;
+    const warning = $("preference-warning");
+    if (warning.textContent !== (preference_warning ?? "")) {
+      warning.hidden = !preference_warning;
+      warning.textContent = preference_warning ?? "";
+    }
+    const selection = (locked ? "Locked" : "Automatic") + (target ? " · " + target : "")
+      + (gaps ? " · Gaps: " + gaps : "");
+    $("frame-target").textContent = selection;
     $("monitor").checked = enabled;
     const status = state + " · " + reason;
     if ($("frame-state").textContent !== status) $("frame-state").textContent = status;
@@ -69,15 +120,10 @@ document.addEventListener("readystatechange", () => {
     });
     $("frame-summary").hidden = !enabled;
     $("summary-text").textContent = enabled
-      ? " · Orbit.exe · " + state + (time ? " · " + values.displayed + " · " + values.mean + " · " + measured : "")
+      ? " · " + selection + " · " + state + (time ? " · " + values.displayed + " · " + values.mean + " · " + measured : "")
       : "";
-    const focused = document.activeElement;
     for (const button of buttons) {
       switch (button.dataset.action) {
-        case "Play":
-          button.disabled = state !== "Waiting" && state !== "Paused";
-          button.textContent = state === "Paused" ? "Resume" : "Start game";
-          break;
         case "Retry":
           button.hidden = !retry;
           break;
@@ -105,6 +151,13 @@ document.addEventListener("readystatechange", () => {
   for (const control of [$("monitor"), ...buttons]) {
     control.addEventListener("click", () => update(control.dataset.action));
   }
+  const instance = () => JSON.parse($("instance").value);
+  $("foreground").onchange = () => update({Focus: JSON.parse($("foreground").value || "null")});
+  $("instance").onchange = showRule;
+  $("rule").onchange = () => update({SetRule: [instance(), $("rule").value]});
+  $("lock").onclick = () => update({Lock: instance()});
+  $("release").onclick = () => update("Release");
+  $("restart").onclick = () => update({Restart: instance()});
   update();
   setInterval(() => update(), 250);
 });
