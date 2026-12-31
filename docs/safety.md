@@ -46,6 +46,13 @@ Change an invariant only alongside its test.
 | Another tuning tool that starts later is reported, and the service keeps driving its fans | `Service::tick` | `service::a_tuning_tool_started_after_the_service_gets_a_notice_and_fan_writes_continue`, `service::a_tuning_tool_seen_before_the_gpu_is_ready_is_reported_on_the_gpu_found_later` |
 | A console `run` doesn't open real GPUs while the installed service owns them (its startup takeover would pull the fans off the service's curve) | `winsvc::console_may_open_real_gpus` | `winsvc::tests::a_console_run_refuses_real_gpus_while_the_installed_service_owns_them` |
 
+Two `sol-gui` tests also check firmware handback after sensor loss, repeated write
+failures and shutdown in the [integrated simulation](testing.md#integrated-simulation-and-cooling-isolation).
+`frame_isolation::cooling_and_tuning_finish_while_the_collector_is_still_blocked`
+holds a collector until shutdown finishes.
+`frame_isolation::four_targets_and_source_failures_preserve_the_control_trace`
+compares the Dashboard readings with monitoring off and on.
+
 The safety tests were mutation-checked. Disabling the fixed-fan watchdog, or letting
 hysteresis drop below the curve, makes them fail.
 

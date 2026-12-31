@@ -107,6 +107,9 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   On Windows with MSVC, `crates/sol-gui/build.rs` links the example against
   `tauri-build`'s `resource.lib` for the common controls manifest. After a Tauri bump, check
   that the [development GUI](../testing.md#simulated-frame-monitoring) still starts.
+- `crates/sol-gui/tests/frame_isolation.rs` uses Tokio's `sleep_until` for the optional
+  [paced trial](../testing.md#integrated-simulation-and-cooling-isolation) and `serde_json`
+  to check the simulated frame batches.
 - `crates/sol-gui/Cargo.toml` (the Tauri crates' versions and features, and its own `windows-sys`
   feature), `crates/sol-gui/src/main.rs` (tauri, tauri-plugin-single-instance, windows-sys, clap,
   tokio), `crates/sol-gui/src/windows.rs` (windows-sys: the UAC prompt, the `Run` key and the
