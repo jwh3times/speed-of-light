@@ -92,18 +92,31 @@ for provenance and the limits on compatibility evidence.
 On Windows, run `cargo run --locked -p sol-gui --example frames` for the development
 Dashboard with one simulated GPU. Append `-- --no-gpu` to exercise the same controls with
 no devices. The example uses the GUI tests' fake platform and in-memory connector.
-Nothing is installed or remembered. Run `cargo test --locked -p sol-gui --test frames`
-for the deterministic checks.
+Only the example's per-executable targeting choices persist, in
+`%LOCALAPPDATA%\SpeedOfLight-frames-example\targeting.toml`. No desktop activity is read.
+Run `cargo test --locked -p sol-gui --test frames` for the deterministic checks.
 
 1. On the Dashboard, press Right on its tab, then Tab and Space to enable simulated
-   frames. Check the tray checkbox agrees. Choose **Start game** to simulate Orbit.exe.
+   frames. Check the tray checkbox agrees. Choose Orbit.exe PID 258 under **Foreground**.
+   Automatic targeting waits for two consecutive 250 ms samples of frame activity.
    Expect 125 displayed FPS, 8 ms and 62.50 application FPS. Both lows reach 125 FPS
    after eight seconds.
-2. Pause and check the last measurement time stays fixed on both screens. Resume,
-   close to the tray and reopen from **Open simulation**. Time should have advanced.
-3. Lose frames and watch automatic recovery. Exhaust retries, wait 36 simulated seconds
+2. Choose **No game in focus**. Both screens should show a gap and the same fixed
+   last measurement time. Try Launcher, Desktop, Puzzle and Splash. None should take
+   over by default. Refocus Orbit and check that lows start fresh. Close to the tray
+   and reopen from **Open simulation**. Time should have advanced.
+3. Under **Running instance**, choose Orbit PID 259 and **Always exclude**. Both
+   Orbit instances should be excluded. Choose **Lock instance**. PID 259 should
+   keep updating with PID 258 in front. **Restart instance** should release the
+   lock and leave automatic targeting waiting. Restore **Default** and check PID 258
+   resumes. Focus PID 259 and check it appears as run 2.
+4. Select Puzzle in both lists and set **Always include**. Check automatic selection,
+   lock Orbit, then **Return to automatic** and check Puzzle resumes. Quit and
+   reopen to check the preference persists. Restore Puzzle to **Default** and
+   focus Orbit again.
+5. Lose frames and watch automatic recovery. Exhaust retries, wait 36 simulated seconds
    and choose **Retry**. Try **Missing component** and follow the recovery message.
-4. Disable from the tray. The summary disappears and readings clear. Quit from the
+6. Disable from the tray. The summary disappears and readings clear. Quit from the
    tray. Repeat with contrast themes and Narrator using the
    [GUI accessibility pass](#gui-accessibility-pass-manual-gui-5) below.
    The ordinary `sol-gui` has no Frames screen or simulation checkbox.

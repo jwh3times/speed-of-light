@@ -1,6 +1,7 @@
 //! The development window and tray share one reader, independent of GPU polling.
 use simulation::feeds::Fault;
 use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 #[allow(dead_code)]
 #[path = "../../../sol-service/examples/frame_sim/simulation.rs"]
@@ -16,8 +17,11 @@ pub const OWNER: Option<Identity> = Some(Identity { user: 1, session: 1 });
 #[derive(Clone, Copy, serde::Deserialize)]
 pub enum Action {
     Toggle,
-    Play,
-    Pause,
+    Focus(Option<Instance>),
+    SetRule(Instance, Rule),
+    Lock(Instance),
+    Release,
+    Restart(Instance),
     Interrupt,
     Exhaust,
     Unavailable,
@@ -26,6 +30,12 @@ pub enum Action {
 
 #[derive(Clone, serde::Serialize)]
 pub struct Panel {
+    pub preference_warning: Option<&'static str>,
+    pub windows: Vec<Window>,
+    pub foreground: Option<Instance>,
+    pub target: Option<String>,
+    pub locked: bool,
+    pub gaps: u32,
     pub enabled: bool,
     pub retry: bool,
     pub reason: &'static str,
@@ -51,20 +61,78 @@ pub fn scripted_frames() -> impl Iterator<Item = simulation::Event> {
     })
 }
 
-pub struct Monitor<'a> {
-    hub: &'a Hub,
-    pub game: Target,
-    enabled: bool,
-    reader: Option<Client<'a>>,
-    reading: Reading,
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Instance {
+    pid: u32,
+    run: u32,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct Window {
+    pub id: Instance,
+    pub label: String,
+    pub rule: Rule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum Rule {
+    Default,
+    Include,
+    Exclude,
+}
+
+#[derive(Default)]
+struct Preferences {
+    rules: BTreeMap<String, Rule>,
+    path: Option<PathBuf>,
+    warning: Option<&'static str>,
+}
+
+impl Preferences {
+    fn save(&self) -> std::io::Result<()> {
+        let path = self.path.as_ref().ok_or_else(|| std::io::Error::other("No preferences path"))?;
+        let dir = path.parent().ok_or_else(|| std::io::Error::other("Missing directory"))?;
+        fs::create_dir_all(dir)?;
+        let temp = tempfile::NamedTempFile::new_in(dir)?;
+        fs::write(temp.path(), toml::to_string(&self.rules).map_err(std::io::Error::other)?)?;
+        temp.persist(path)?;
+        Ok(())
+    }
+
+    fn rule(&self, p: &Process) -> Rule {
+        self.rules.get(p.name).copied().unwrap_or(Rule::Default)
+    }
+
+    fn eligible(&self, p: &Process) -> bool {
+        match self.rule(p) {
+            Rule::Include => true,
+            Rule::Exclude => false,
+            Rule::Default => matches!(p.kind, Kind::Game | Kind::Burst),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Game,
+    Utility,
+    Uncertain,
+    Burst,
+}
+
+struct Process {
+    id: Instance,
+    name: &'static str,
+    kind: Kind,
+    target: Target,
     fault: Rc<Cell<Option<Action>>>,
 }
 
-impl<'a> Monitor<'a> {
-    pub fn new(hub: &'a Hub) -> Self {
+impl Process {
+    fn launch(hub: &Hub, pid: u32, name: &'static str, kind: Kind, run: u32) -> Self {
         let fault = Rc::new(Cell::new(None));
         let source = fault.clone();
-        let game = hub.supervise(258, OWNER, move || {
+        let game = hub.supervise(pid, OWNER, move || {
             match source.get() {
                 Some(Action::Exhaust) => {
                     return Err(Fault::Transient("Collector offline. Retry to restart the script."));
@@ -81,39 +149,176 @@ impl<'a> Monitor<'a> {
                 (time, if pending.get().is_some() { Change::Lost } else { change })
             }))
         });
-        Self { hub, game, enabled: false, reader: None, reading: Reading::default(), fault }
+        Self { id: Instance { pid, run }, name, kind, target: game, fault }
+    }
+
+    fn label(&self) -> String {
+        format!("{} · PID {} · run {}", self.name, self.id.pid, self.id.run)
+    }
+}
+
+pub struct Monitor<'a> {
+    hub: &'a Hub,
+    processes: Vec<Process>,
+    preferences: Preferences,
+    foreground: Option<usize>,
+    selected: Option<usize>,
+    locked: bool,
+    gaps: u32,
+    evidence: u8,
+    enabled: bool,
+    reader: Option<Client<'a>>,
+    reading: Reading,
+}
+
+impl<'a> Monitor<'a> {
+    pub fn new(hub: &'a Hub) -> Self {
+        let processes = [
+            (258, "Orbit.exe", Kind::Game),
+            (259, "Orbit.exe", Kind::Game),
+            (310, "Launcher.exe", Kind::Utility),
+            (311, "Desktop.exe", Kind::Utility),
+            (312, "Puzzle.exe", Kind::Uncertain),
+            (313, "Splash.exe", Kind::Burst),
+        ]
+        .into_iter()
+        .map(|(pid, name, kind)| Process::launch(hub, pid, name, kind, 1))
+        .collect();
+        Self {
+            hub,
+            preferences: Preferences::default(),
+            locked: false,
+            gaps: 0,
+            processes,
+            foreground: None,
+            selected: None,
+            evidence: 0,
+            enabled: false,
+            reader: None,
+            reading: Reading::default(),
+        }
+    }
+
+    pub fn with_preferences(mut self, path: PathBuf) -> Self {
+        match fs::read_to_string(&path).and_then(|text| toml::from_str(&text).map_err(std::io::Error::other))
+        {
+            Ok(rules) => self.preferences.rules = rules,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                self.preferences.warning =
+                    Some("Cannot load preferences. Changes apply to this session only.");
+                return self;
+            }
+        }
+        self.preferences.path = Some(path);
+        self
+    }
+
+    fn set_rule(&mut self, id: Instance, rule: Rule) {
+        let Some(p) = self.processes.iter().find(|p| p.id == id) else {
+            return;
+        };
+        if rule == Rule::Default {
+            self.preferences.rules.remove(p.name);
+        } else {
+            self.preferences.rules.insert(p.name.into(), rule);
+        }
+        self.preferences.warning = self
+            .preferences
+            .save()
+            .err()
+            .map(|_| "Cannot save preferences. Changes apply to this session only.");
+        if !self.locked && self.selected.is_some_and(|i| !self.preferences.eligible(&self.processes[i])) {
+            self.clear();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn target(&self) -> Option<Target> {
+        self.selected.map(|i| self.processes[i].target)
+    }
+
+    fn clear(&mut self) {
+        if let Some(i) = self.selected.take() {
+            self.processes[i].fault.set(None);
+        }
+        self.locked = false;
+        self.gaps = 0;
+        self.evidence = 0;
+        self.reader = None;
+        self.reading = Reading::default();
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.selected != Some(index) {
+            self.clear();
+            let Ok(reader) = self.hub.subscribe(OWNER, self.processes[index].target) else {
+                return;
+            };
+            self.selected = Some(index);
+            self.reader = Some(reader);
+        } else if let Some(reader) = &mut self.reader {
+            let _ = reader.pause(false);
+        }
+        self.read();
+    }
+
+    fn pause(&mut self) {
+        if self.reading.state != State::Paused
+            && let Some(reader) = &mut self.reader
+            && reader.pause(true).is_ok()
+        {
+            self.gaps += 1;
+            self.reading.state = State::Paused;
+        }
     }
 
     pub fn act(&mut self, action: Action) {
         match action {
             Action::Toggle => {
-                self.fault.set(None);
                 self.enabled = !self.enabled;
-                self.reader = None;
-                self.reading = Reading::default();
+                self.clear();
+                self.foreground = None;
             }
-            Action::Play if self.enabled => {
-                if let Some(reader) = &mut self.reader {
-                    let _ = reader.pause(false);
-                } else {
-                    self.reader = self.hub.subscribe(OWNER, self.game).ok();
+            Action::SetRule(id, rule) if self.enabled => self.set_rule(id, rule),
+            Action::Lock(id) if self.enabled => {
+                if let Some(i) = self.processes.iter().position(|p| p.id == id) {
+                    self.select(i);
+                    self.locked = self.selected.is_some();
                 }
-                self.read();
             }
-            Action::Pause if self.reading.state == State::Active && self.fault.get().is_none() => {
-                if let Some(reader) = &mut self.reader
-                    && reader.pause(true).is_ok()
-                {
-                    self.reading.state = State::Paused;
+            Action::Release if self.locked => self.clear(),
+            Action::Restart(id) if self.enabled => {
+                if let Some(i) = self.processes.iter().position(|p| p.id == id) {
+                    if self.selected == Some(i) {
+                        self.clear();
+                    }
+                    if self.foreground == Some(i) {
+                        self.evidence = 0;
+                    }
+                    let p = &self.processes[i];
+                    self.hub.exit(p.target);
+                    self.processes[i] = Process::launch(self.hub, id.pid, p.name, p.kind, id.run + 1);
+                }
+            }
+            Action::Focus(id) if self.enabled => {
+                self.foreground = self.processes.iter().position(|p| Some(p.id) == id);
+                self.evidence = 0;
+                if !self.locked && self.selected != self.foreground {
+                    self.pause();
                 }
             }
             Action::Interrupt | Action::Exhaust | Action::Unavailable
                 if self.reading.state == State::Active =>
             {
-                self.fault.set(Some(action))
+                if let Some(i) = self.selected {
+                    self.processes[i].fault.set(Some(action));
+                }
             }
             Action::Retry if matches!(self.reading.state, State::Failed(_)) => {
-                self.fault.set(None);
+                if let Some(i) = self.selected {
+                    self.processes[i].fault.set(None);
+                }
                 if let Some(reader) = &mut self.reader {
                     let _ = reader.retry();
                     self.read();
@@ -125,17 +330,40 @@ impl<'a> Monitor<'a> {
 
     pub fn tick(&mut self) {
         self.hub.advance();
-        if matches!(self.fault.get(), Some(Action::Interrupt)) {
-            self.fault.set(None);
+        if let Some(i) = self.selected {
+            let fault = &self.processes[i].fault;
+            if matches!(fault.get(), Some(Action::Interrupt)) {
+                fault.set(None);
+            }
+            self.read();
         }
-        self.read();
+        if self.locked {
+            return;
+        }
+        if self.foreground != self.selected {
+            self.pause();
+        }
+        if let Some(i) = self.foreground {
+            // The foreground script supplies observations even before capture starts.
+            // Splash presents in isolated bursts separated by idle samples.
+            let p = &self.processes[i];
+            let active =
+                self.preferences.eligible(p) && (!matches!(p.kind, Kind::Burst) || self.evidence == 0);
+            self.evidence = if active { self.evidence.saturating_add(1) } else { 0 };
+            if self.evidence >= 2 && (self.selected != Some(i) || self.reading.state == State::Paused) {
+                self.select(i);
+            }
+        }
     }
 
     fn read(&mut self) {
         if let Some(reader) = &mut self.reader {
-            let next = reader.read().map(|b| b.reading).unwrap_or_default();
-            if next.state != State::Paused {
-                self.reading = next;
+            let Ok(batch) = reader.read() else {
+                self.clear();
+                return;
+            };
+            if batch.reading.state != State::Paused || self.reading.state != State::Paused {
+                self.reading = batch.reading;
             }
         }
     }
@@ -143,11 +371,13 @@ impl<'a> Monitor<'a> {
     pub fn view(&self) -> Panel {
         let r = self.reading;
         let (state, reason) = match r.state {
-            State::Disabled if self.enabled => ("Waiting", "Start the scripted game to begin."),
+            State::Disabled if self.enabled => {
+                ("Waiting", "Waiting for two active samples from an eligible foreground game.")
+            }
             State::Disabled => ("Disabled", "Turn on monitoring to run a scenario."),
             State::Gathering => ("Gathering", "Waiting for the first complete interval."),
             State::Active => ("Active", "Measuring displayed changes."),
-            State::Paused => ("Paused", "Last measured values. Resume to collect fresh intervals."),
+            State::Paused => ("Paused", "Last measured values. Refocus the game for fresh intervals."),
             State::Interrupted(_) => (
                 "Interrupted",
                 "Lost frame evidence or collector offline. Retrying automatically after 1, 5 and 30 seconds.",
@@ -160,6 +390,16 @@ impl<'a> Monitor<'a> {
             None => format!("n/a · {}", reason.unwrap_or("no measurement")),
         };
         Panel {
+            preference_warning: self.preferences.warning,
+            windows: self
+                .processes
+                .iter()
+                .map(|p| Window { id: p.id, label: p.label(), rule: self.preferences.rule(p) })
+                .collect(),
+            foreground: self.foreground.map(|i| self.processes[i].id),
+            target: self.selected.map(|i| self.processes[i].label()),
+            locked: self.locked,
+            gaps: self.gaps,
             enabled: self.enabled,
             state,
             retry: matches!(r.state, State::Failed(_)),
