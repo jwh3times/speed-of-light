@@ -87,6 +87,29 @@ separately from the [explicitly authorised selftest capture](https://github.com/
 Neither is a prerequisite for the simulated workflow. See [regression fixtures](#regression-fixtures)
 for provenance and the limits on compatibility evidence.
 
+### Simulated frame monitoring
+
+Run `cargo run --locked -p sol-service --example frame_sim` for an offline
+walkthrough. The example starts a transport-free service with no GPU devices.
+It never starts ETW or installs anything. The normal service and CLI have no
+frame simulator command.
+
+The client starts disabled, selects the scripted Rally instance, then reports
+every 250 ms of virtual time. The first two displayed intervals are 8 ms each
+(125 FPS), including a generated frame. An undisplayed submission and another
+swap chain contribute nothing. At 1,250 ms the source confirms a full second
+without change. Look for zero FPS and unavailable frame time. Silence at
+1,500 ms leaves both unavailable. The next change completes a 1,734 ms stall.
+A scripted primary switch clears the baseline. Lost evidence interrupts the
+run and the client stops monitoring.
+
+The script supplies confirmed primary selections and timestamps relative to
+start. It must signal loss explicitly. More than 1,024 observations in one
+report interrupt the simulation, including ignored submissions. This bounds
+work per report and retains at most four batches plus one earlier timestamp
+between reports. Run `cargo test --locked -p sol-service --test frame_sim`
+to check the client and service with controlled inputs.
+
 ### PresentMon capture validation
 
 Run `node --test scripts/validate-frames.test.mjs` to check frame rates and lows,
