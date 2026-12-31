@@ -231,14 +231,19 @@ only in the example.
 
 For [#261](https://github.com/jwh3times/speed-of-light/issues/261), run the following
 from the repository root in PowerShell. The first three commands use virtual time.
-The last repeats the control comparison at wall-clock speed in a separate process.
+The last repeats the control comparison at wall-clock speed.
 It fails if either run misses a deadline. Use an otherwise idle machine for timing.
 
 ```powershell
 cargo test --locked -p sol-service --test frame_sim
 cargo test --locked -p sol-gui --test frames
 cargo test --locked -p sol-gui --test frame_isolation
-cmd /c "set SOL_FRAME_PACED=1&& cargo test --locked -p sol-gui --test frame_isolation -- --nocapture --test-threads=1"
+$env:SOL_FRAME_PACED = '1'
+try {
+    cargo test --locked -p sol-gui --test frame_isolation -- --nocapture --test-threads=1
+} finally {
+    Remove-Item Env:SOL_FRAME_PACED
+}
 ```
 
 Observed on Windows x64 build 26300, debug builds based on v0.24.44. The test uses
@@ -246,16 +251,19 @@ the example's monitor and feed clients on a worker thread. A separate GUI core
 polls the simulated service over in-memory IPC every second. The harness steps a
 loaded simulated GPU and ticks the service every 250 ms, following the
 `frame_deadlines` trial. The example window itself advances the GPU once a second.
+The virtual run pairs every control tick with its frame tick. The paced run lets
+both clocks run independently. Both runs check that the last full burst and the
+onset of repeated source failure occur during the control trial.
 
 | Simulated gate | Result | Evidence |
 | --- | --- | --- |
 | Cooling and status | Pass | All 12 Dashboard device snapshots matched the monitoring-off run. A second trial held a collector inside its iterator until tuning, polling and shutdown completed. |
-| Safeguards | Pass | Applied a +60 MHz core offset and a curve at seconds 0, 5 and 10. Missing temperature at seconds 2–4 showed as `n/a`. Failed fan writes at 7–9 after a jump to 74 °C also returned control to firmware. Checked handback after each fault and shutdown. |
-| Deadlines | Pass | One paced pair of 48 releases each. Worst scheduled release to tick completion was 16.6 ms off and 37.1 ms on. Both had zero misses against 250 ms, including wake-up delay. |
+| Safeguards | Pass | Applied a curve and verified core offsets of +60, +65 and +70 MHz in seconds 0, 5 and 10. Missing temperature at seconds 2–4 showed as `n/a`. Failed fan writes at 7–9 after a jump to 74 °C also returned control to firmware. Checked handback after each fault and shutdown. |
+| Deadlines | Pass | Two paced pairs of 48 releases per run. Worst scheduled release to tick completion was 114.7 ms off and 27.5 ms on during a concurrent build, then 16.6 ms off and 17.0 ms on after the build. Zero misses against 250 ms in all four runs, including wake-up delay. |
 | Target isolation | Pass | Sprint and three 1,000 FPS streams with distinct nanosecond phases ran together. The fifth target was refused. Other users, sessions, unknown callers and the previous process lifetime were denied. |
 | Backpressure and bounds | Pass | In five seconds Sprint retained 5,000 intervals in the GUI. A stalled reader reported 904 lost once and drained 16 pages of 256. The largest fast-reader JSON line was 6,395 bytes. The separate delayed-reader test checked 60,000 samples after detail expiry. |
-| Recovery and cleanup | Pass | Lost the source on tick 21, recovered, then exhausted retries starting at tick 28. After tick 48 the remaining retries ran in virtual time. Manual retry and service restart each returned to 1,000 FPS. After cancellation and disable the counted sources stopped, all four slots were reusable and shutdown revoked all readers. |
-| Panel delivery | Pass in simulation | 48 paced panels in 12.038 s. Maximum gap 273.8 ms including startup. Worst scheduled tick to panel availability 38.0 ms. These timings exclude window rendering. |
+| Recovery and cleanup | Pass | Lost the source on tick 21, recovered, then exhausted retries starting at tick 28. After tick 48 the remaining retries ran in virtual time. Fresh Sprint pages ended at 6.50 s after recovery, 43.25 s after manual retry and 44.50 s after service restart. Each contained the expected 250 timestamp pairs. After cancellation and disable the counted sources stopped, all four slots were reusable and shutdown revoked all readers. |
+| Panel delivery | Pass in simulation | 48 paced panels in 12.033 s during the build and 12.006 s afterwards. Maximum gaps including startup were 326.3 and 251.4 ms respectively. Worst scheduled tick to panel availability was 83.2 and 6.9 ms. These timings exclude window rendering. |
 
 **Windows example.** Follow the keyboard and hitch walkthroughs above. With
 WebView2 forced colors emulated, Right Arrow from Dashboard, Tab and Space enabled

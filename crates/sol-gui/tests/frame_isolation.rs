@@ -42,32 +42,31 @@ async fn cooling_and_tuning_finish_while_the_collector_is_still_blocked() {
         assert_eq!(gui.view().values.displayed, "125.00 FPS");
     });
     waiting.recv_timeout(Duration::from_secs(10)).unwrap();
-    let trace = control_run(false).await;
+    let trace = control_run(false, None).await;
     assert_eq!(trace.len(), 12);
     release.send(()).unwrap();
     worker.join().unwrap();
 }
 
-fn tune(run: &Running) {
-    let profile = Profile::from_toml(
+fn tune(run: &Running, offset: i32) {
+    let mut profile = Profile::from_toml(
         r#"
 schema = 1
 name = "Simulation"
-[clocks]
-core_offset_mhz = 60
 [fan]
 mode = "curve"
 points = [[40, 30], [60, 50], [75, 100]]
 "#,
     )
     .unwrap();
+    profile.clocks.core_offset_mhz = Some(offset);
     let result =
         run.service.lock().unwrap().handle(Request::ApplyProfile { profile, allow_unverified: false });
     assert!(matches!(result, Response::Applied{ref reports} if reports[0].all_applied()), "{result:?}");
-    assert_eq!(run.gpus[0].clone().tuning_state().unwrap().core_offset, Some(MhzOffset(60)));
+    assert_eq!(run.gpus[0].clone().tuning_state().unwrap().core_offset, Some(MhzOffset(offset)));
 }
 
-async fn control_run(paced: bool) -> Vec<DeviceView> {
+async fn control_run(paced: bool, virtual_ticks: Option<mpsc::Receiver<u32>>) -> Vec<DeviceView> {
     let dir = tempfile::tempdir().unwrap();
     let run = Running::new(dir.path(), 1);
     let (mut gui, _) = gui_with_profiles(&run, dir.path());
@@ -84,13 +83,18 @@ async fn control_run(paced: bool) -> Vec<DeviceView> {
             if paced {
                 tokio::time::sleep_until(due.into()).await;
             }
+            // Only the unpaced trial synchronizes virtual clocks. The wall-clock
+            // trial and the stalled collector never wait here.
+            if let Some(ticks) = &virtual_ticks {
+                assert_eq!(ticks.recv_timeout(Duration::from_secs(10)).unwrap(), tick * 4 + part);
+            }
             if part == 1 {
                 gpu.with_faults(|f| {
                     f.temp_sensor_fails = (2..5).contains(&tick);
                     f.fan_writes_fail = (7..10).contains(&tick);
                 });
                 if matches!(tick, 0 | 5 | 10) {
-                    tune(&run);
+                    tune(&run, 60 + tick as i32);
                 }
                 if tick == 7 {
                     gpu.set_temp(74.0);
@@ -128,22 +132,25 @@ async fn control_run(paced: bool) -> Vec<DeviceView> {
 #[tokio::test]
 async fn four_targets_and_source_failures_preserve_the_control_trace() {
     let paced = std::env::var_os("SOL_FRAME_PACED").is_some();
-    let baseline = control_run(paced).await;
+    let baseline = control_run(paced, None).await;
     let (ready, start) = mpsc::sync_channel(0);
     let worker = std::thread::spawn(move || stress_frames(ready, paced));
     start.recv_timeout(Duration::from_secs(10)).unwrap();
-    let active = control_run(paced).await;
-    worker.join().unwrap();
+    let began = Instant::now();
+    let active = control_run(paced, (!paced).then_some(start)).await;
+    let ended = Instant::now();
+    let (burst, loss) = worker.join().unwrap();
+    assert!(began <= burst && loss <= ended);
     assert_eq!(active, baseline);
 }
 
-fn stress_frames(ready: mpsc::SyncSender<()>, paced: bool) {
+fn stress_frames(ready: mpsc::SyncSender<u32>, paced: bool) -> (Instant, Instant) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let hub = Hub::default();
     let dir = tempfile::tempdir().unwrap();
     let mut gui = Monitor::new(&hub).with_preferences(dir.path().join("targeting.toml"));
     gui.act(Action::Toggle);
-    let sprint = gui.view().windows.into_iter().find(|w| w.label.starts_with("Sprint.exe")).unwrap().id;
+    let sprint = sprint_instance(&gui);
     gui.act(Action::Lock(sprint));
     let target = gui.target().unwrap();
     let mut slow = hub.subscribe(OWNER, target).unwrap();
@@ -153,8 +160,9 @@ fn stress_frames(ready: mpsc::SyncSender<()>, paced: bool) {
     for caller in [None, Some(Identity { user: 1, session: 2 }), Some(Identity { user: 2, session: 1 })] {
         assert!(matches!(hub.subscribe(caller, target), Err(Error::Unavailable)));
     }
-    ready.send(()).unwrap();
+    ready.send(0).unwrap();
     let start = Instant::now();
+    let mut phases = Vec::new();
     let mut last = start;
     let mut gap = Duration::ZERO;
     let mut latency = Duration::ZERO;
@@ -171,7 +179,13 @@ fn stress_frames(ready: mpsc::SyncSender<()>, paced: bool) {
         }
         gui.tick();
         let panel = gui.view();
+        if !paced {
+            ready.send(step).unwrap();
+        }
         let now = Instant::now();
+        if matches!(step, 20 | 28) {
+            phases.push(now);
+        }
         gap = gap.max(now - last);
         last = now;
         if paced {
@@ -186,16 +200,20 @@ fn stress_frames(ready: mpsc::SyncSender<()>, paced: bool) {
                 assert_eq!(b - a, 1_000_000);
             }
         }
-        let line = runtime.block_on(wire.read_line()).unwrap();
-        assert!(line.ends_with(b"\n") && line.len() <= sol_ipc::framing::MAX_MESSAGE_BYTES);
-        max_bytes = max_bytes.max(line.len());
+        max_bytes = max_bytes.max(check_sprint(&runtime, &mut wire, step));
         match step {
             1..=20 => {
                 assert_eq!(panel.values.displayed, "1000.00 FPS");
                 assert_eq!(panel.chart.unwrap().samples, step as usize * 250);
             }
-            21 | 28.. => assert_eq!(panel.state, "Interrupted"),
-            26 | 27 => assert_eq!(panel.state, "Active"),
+            21 | 28.. => {
+                assert_eq!(panel.state, "Interrupted");
+                assert!(panel.time.is_empty());
+            }
+            26 | 27 => {
+                assert_eq!(panel.state, "Active");
+                assert_eq!(panel.time, if step == 26 { "6.50 s" } else { "6.75 s" });
+            }
             _ => assert_ne!(panel.state, "Active"),
         }
         if step == 20 {
@@ -212,20 +230,27 @@ fn stress_frames(ready: mpsc::SyncSender<()>, paced: bool) {
         gui.tick();
     }
     assert_eq!(gui.view().state, "Failed");
+    // The wire reader still owes its client the gap from the retry window.
+    check_sprint(&runtime, &mut wire, 172);
     gui.act(Action::Retry);
     gui.tick();
     assert_eq!(gui.view().values.displayed, "1000.00 FPS");
+    assert_eq!(gui.view().time, "43.25 s");
+    check_sprint(&runtime, &mut wire, 173);
     hub.restart();
     gui.tick();
     assert_eq!(gui.view().state, "Interrupted");
-    for _ in 0..5 {
+    check_sprint(&runtime, &mut wire, 174);
+    for _ in 0..4 {
         gui.tick();
     }
     assert_eq!(gui.view().values.displayed, "1000.00 FPS");
+    assert_eq!(gui.view().time, "44.50 s");
+    check_sprint(&runtime, &mut wire, 178);
     gui.act(Action::Restart(sprint));
     assert!(matches!(wire.read(), Err(Error::Unavailable)));
     assert!(matches!(hub.subscribe(OWNER, target), Err(Error::Unavailable)));
-    let next = gui.view().windows.into_iter().find(|w| w.label.starts_with("Sprint.exe")).unwrap().id;
+    let next = sprint_instance(&gui);
     gui.act(Action::Lock(next));
     gui.tick();
     assert_eq!(gui.view().values.displayed, "1000.00 FPS");
@@ -240,7 +265,38 @@ fn stress_frames(ready: mpsc::SyncSender<()>, paced: bool) {
     hub.shutdown();
     assert!(readers.iter_mut().all(|r| matches!(r.read(), Err(Error::Unavailable))));
     assert!(matches!(hub.subscribe(OWNER, registered[0]), Err(Error::Unavailable)));
+    (phases[0], phases[1])
 }
+
+fn check_sprint(runtime: &tokio::runtime::Runtime, wire: &mut Client<'_>, step: u32) -> usize {
+    #[derive(serde::Deserialize)]
+    struct Page {
+        intervals: Vec<(u64, u64)>,
+        interrupted: bool,
+        missed: u64,
+    }
+    let line = runtime.block_on(wire.read_line()).unwrap();
+    assert!(line.ends_with(b"\n") && line.len() <= sol_ipc::framing::MAX_MESSAGE_BYTES);
+    let page: Page = serde_json::from_slice(&line).unwrap();
+    assert_eq!(page.missed, 0);
+    assert_eq!(page.interrupted, matches!(step, 21..=24 | 28..=48 | 172 | 174), "tick {step}");
+    if matches!(step, 1..=20 | 26 | 27 | 173 | 178) {
+        assert_eq!(page.intervals.len(), 250);
+        let mut start = u64::from(step - 1) * 250_000_000;
+        for pair in page.intervals {
+            assert_eq!(pair, (start, start + 1_000_000));
+            start += 1_000_000;
+        }
+    } else {
+        assert!(page.intervals.is_empty());
+    }
+    line.len()
+}
+
+fn sprint_instance(gui: &Monitor<'_>) -> monitor::Instance {
+    gui.view().windows.into_iter().find(|w| w.label.starts_with("Sprint.exe")).unwrap().id
+}
+
 fn competing_targets<'a>(hub: &'a Hub, events: &Rc<Cell<u32>>) -> (Vec<Target>, Vec<(u32, Client<'a>)>) {
     let mut peers = Vec::new();
     // Distinct sub-microsecond phases make a batch from another target detectable.
