@@ -227,6 +227,76 @@ still drain earlier intervals. Cancelling or dropping the last client
 releases the source and cancels any pending retry. These controls exist
 only in the example.
 
+#### Integrated simulation and cooling isolation
+
+For [#261](https://github.com/jwh3times/speed-of-light/issues/261), run the following
+from the repository root in PowerShell. The first three commands use virtual time.
+The last repeats the control comparison at wall-clock speed in a separate process.
+It fails if either run misses a deadline. Use an otherwise idle machine for timing.
+
+```powershell
+cargo test --locked -p sol-service --test frame_sim
+cargo test --locked -p sol-gui --test frames
+cargo test --locked -p sol-gui --test frame_isolation
+cmd /c "set SOL_FRAME_PACED=1&& cargo test --locked -p sol-gui --test frame_isolation -- --nocapture --test-threads=1"
+```
+
+Observed on Windows x64 build 26300, debug builds based on v0.24.44. The test uses
+the example's monitor and feed clients on a worker thread. A separate GUI core
+polls the simulated service over in-memory IPC every second. The harness steps a
+loaded simulated GPU and ticks the service every 250 ms, following the
+`frame_deadlines` trial. The example window itself advances the GPU once a second.
+
+| Simulated gate | Result | Evidence |
+| --- | --- | --- |
+| Cooling and status | Pass | All 12 Dashboard device snapshots matched the monitoring-off run. A second trial held a collector inside its iterator until tuning, polling and shutdown completed. |
+| Safeguards | Pass | Applied a +60 MHz core offset and a curve at seconds 0, 5 and 10. Missing temperature at seconds 2–4 showed as `n/a`. Failed fan writes at 7–9 after a jump to 74 °C also returned control to firmware. Checked handback after each fault and shutdown. |
+| Deadlines | Pass | One paced pair of 48 releases each. Worst scheduled release to tick completion was 16.6 ms off and 37.1 ms on. Both had zero misses against 250 ms, including wake-up delay. |
+| Target isolation | Pass | Sprint and three 1,000 FPS streams with distinct nanosecond phases ran together. The fifth target was refused. Other users, sessions, unknown callers and the previous process lifetime were denied. |
+| Backpressure and bounds | Pass | In five seconds Sprint retained 5,000 intervals in the GUI. A stalled reader reported 904 lost once and drained 16 pages of 256. The largest fast-reader JSON line was 6,395 bytes. The separate delayed-reader test checked 60,000 samples after detail expiry. |
+| Recovery and cleanup | Pass | Lost the source on tick 21, recovered, then exhausted retries starting at tick 28. After tick 48 the remaining retries ran in virtual time. Manual retry and service restart each returned to 1,000 FPS. After cancellation and disable the counted sources stopped, all four slots were reusable and shutdown revoked all readers. |
+| Panel delivery | Pass in simulation | 48 paced panels in 12.038 s. Maximum gap 273.8 ms including startup. Worst scheduled tick to panel availability 38.0 ms. These timings exclude window rendering. |
+
+**Windows example.** Follow the keyboard and hitch walkthroughs above. With
+WebView2 forced colors emulated, Right Arrow from Dashboard, Tab and Space enabled
+monitoring. The Dashboard showed the active Orbit summary. Clearing scripted focus
+paused Orbit. Space on **Worst frame** found Puzzle's 120 ms hitch. Following,
+then browsing older and newer sessions distinguished the completed first run
+from the live second run. The accessibility tree exposed both tabs, the
+monitor checkbox and the **Inspect time** slider. These checks passed.
+
+For a window timing sample, observe child-list changes on `#measured` for 5.2 s
+while Orbit PID 258 is active. Record `performance.now()` for each change and
+poll `window.__TAURI__.core.invoke("frames", {action: null})` about every 20 ms.
+Match each displayed time to the first response with that `time`. Across 20
+updates the mean gap was 260.0 ms and the maximum 269.9 ms. The largest observed
+response-to-DOM delay was 237.8 ms (20 matches out of 22 responses with distinct
+times). Polling can underestimate delay and adds load. This omits physical paint.
+
+**Missing evidence.** The tray model continued for eight simulated seconds
+without a window reader. Native tray interaction, an actual Windows contrast
+theme, Narrator speech and their keyboard combinations on both Windows 10 and 11
+remain untested here. See [#267](https://github.com/jwh3times/speed-of-light/issues/267).
+Live measurement-to-display latency, game impact, resource budgets, driver and
+API coverage remain outside this simulation. The [live gate](research/capture-validation.md#decision-by-gate)
+and #225 remain unchanged.
+
+**Release isolation passed.** Download the Windows x64 ZIP and `SHA256SUMS.txt`
+from [v0.24.44](https://github.com/jwh3times/speed-of-light/releases/tag/v0.24.44).
+The ZIP matched SHA-256 `968cdb5e5e3d5e5926d99df1f586e294d242e3abb9614ab54022b3dfa0ee48ed`.
+Extract it to an empty `target/release-check`. Of ten files only `sol.exe`,
+`sol-service.exe` and `sol-gui.exe` were executables. The following marker scan
+matched all four strings across the development examples and none in the ZIP
+contents (last command exits 1). This checks the packaging and known strings.
+
+```powershell
+cargo build --locked -p sol-gui --example frames
+cargo build --locked -p sol-service --example frame_sim
+$markers = 'Monitor simulated frames|Sprint\.exe|Frame time history|\[simulated\] automatic'
+rg -a -o $markers target/debug/examples/frames.exe target/debug/examples/frame_sim.exe
+rg -a -o -uuu $markers target/release-check
+```
+
 ### PresentMon capture validation
 
 Run `node --test scripts/validate-frames.test.mjs` to check frame rates and lows,
