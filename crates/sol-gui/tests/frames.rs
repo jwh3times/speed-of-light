@@ -5,7 +5,221 @@ mod common;
 mod monitor;
 
 use common::*;
-use monitor::{Action, Monitor, simulation::feeds::Hub};
+use monitor::{Action, Browse, Monitor, simulation::feeds::Hub};
+
+fn scripted_instance(m: &Monitor<'_>, name: &str) -> monitor::Instance {
+    m.view().windows.iter().find(|w| w.label.starts_with(name)).unwrap().id
+}
+
+#[test]
+fn graph_retains_peaks_and_keyboard_inspection_is_stable_as_time_advances() {
+    let hub = Hub::default();
+    let mut m = Monitor::new(&hub);
+    m.act(Action::Toggle);
+    m.act(Action::Lock(scripted_instance(&m, "Puzzle.exe")));
+    for _ in 0..8 {
+        m.tick();
+    }
+    m.act(Action::Browse(Browse::Seek(0)));
+    assert_eq!(m.view().chart.unwrap().inspection, "0.008 s · 8.00 ms");
+    m.act(Action::Browse(Browse::Seek(100)));
+    assert_eq!(m.view().chart.unwrap().inspection, "2.000 s · 8.00 ms");
+    m.act(Action::Browse(Browse::Worst));
+    let plot = m.view().chart.unwrap();
+    assert!(plot.columns.len() <= 320);
+    assert_eq!(plot.columns[plot.marker.unwrap()].worst, 120.0);
+    m.act(Action::Browse(Browse::Previous));
+    m.tick();
+    assert_eq!(m.view().chart.unwrap().inspection, "0.960 s · 8.00 ms");
+    m.act(Action::Browse(Browse::Next));
+    assert_eq!(m.view().chart.unwrap().inspection, "1.080 s · 120.00 ms");
+    m.act(Action::Browse(Browse::Hour));
+    m.act(Action::Browse(Browse::Worst));
+    let chart = m.view().chart.unwrap();
+    let peak = &chart.columns[chart.marker.unwrap()];
+    assert_eq!(peak.worst, 120.0);
+    assert!((peak.mean - 8.965517).abs() < 0.000001);
+    m.act(Action::Browse(Browse::Follow));
+    m.tick();
+    assert_eq!(m.view().chart.unwrap().inspection, "2–3 s · mean 8.00 ms · worst 8.00 ms");
+}
+
+#[test]
+fn delayed_reader_drains_bounded_batches_and_flags_only_the_lost_part() {
+    let hub = Hub::default();
+    let mut m = Monitor::new(&hub);
+    m.act(Action::Toggle);
+    let sprint = scripted_instance(&m, "Sprint.exe");
+    m.act(Action::Lock(sprint));
+    m.tick();
+    assert_eq!(m.view().chart.unwrap().samples, 250);
+    m.act(Action::Delay);
+    for _ in 0..18 {
+        m.tick();
+    }
+    // 4500 new intervals overflow this reader's 4096-slot queue.
+    m.act(Action::Browse(Browse::Gap));
+    let chart = m.view().chart.unwrap();
+    assert_eq!(chart.samples, 4346);
+    assert_eq!(chart.inspection, "0.250 s · Reader loss");
+    assert_eq!(m.view().values.displayed, "1000.00 FPS");
+    for _ in 0..222 {
+        m.tick();
+    }
+    let minute = m.view().chart.unwrap();
+    assert_eq!(minute.samples, 59_596);
+    assert_eq!(minute.gaps, 0);
+    // At exactly 60 seconds the gap expires. Step from the displayed frame.
+    assert_eq!(minute.inspection, "60.250 s · 1.00 ms");
+    m.act(Action::Browse(Browse::Previous));
+    assert_eq!(m.view().chart.unwrap().inspection, "60.249 s · 1.00 ms");
+    for _ in 0..22 {
+        m.tick();
+    }
+    assert_eq!(m.view().chart.unwrap().samples, 60_000);
+    m.act(Action::Browse(Browse::Hour));
+    let hour = m.view().chart.unwrap();
+    assert_eq!(hour.gaps, 1);
+    assert_eq!(hour.samples, 66);
+    m.act(Action::Restart(sprint));
+    m.act(Action::Lock(scripted_instance(&m, "Sprint.exe")));
+    m.tick();
+    assert_eq!(m.view().chart.unwrap().session, "Sprint.exe · PID 314 · run 1 · completed");
+    m.act(Action::Browse(Browse::Follow));
+    let fresh = m.view().chart.unwrap();
+    assert_eq!(fresh.samples, 1);
+    assert_eq!(fresh.gaps, 0);
+    assert_eq!(fresh.session, "Sprint.exe · PID 314 · run 2 · running");
+    m.act(Action::Browse(Browse::Older));
+    assert_eq!(m.view().chart.unwrap().samples, 66);
+    m.act(Action::Browse(Browse::Worst));
+    assert!(m.view().chart.unwrap().inspection.ends_with("worst 1.00 ms"));
+}
+
+#[test]
+fn focus_and_capture_gaps_are_inspectable_without_inventing_stalls() {
+    let hub = Hub::default();
+    let mut m = Monitor::new(&hub);
+    m.act(Action::Toggle);
+    focus_orbit(&mut m);
+    m.tick();
+    m.act(Action::Focus(None));
+    for _ in 0..8 {
+        m.tick();
+    }
+    focus_orbit(&mut m);
+    m.tick();
+    m.act(Action::Interrupt);
+    for _ in 0..7 {
+        m.tick();
+    }
+    m.act(Action::Browse(Browse::Gap));
+    let chart = m.view().chart.unwrap();
+    assert_eq!(chart.gaps, 2);
+    assert!(chart.columns[chart.marker.unwrap()].gap);
+    assert!(chart.columns.iter().any(|c| c.worst == 0.0));
+    assert_eq!(chart.inspection, "3.500 s · Capture interrupted");
+    m.act(Action::Browse(Browse::Gap));
+    assert_eq!(m.view().chart.unwrap().inspection, "0.750 s · Paused");
+    m.act(Action::Browse(Browse::Worst));
+    assert!(m.view().chart.unwrap().inspection.ends_with(" · 8.00 ms"));
+    m.act(Action::Browse(Browse::Hour));
+    assert_eq!(m.view().chart.unwrap().gaps, 2);
+    m.act(Action::Browse(Browse::Worst));
+    assert!(m.view().chart.unwrap().inspection.ends_with("worst 8.00 ms"));
+}
+
+#[tokio::test]
+async fn browsing_completed_runs_preserves_live_values_and_leaves_no_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let (mut gui, _) = gui_with_profiles(&running, dir.path());
+    let before = gui.poll().await;
+    let status = || running.service.lock().unwrap().handle(sol_ipc::Request::Status);
+    let initial = status();
+    let files = || std::fs::read_dir(dir.path()).unwrap().count();
+    let baseline = files();
+    let hub = Hub::default();
+    let mut m = Monitor::new(&hub).with_preferences(dir.path().join("preferences.toml"));
+    m.act(Action::Toggle);
+    let puzzle = scripted_instance(&m, "Puzzle.exe");
+    m.act(Action::Lock(puzzle));
+    for _ in 0..8 {
+        m.tick();
+    }
+    m.act(Action::Restart(puzzle));
+    m.act(Action::Lock(scripted_instance(&m, "Puzzle.exe")));
+    m.tick();
+    let current = m.view().chart.unwrap();
+    assert_eq!(current.session, "Puzzle.exe · PID 312 · run 2 · running");
+    assert_eq!(current.samples, 31);
+    m.act(Action::Browse(Browse::Older));
+    m.act(Action::Browse(Browse::Worst));
+    for _ in 0..4 {
+        m.tick();
+    }
+    let old = m.view().chart.unwrap();
+    assert_eq!(old.session, "Puzzle.exe · PID 312 · run 1 · completed");
+    assert_eq!(old.inspection, "1.080 s · 120.00 ms");
+    assert_eq!(m.view().time, "1.25 s");
+    m.act(Action::Browse(Browse::Newer));
+    assert_eq!(m.view().chart.unwrap().samples, 142);
+    assert_eq!(gui.poll().await, before);
+    assert_eq!(status(), initial);
+    let mut backend = sol_core::sim::SimBackend::new(running.gpus.clone());
+    let diagnostic = sol_core::recording::Snapshot::capture(&mut backend).unwrap().to_json().unwrap();
+    for private in ["Puzzle.exe", "inspection", "intervals", "chart", "120.00 ms"] {
+        assert!(!diagnostic.contains(private));
+    }
+    m.act(Action::Toggle);
+    assert!(m.view().chart.is_none());
+    m.act(Action::Toggle);
+    assert!(m.view().chart.is_none());
+    focus_orbit(&mut m);
+    m.tick();
+    assert!(m.view().chart.is_some());
+    drop(m);
+    assert!(Monitor::new(&Hub::default()).view().chart.is_none());
+    assert_eq!(files(), baseline);
+}
+
+#[test]
+fn hitch_belongs_to_its_ending_second_and_survives_detail_expiry() {
+    let hub = Hub::default();
+    let mut m = Monitor::new(&hub);
+    m.act(Action::Toggle);
+    let puzzle = scripted_instance(&m, "Puzzle.exe");
+    m.act(Action::Lock(puzzle));
+    for _ in 0..8 {
+        m.tick();
+    }
+    m.act(Action::Browse(Browse::Worst));
+    let detail = m.view().chart.unwrap();
+    // Puzzle skips the displays between 960 ms and 1080 ms.
+    assert_eq!(detail.inspection, "1.080 s · 120.00 ms");
+    assert_eq!(detail.samples, 236);
+    m.act(Action::Browse(Browse::Hour));
+    m.act(Action::Browse(Browse::Worst));
+    let hour = m.view().chart.unwrap();
+    assert_eq!(hour.samples, 2);
+    // 120 ms plus 115 intervals of 8 ms, rounded only for display.
+    assert_eq!(hour.inspection, "1–2 s · mean 8.97 ms · worst 120.00 ms");
+    m.act(Action::Restart(puzzle));
+    for _ in 0..239 {
+        m.tick();
+    }
+    m.act(Action::Browse(Browse::Detail));
+    assert_eq!(m.view().chart.unwrap().samples, 32);
+    m.tick();
+    assert_eq!(m.view().chart.unwrap().samples, 0);
+    m.act(Action::Browse(Browse::Hour));
+    for _ in 0..14159 {
+        m.tick();
+    }
+    assert_eq!(m.view().chart.unwrap().samples, 1);
+    m.tick();
+    assert!(m.view().chart.is_none());
+}
 
 #[tokio::test]
 async fn automatic_exceptions_persist_by_executable_and_locks_override_them() {

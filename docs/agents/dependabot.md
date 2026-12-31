@@ -103,6 +103,7 @@ pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. 
   a single-threaded Tokio runtime for the frame simulator and a temporary directory from
   `tempfile`. The example's `monitor.rs` uses `toml` to read and write targeting preferences
   and `tempfile::NamedTempFile::persist` to replace the example's settings file.
+  In `history.rs`, Serde decodes navigation commands and encodes the chart for the webview.
   On Windows with MSVC, `crates/sol-gui/build.rs` links the example against
   `tauri-build`'s `resource.lib` for the common controls manifest. After a Tauri bump, check
   that the [development GUI](../testing.md#simulated-frame-monitoring) still starts.
