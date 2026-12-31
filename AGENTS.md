@@ -84,6 +84,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   installed copy), `startup_profile` (checking a startup profile and staging it in the state
   folder, for `install` and `set-startup-profile`), `registration` (the service's registration
   as data), `trust` (the state folder's ACL), `backends` (open all vendors) and `conflicts`.
+  The development example in `examples/frame_sim/` simulates frame monitoring in virtual
+  time (`tests/frame_sim.rs`). See [Simulated frame monitoring](docs/testing.md#simulated-frame-monitoring).
 - `crates/sol-cli`: `sol`. Service-backed commands plus direct `probe` / `doctor` / `record` /
   `recording` (`inspect`, `validate`, `extract` and `recover`) / `selftest` (`--record` saves its calls,
   through `selftest::test_and_record`).
