@@ -7,6 +7,22 @@ mod monitor;
 use common::*;
 use monitor::{Action, Monitor, simulation::feeds::Hub};
 
+#[test]
+fn scripted_game_displays_a_generated_frame_between_two_game_renders() {
+    use monitor::simulation::Change;
+    use std::time::Duration;
+
+    // The rates alone cannot tell which kind of frame starts the stream.
+    let mut frames = monitor::scripted_frames();
+    let (start, first) = frames.next().unwrap();
+    let (middle, second) = frames.next().unwrap();
+    let (end, third) = frames.next().unwrap();
+    assert_eq!([start, middle, end], [Duration::ZERO, Duration::from_millis(8), Duration::from_millis(16)]);
+    assert!(matches!(first, Change::Displayed(1)));
+    assert!(matches!(second, Change::Generated(1)));
+    assert!(matches!(third, Change::Displayed(1)));
+}
+
 #[tokio::test]
 async fn tray_and_window_share_measurements_without_a_gpu() {
     let dir = tempfile::tempdir().unwrap();

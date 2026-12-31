@@ -43,6 +43,14 @@ pub struct Measurements {
     pub application: String,
 }
 
+/// Orbit renders every 16 ms, with a generated frame halfway between renders.
+pub fn scripted_frames() -> impl Iterator<Item = simulation::Event> {
+    (0u64..).map(|i| {
+        let change = if i % 2 == 0 { Change::Displayed(1) } else { Change::Generated(1) };
+        (Duration::from_millis(i * 8), change)
+    })
+}
+
 pub struct Monitor<'a> {
     hub: &'a Hub,
     pub game: Target,
@@ -69,12 +77,8 @@ impl<'a> Monitor<'a> {
                 _ => {}
             }
             let pending = source.clone();
-            Ok((0u64..).map(move |i| {
-                if pending.get().is_some() {
-                    return (Duration::from_millis(i * 8), Change::Lost);
-                }
-                let change = if i % 2 == 0 { Change::Displayed(1) } else { Change::Generated(1) };
-                (Duration::from_millis(i * 8), change)
+            Ok(scripted_frames().map(move |(time, change)| {
+                (time, if pending.get().is_some() { Change::Lost } else { change })
             }))
         });
         Self { hub, game, enabled: false, reader: None, reading: Reading::default(), fault }
