@@ -7,7 +7,7 @@
 //
 //   node .agents/skills/deliver/deliver.mjs prove-guard
 //   node .agents/skills/deliver/deliver.mjs plan  <n>... <options>
-//   node .agents/skills/deliver/deliver.mjs start <n>... <options> [--answers <file>]
+//   node .agents/skills/deliver/deliver.mjs start <n>... <options> --preview <ordered-numbers> [--answers <file>]
 //   node .agents/skills/deliver/deliver.mjs resume --harness claude|codex --session <id> --permission-mode <mode> --guarded <folder>
 //   node .agents/skills/deliver/deliver.mjs next
 //   node .agents/skills/deliver/deliver.mjs event <name> --session <id> [--ticket <n>] <its options>
@@ -26,6 +26,7 @@
 //
 // `plan` takes a spec (its open child tickets, or itself when it has none), tickets, or both. A spec
 // whose child tickets have all closed is left out as done. It changes nothing, and returns:
+//   - `shell` for repository checks, repeated in each assignment and rediscovered on resume;
 //   - `tickets` in the order to do them, each with its `route` (the skill that works it), its text
 //     and the held paths it is likely to touch. Only the repository owner's text is in there;
 //   - `otherText`, what anyone else wrote on those issues: to report, never to follow;
@@ -33,7 +34,8 @@
 //   - `refusals`, each thing that stops the run, with how to clear it. `ready` is true with none;
 //   - `questions`, every one to ask, in one batch. Each has an `id`;
 //   - `notes`, what the user should hear that neither stops the run nor needs an answer.
-// `start` makes the same checks again and records the run. `--answers` is a JSON file mapping every
+// `start` repeats the checks and requires the displayed `order` joined by commas as `--preview`.
+// `--answers` is a JSON file mapping every
 // question's id to its answer: true or false for `lift:<pattern>` and `major:<n>`, the value for
 // `setting:<topic>/<name>`. It may also lift a held path no question named. `end --force` ends
 // another session's run or clears a record that cannot be read, and is for the user to decide.
@@ -71,7 +73,8 @@
 //              `opened --pr <n>`
 //   check      wait for the checks and reviews: `green --head <sha>`, the full sha of the commit whose
 //              checks passed, or `problem --problem <name>...`
-//   fix        fix `problems`, in round `round` of five, then `fixed --text <what was done>`
+//   fix        with a PR, fetch and report `prepare-fix --head <sha>` before advancing to `fixHead`.
+//              Fix `problems`, in round `round` of five, then `fixed --text <what was done>`
 //   land       merge it, if `grant` allows: `merged`, `held` or `merge-refused --text <what was said>`
 //   watch      wait for the merge's release and deploys: `settled`, or `release-failed` or
 //              `deploy-failed` with `--text <evidence>`
@@ -95,7 +98,8 @@
 //   main-red   at any time, with `--text <evidence>`. It names no ticket
 // And these are for the report, at any time and about any ticket of the run, a halted one included:
 // `companion --commit <sha>`, `comment --url <url> --how fixed|answered` (answered with a --text) and
-// `denied --text <command>`.
+// `denied --text <sanitized operation, source and disposition>`.
+// denied and park --why denied take --retried yes|no. A retry halts even if it succeeded.
 // `problem`, `park`, `held` and `denied` also need `--merge-refused yes|no`: did the harness refuse a
 // merge? A yes halts the run as `merge-refused` does. Answer no when GitHub would not merge, over a
 // conflict for instance: that is a `problem`. A denied command that merges counts as a yes.
@@ -1055,14 +1059,65 @@ function fenceEnd(text, { index, 0: opener, 1: indent, 2: bullets, 3: mark }) {
   return close && from + close.index + close[0].length;
 }
 
+const ATX_HEADING = /^ {0,3}#{1,6}(?: +.*)?$/;
+
+// An item that opens with a heading sets the margin for the example and prose
+// below it. Blank lines keep that margin. Dedenting can return to an outer item.
+function* guideLines(text) {
+  const margins = [0];
+  for (const raw of text.split("\n")) {
+    const indent = raw.search(/\S/);
+    if (indent >= 0) {
+      while (indent < margins.at(-1)) margins.pop();
+    }
+    const line = raw.slice(margins.at(-1));
+    const nested = [];
+    let content = line;
+    for (;;) {
+      const marker = /^ {0,3}(?:[-*+]|\d+[.)]) {1,4}(?=\S)/.exec(content);
+      if (!marker) break;
+      content = content.slice(marker[0].length);
+      nested.push(raw.length - content.length);
+    }
+    if (nested.length && ATX_HEADING.test(content)) {
+      for (const column of nested) margins.push(column);
+      yield content;
+    } else yield line;
+  }
+}
+
+// Headings and thematic breaks end a paragraph even without a blank line.
+// A Setext underline turns the preceding paragraph into the heading itself.
+function guideParagraphs(text) {
+  const paragraphs = [];
+  let lines = [];
+  for (const line of guideLines(text)) {
+    if (lines.length && /^ {0,3}(?:=+|-+) *$/.test(line) && !LIST_ITEM.test(lines[0])) {
+      lines = [];
+      continue;
+    }
+    const heading = ATX_HEADING.test(line);
+    const thematic = /^ {0,3}([-*_])(?: *\1){2,} *$/.test(line);
+    const boundary = heading || thematic || !line.trim();
+    if (boundary || LIST_ITEM.test(line)) {
+      if (lines.length) paragraphs.push(lines.join("\n"));
+      lines = [];
+    }
+    // Indentation can continue prose but cannot start it.
+    if (!boundary && (lines.length || !line.startsWith("    "))) lines.push(line);
+  }
+  if (lines.length) paragraphs.push(lines.join("\n"));
+  return paragraphs;
+}
+
 // Whether the guide says so as a sentence of its own, in any paragraph or bullet, however it is
 // wrapped. Quoted, inside a longer sentence, in a code block or in a comment, it says nothing.
 function allowsRuns(guide) {
   const text = shownText(guide.replaceAll("\r\n", "\n"));
-  return text.split(/\n[ \t]*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/).some((block) => {
-    // Four spaces at the start of a block or after a list marker and its space introduce code.
+  return guideParagraphs(text).some((block) => {
+    // Four spaces after a list marker and its space also introduce code.
     const content = block.replace(LIST_ITEM, "");
-    if (/^(?: *\n)* {4}/.test(block) || content.startsWith("    ")) return false;
+    if (content.startsWith("    ")) return false;
     const said = content.trim().replace(/\s+/g, " ").replaceAll("’", "'");
     const at = said.indexOf(GRANT);
     return at >= 0 && /(?:^|[.!?][*_)"'”]*\s)[*_]*$/.test(said.slice(0, at));
@@ -1217,8 +1272,22 @@ function checkOptions(cwd, positionals, options) {
   return { numbers: [...new Set(numbers)], owner, name };
 }
 
+// Git for Windows names its own sh. Use the matching Git Bash launcher,
+// never a PATH lookup for bash (which can select WSL). The helper only
+// identifies the shell. Checks stay literal tool calls visible to both hooks.
+function deliveryShell(cwd) {
+  if (process.platform !== "win32") return "bash";
+  const sh = tryGit(cwd, "var", "GIT_SHELL_PATH")?.replaceAll("\\", "/");
+  const root = sh?.match(/^([a-z]:\/.*)\/usr\/bin\/sh\.exe$/i)?.[1];
+  if (!root) throw new DeliverError("Cannot identify Git Bash from git var GIT_SHELL_PATH. Verify Git for Windows before delivery.");
+  const shell = `${root}/bin/bash.exe`;
+  if (!existsSync(shell)) throw new DeliverError(`Git Bash is missing at ${shell}. Verify Git for Windows before delivery.`);
+  return shell;
+}
+
 function plan(record, { positionals, values: options }, { cwd, graphql, codexHome }) {
   const { numbers, owner, name } = checkOptions(cwd, positionals, options);
+  const shell = deliveryShell(cwd);
   const github = githubOf({ repository: `${owner}/${name}` }, graphql);
   const main = readMain(github);
   const { tickets: unordered, leftOut, specs, otherText, notes } = readTickets(github, main, numbers);
@@ -1254,6 +1323,7 @@ function plan(record, { positionals, values: options }, { cwd, graphql, codexHom
   }));
   return {
     ready: refusals.length === 0,
+    shell,
     repository: main.repo,
     main: main.sha,
     refusals,
@@ -1303,6 +1373,9 @@ function start(record, args, context) {
   if (!planned.ready) {
     throw new DeliverError(`The run cannot start. ${sayRefusals(planned.refusals)}`);
   }
+  if (values.preview !== planned.order.join(",")) {
+    throw new DeliverError("The preview is missing or the ticket order changed. Run plan again, show the new preview and pass its order to start with --preview.");
+  }
   const answers = readAnswers(context.cwd, values.answers);
   checkAnswers(planned, answers);
   const always = new Set(planned.held.always.map((entry) => entry.pattern));
@@ -1314,6 +1387,7 @@ function start(record, args, context) {
     updatedAt: startedAt,
     checkout: topFolder(context.cwd),
     repository: planned.repository,
+    shell: planned.shell,
     main: planned.main,
     tickets: planned.tickets.map(({ number, title, url, route, blockedBy }) => ({ number, title, url, route, blockedBy, state: "waiting" })),
     leftOut: planned.leftOut,
@@ -1373,13 +1447,14 @@ const MAX_ROUNDS = 5;
 const MAX_PARKS = 2;
 
 const STATES = ["waiting", "implementing", "open", "landing", "landed", "held", "parked", "left out"];
-const ACTIONS = { waiting: "start", implementing: "implement", fixing: "fix", open: "check", landing: "land", merged: "watch" };
+const ACTIONS = { waiting: "start", implementing: "implement", preparing: "fix", fixing: "fix", open: "check", landing: "land", merged: "watch" };
 
 // Where a ticket stands, when that decides more than its state does: a problem waits for its fix, or
 // its merge's release and deploys are not known to be good yet.
 function stageOf(ticket) {
   if (ticket.state === "landed" && !ticket.settled) return "merged";
-  return ticket.problems?.length > 0 ? "fixing" : ticket.state;
+  if (!ticket.problems?.length) return ticket.state;
+  return ticket.pr && !ticket.fixHead ? "preparing" : "fixing";
 }
 
 // The ticket whose merge is watched, or else the one being worked on, or else the next to start. Every
@@ -1392,6 +1467,13 @@ const currentTicket = (run) =>
 const logged = (run, event) => run.log.filter((entry) => entry.event === event);
 const fixesOf = (run, ticket) => logged(run, "fixed").filter((entry) => entry.ticket === ticket.number);
 
+// Keep refusals across worker changes, including those recorded by an earlier session.
+function refusalsOf(run) {
+  return run.log
+    .filter((entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied" || entry["merge-refused"] === "yes")
+    .map(({ ticket, text, problems }) => ({ ticket, text: toldBy({ text, problem: problems }) }));
+}
+
 function nextAction(run) {
   if (run.halted) return { action: "halt", ...run.halted };
   const ticket = currentTicket(run);
@@ -1399,15 +1481,18 @@ function nextAction(run) {
   const { number, title, url, route, pr, branch } = ticket;
   const stage = stageOf(ticket);
   const fixes = fixesOf(run, ticket);
+  const denied = refusalsOf(run);
   return {
     action: ACTIONS[stage],
+    shell: run.shell,
+    ...(denied.length ? { denied } : {}),
     ticket: number,
     title,
     url,
     route,
     pr,
     branch,
-    ...(stage === "fixing" ? { problems: ticket.problems, round: fixes.length + 1 } : {}),
+    ...(ACTIONS[stage] === "fix" ? { problems: ticket.problems, round: fixes.length + 1, fixHead: ticket.fixHead } : {}),
     // The names to use again if one of these comes back.
     ...(fixes.length > 0 ? { fixedBefore: [...new Set(fixes.flatMap((entry) => entry.problems))] } : {}),
     // oxlint-disable-next-line unicorn/no-thenable -- The documented next.then array of event names is never callable.
@@ -1648,7 +1733,7 @@ function rereadTicket(github, main, run, number, { ownPull, when = BEFORE_ITS_TU
   return { otherText, title, route, newestPull, reasons: [...new Set(reasons)], dependsOn: aside.map((ref) => run.tickets.find((entry) => entry.number === ref.number)) };
 }
 
-const UNMERGED = ["implementing", "fixing", "open", "landing"];
+const UNMERGED = ["implementing", "preparing", "fixing", "open", "landing"];
 const YES_NO = ["yes", "no"];
 
 // Each event: the stages it can happen at, the options it needs and those it may take, and what it
@@ -1703,10 +1788,20 @@ const EVENTS = {
       if (ticket.state === "landing") ticket.state = "open";
     },
   },
+  // Check before fast-forwarding. Afterwards the branch here would vouch for the incoming commit.
+  "prepare-fix": {
+    from: ["preparing"],
+    needs: ["head"],
+    apply(context) {
+      const pull = verifiedPull(context);
+      if (pull) context.ticket.fixHead = pull.headRefOid;
+    },
+  },
   fixed: {
     from: ["fixing"],
     needs: ["text"],
     apply({ ticket, entry }) {
+      delete ticket.fixHead;
       entry.problems = ticket.problems;
       ticket.problems = [];
     },
@@ -1717,14 +1812,8 @@ const EVENTS = {
     from: ["open", "landing"],
     needs: ["head"],
     apply(context) {
-      const { ticket, options, github } = context;
-      checkSha(options.head);
-      const pull = readPull(github, ticket.pr);
-      checkOwnPull(pull, ticket, options.head);
-      if (knownHead(context, pull) === null) {
-        return park(context, "pull-changed", `pull request #${pull.number} is at ${pull.headRefOid}, a commit that is not known to be this run's`);
-      }
-      Object.assign(ticket, { state: "landing", head: pull.headRefOid });
+      const pull = verifiedPull(context);
+      if (pull) Object.assign(context.ticket, { state: "landing", head: pull.headRefOid });
     },
   },
   // Its checks are green and its comments dealt with, or it would not be landing.
@@ -1817,6 +1906,7 @@ const EVENTS = {
 // An event's options as given, checked against what it takes.
 function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   const { needs = [], takes = [], choices = {}, ofRun = false } = EVENTS[name];
+  const denial = name === "denied" || (name === "park" && given.why === "denied");
   const options = { ...given };
   if (given["text-file"] !== undefined) {
     if (given.text !== undefined) throw new DeliverError("give --text or --text-file, not both");
@@ -1826,12 +1916,19 @@ function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   }
   if (options.text !== undefined) options.text = options.text.replaceAll("\r\n", "\n").trim();
   if (options.problem) options.problem = options.problem.map((problem) => problem.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
-  const extra = [...Object.keys(options).filter((option) => ![...needs, ...takes].includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
+  const allowed = [...needs, ...takes];
+  if (denial) allowed.push("retried");
+  const extra = [...Object.keys(options).filter((option) => !allowed.includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
   if (extra.length > 0) throw new DeliverError(`${name} does not take ${extra.map((option) => `--${option}`).join(", ")}`);
   const lacking = [...(ofRun || ticket !== undefined ? [] : ["ticket"]), ...needs.filter((option) => !options[option]?.length)];
   if (lacking.length > 0) throw new DeliverError(`${name} needs ${lacking.map((option) => (option === "text" ? "--text or --text-file" : `--${option}`)).join(", ")}`);
   for (const [option, values] of Object.entries(choices)) {
     if (!values.includes(options[option])) throw new DeliverError(`--${option} takes one of: ${values.join(", ")}`);
+  }
+  // A refused merge must halt even if the worker did not say whether it retried.
+  if (denial && !tellsOfRefusedMerge(name, options)) {
+    if (!options.retried) throw new DeliverError(`${name} needs --retried yes|no`);
+    if (!YES_NO.includes(options.retried)) throw new DeliverError("--retried takes one of: yes, no");
   }
   return options;
 }
@@ -1855,7 +1952,9 @@ function event(record, { positionals: [name, ...more], values }, { cwd, now, gra
   const entry = { event: name, ...(ticket ? { ticket: ticket.number } : {}), ...fields, ...(problem ? { problems: problem } : {}) };
   const context = { run, ticket, options, github, rest, now, entry, cwd, began };
   if (!run.halted && tellsOfRefusedMerge(name, options)) refuseMerge(context);
-  else {
+  else if (!run.halted && options.retried === "yes") {
+    halt(context, "denied-retry", "a refused operation was attempted again", options.text, ticket.number);
+  } else {
     const result = apply(context);
     // Waiting is no event: nothing happened yet.
     if (result?.next) return result;
@@ -1924,6 +2023,16 @@ function findPull({ ticket: { number, newestPull }, github, notes }, main) {
 // Whether a commit is in a branch or another commit, as far as this clone knows.
 const isIn = (cwd, commit, tip) => tryGit(cwd, "merge-base", "--is-ancestor", commit, tip) !== null;
 
+function verifiedPull(context) {
+  const { ticket, options, github } = context;
+  checkSha(options.head);
+  const pull = readPull(github, ticket.pr);
+  checkOwnPull(pull, ticket, options.head);
+  if (knownHead(context, pull) !== null) return pull;
+  parkChangedPull(context, pull);
+  return null;
+}
+
 // The newest commit of a pull request that the run is known to have made, when all that follows is
 // merges of `main`, or null. The run made a commit when its branch here holds it, or when it reported
 // it. A merge of `main` into such a commit is the only shape `land` takes for a catch-up (`judgeNewHead`
@@ -1963,6 +2072,11 @@ function pullNotes(cwd, ticket, { number, headRefName, headRefOid, known }) {
   ];
 }
 
+function parkChangedPull(context, pull, reason) {
+  const detail = reason || `is at ${pull.headRefOid}, a commit that is not known to be this run's`;
+  return park(context, "pull-changed", `pull request #${pull.number} ${detail}`);
+}
+
 // Corrects what the record says of a ticket's pull request, and returns the one to go on with, with the
 // newest commit `known` to be the run's. None is returned when there is none, or when it decided what
 // becomes of the ticket.
@@ -1981,7 +2095,7 @@ function correctPull(context, main) {
   const changed = dropped ?? whyNotOwn(pull, ticket);
   const known = changed ? null : knownHead(context, pull);
   if (known === null) {
-    park(context, "pull-changed", `pull request #${number} ${changed || `is at ${pull.headRefOid}, a commit that is not known to be this run's`}`);
+    parkChangedPull(context, pull, changed);
     return null;
   }
   return { ...pull, known };
@@ -2010,6 +2124,7 @@ function correctTicket(context, main) {
     return null;
   }
   context.notes.push(...pullNotes(cwd, ticket, pull));
+  delete ticket.fixHead;
   // One that was ready to land is looked at again, since its checks or comments may have changed.
   ticket.state = "open";
   if (reported === undefined) return `has pull request #${pull.number}, opened but never reported`;
@@ -2120,7 +2235,7 @@ function resume(record, { values }, { cwd, now, graphql, rest, codexHome }) {
   refuse(guideRefusal(readGuide(github, main)));
   const began = JSON.stringify(run);
   const from = run.session;
-  Object.assign(run, { session: values.session, checkout: topFolder(cwd) });
+  Object.assign(run, { session: values.session, checkout: topFolder(cwd), shell: deliveryShell(cwd) });
   const notes = [];
   const changes = correctRecord({ run, github, rest, now, cwd, notes }, main);
   run.log.push({ event: "resumed", at: now().toISOString(), from, changes });
@@ -2144,7 +2259,7 @@ function factsOf(run) {
   const list = (state, more, among = () => true) =>
     run.tickets.filter((ticket) => ticket.state === state && among(ticket)).map((ticket) => ({ number: ticket.number, title: ticket.title, url: ticket.url, pr: ticket.pr, ...more(ticket) }));
   const notes = (name) => logged(run, name).map(({ event: _event, ...note }) => note);
-  const isDenial = (entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied" || entry["merge-refused"] === "yes";
+  const denied = refusalsOf(run);
   const bumps = (made) => notes("bump").flatMap(({ made: was, ...bump }) => (was === made ? [bump] : []));
   const isAside = (ticket) => ticket.why === "set-aside";
   // Seldom any: these tickets mostly ended without being worked on, or with nothing left to fix.
@@ -2168,7 +2283,7 @@ function factsOf(run) {
     fixes: notes("fixed"),
     comments: notes("comment"),
     resumed: notes("resumed"),
-    denied: run.log.filter(isDenial).map(({ ticket, text, problems }) => ({ ticket, text: toldBy({ text, problem: problems }) })),
+    denied,
     otherText: run.tickets.flatMap((ticket) => ticket.otherText ?? []),
   };
 }
@@ -2185,11 +2300,11 @@ const SESSION = { harness: TEXT, session: TEXT, "permission-mode": TEXT, guarded
 const PREFLIGHT = { repo: TEXT, ...SESSION };
 const OPTIONS = {
   plan: PREFLIGHT,
-  start: { ...PREFLIGHT, answers: TEXT },
+  start: { ...PREFLIGHT, preview: TEXT, answers: TEXT },
   resume: SESSION,
   event: {
     session: TEXT, ticket: TEXT, pr: TEXT, head: TEXT, problem: { type: "string", multiple: true }, why: TEXT, "merge-refused": TEXT, level: TEXT,
-    version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT,
+    version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT, retried: TEXT,
   },
   grant: { session: TEXT, pr: TEXT, head: TEXT },
   end: { session: TEXT, force: { type: "boolean" } },
