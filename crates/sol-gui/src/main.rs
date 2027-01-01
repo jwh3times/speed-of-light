@@ -119,6 +119,7 @@ mod app {
     #[derive(PartialEq)]
     struct TrayMenu {
         profiles: Vec<TrayProfile>,
+        can_apply: bool,
         switching: bool,
     }
 
@@ -274,10 +275,17 @@ mod app {
         result.map(|()| tuning_now(&gui))
     }
 
+    #[tauri::command]
+    async fn return_fans(app: AppHandle, gui: State<'_, Shared>, device: String) -> Tuned {
+        let result = gui.core.lock().await.return_fans(&device).await;
+        refresh(&app, &gui).await;
+        result.map(|()| tuning_now(&gui))
+    }
+
     /// Return to stock (TUN-3) for the GPU the picker selects. Never asks first.
     #[tauri::command]
-    async fn reset(app: AppHandle, gui: State<'_, Shared>) -> Tuned {
-        let result = gui.core.lock().await.reset_selected().await;
+    async fn reset(app: AppHandle, gui: State<'_, Shared>, device: String) -> Tuned {
+        let result = gui.core.lock().await.reset_displayed(&device).await;
         refresh(&app, &gui).await;
         result.map(|()| tuning_now(&gui))
     }
@@ -285,8 +293,8 @@ mod app {
     /// Answer the panel's question. Choosing to quit quits: fans and settings carry on under the
     /// service.
     #[tauri::command]
-    async fn answer(app: AppHandle, gui: State<'_, Shared>, answer: Answer) -> Tuned {
-        let result = gui.core.lock().await.answer(answer).await;
+    async fn answer(app: AppHandle, gui: State<'_, Shared>, number: u64, answer: Answer) -> Tuned {
+        let result = gui.core.lock().await.answer_shown(number, answer).await;
         if result == Ok(AfterAnswer::Quit) {
             quit(&app, &gui).await;
         }
@@ -462,6 +470,7 @@ mod app {
             // From the same listing of the folder as the window's.
             let shown = TrayMenu {
                 profiles: tuning.manager.tray_profiles(),
+                can_apply: tuning.can_apply,
                 switching: tuning.manager.apps.switching,
             };
             (view, tuning, shown)
@@ -470,7 +479,7 @@ mod app {
             let _ = tray.set_tooltip(Some(&view.tooltip));
             let mut listed = gui.tray_menu.lock().unwrap_or_else(|e| e.into_inner());
             if listed.as_ref() != Some(&shown)
-                && let Ok(menu) = tray_menu(app, &shown.profiles, shown.switching)
+                && let Ok(menu) = tray_menu(app, &shown)
             {
                 let _ = tray.set_menu(Some(menu));
                 *listed = Some(shown);
@@ -482,10 +491,10 @@ mod app {
 
     /// The tray's menu: Open, *Apply profile ▸* with the saved profiles, Return to stock,
     /// *Automatic switching* (ticked when on), Quit.
-    fn tray_menu(app: &AppHandle, profiles: &[TrayProfile], switching: bool) -> tauri::Result<Menu<Wry>> {
+    fn tray_menu(app: &AppHandle, shown: &TrayMenu) -> tauri::Result<Menu<Wry>> {
         let open = MenuItem::with_id(app, "open", "Open Speed of Light", true, None::<&str>)?;
-        let apply = Submenu::with_id(app, "apply", "Apply profile", true)?;
-        if profiles.is_empty() {
+        let apply = Submenu::with_id(app, "apply", "Apply profile", shown.can_apply)?;
+        if shown.profiles.is_empty() {
             apply.append(&MenuItem::with_id(
                 app,
                 "no-profiles",
@@ -494,13 +503,19 @@ mod app {
                 None::<&str>,
             )?)?;
         }
-        for p in profiles {
+        for p in &shown.profiles {
             let id = format!("{APPLY_PREFIX}{}", p.file);
-            apply.append(&MenuItem::with_id(app, id, &p.name, true, None::<&str>)?)?;
+            apply.append(&MenuItem::with_id(app, id, &p.name, shown.can_apply, None::<&str>)?)?;
         }
         let stock = MenuItem::with_id(app, "stock", "Return to stock", true, None::<&str>)?;
-        let switch =
-            CheckMenuItem::with_id(app, "switching", "Automatic switching", true, switching, None::<&str>)?;
+        let switch = CheckMenuItem::with_id(
+            app,
+            "switching",
+            "Automatic switching",
+            true,
+            shown.switching,
+            None::<&str>,
+        )?;
         let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
         Menu::with_items(app, &[&open, &apply, &stock, &switch, &quit])
     }
@@ -651,6 +666,7 @@ mod app {
                 apply,
                 apply_anyway,
                 answer,
+                return_fans,
                 reset,
                 dismiss_result,
                 open_hardware_report_guide,
@@ -672,7 +688,10 @@ mod app {
             ])
             .setup(move |app| {
                 // The first poll fills in the saved profiles and the switching setting.
-                let menu = tray_menu(app.handle(), &[], true)?;
+                let menu = tray_menu(
+                    app.handle(),
+                    &TrayMenu { profiles: vec![], can_apply: false, switching: true },
+                )?;
                 let shared = Arc::clone(&gui);
                 let mut tray = TrayIconBuilder::with_id(TRAY)
                     .tooltip("Speed of Light: connecting to the service")

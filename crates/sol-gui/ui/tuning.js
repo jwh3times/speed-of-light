@@ -339,7 +339,7 @@ class QuestionDialog extends HTMLElement {
     // Escape is Cancel.
     this.dialog.addEventListener("cancel", (e) => {
       e.preventDefault();
-      command(this, "answer", { answer: "cancel" });
+      command(this, "answer", { number: this.number, answer: "cancel" });
     });
     this.append(this.dialog);
     this.key = null;
@@ -360,9 +360,12 @@ class QuestionDialog extends HTMLElement {
       }
       return;
     }
+    this.number = q.number;
     setText(this.title_, q.title);
     setText(this.text, q.text);
-    const buttons = q.choices.map((c) => button(c.label, () => command(this, "answer", { answer: c.answer })));
+    const buttons = q.choices.map((c) =>
+      button(c.label, () => command(this, "answer", { number: q.number, answer: c.answer })),
+    );
     this.choices.replaceChildren(...buttons);
     if (!this.dialog.open) {
       this.opener = focusTrail();

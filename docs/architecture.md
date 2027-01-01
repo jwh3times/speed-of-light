@@ -80,8 +80,9 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     last apply's result explained item by item, and the one question waiting for an answer
     (apply to several GPUs, overwrite a hand-edited file, apply an unverified item anyway, close
     an unsaved draft, quit with unsaved drafts). The sliders' bounds are the driver's range of
-    every GPU a draft applies to, narrowed by the policy caps from `Status`. A draft's fans (its
-    mode, fixed duty, and curve with its tuning) are edited in the core too, which remembers what
+    every GPU a draft applies to, narrowed by the policy caps from `Status`. When policy is
+    unavailable, driver bounds still allow local edits and saving. Apply stays disabled.
+    The core also edits a draft's fan mode, fixed duty and curve settings. It remembers what
     each mode held so switching back finds it. Every fan edit is checked with `sol-core`'s
     `Profile::validate`, the service's own validation, so a refused edit leaves the draft as it
     was and says why in the service's words. The curve editor's view gives each point the bounds
@@ -95,8 +96,12 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     the tray's *Apply profile* list. Its startup badge and *Clear startup profile* follow
     `next_startup_profile`, so they change as soon as *Use at startup* or *Clear* succeeds, and
     fall back to this start's startup profile in a console session, which reports no next
-    start. A tray apply never replaces a question the window is asking, and tells the shell to
-    open the window unless it applied in full. The dashboard's startup profile names the user's
+    start. Pending write confirmations expire on disconnect, restart or policy change.
+    The core checks the question number on each window answer and the displayed GPU ID
+    on each recovery click. Only status reads retry at the connection layer. If a write loses
+    its reply, the core refreshes status and reports an unknown outcome, even for recovery
+    commands. A tray apply is refused while a question is pending. The shell opens the window
+    unless the profile applied in full. The dashboard's startup profile names the user's
     file of the same name, matched by name only: the service applies the copy it took. It adds
     what the next start applies when that differs from this start. The app rules (`apps`, #19,
     [ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)) are in the core too: the
@@ -144,7 +149,7 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
   - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
     mode, and second the app rules' switch when there is one; its menu Open, *Apply profile*
-    with each saved profile, rebuilt when the list changes, Return to stock for every GPU,
+    with each saved profile, rebuilt when the list or tuning permission changes, Return to stock for every GPU,
     *Automatic switching*, and Quit, which asks first while a draft is unsaved and switches back
     before it exits, waiting at most 2 s), one window, which `--background` (autostart's flag)
     doesn't open at start, single-instance handover, and the commands the window calls: `view`,
@@ -167,7 +172,8 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
     last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in
     words for a screen reader), Tuning and Profiles (`ui/profiles.js`, with the *App rules*
-    section), under a header that holds the GPU picker and Return to stock on all of them, with
+    section), under a header that holds the GPU picker, Return fans to firmware
+    (`SetFan` with `Auto` for that GPU) and Return to stock on all of them, with
     the core's notice line (an administrator prompt waited on, what came of it, or why a tray
     action didn't happen) above each; the core's questions are a modal dialog. The Tuning
     screen's fan-curve editor is a hand-written SVG (`ui/fan.js`). A redraw that removes or

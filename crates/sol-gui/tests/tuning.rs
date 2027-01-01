@@ -626,6 +626,19 @@ async fn apply_anyway_asks_naming_the_risk_then_applies_that_once() {
 }
 
 #[tokio::test]
+async fn tray_apply_cannot_replace_the_profile_awaiting_one_time_consent() {
+    let mut s = setup_policy(NO_OPT_IN).await;
+    s.gui.new_draft("oc").unwrap();
+    s.gui.set_offset(ClockDomain::Core, Some(100)).unwrap();
+    s.gui.apply().await.unwrap();
+    s.gui.apply_anyway("sim:0").unwrap();
+    s.write_file("other.toml", "schema = 1\nname = \"other\"\n[clocks]\ncore_offset_mhz = 200\n");
+    assert!(s.gui.apply_from_tray("other.toml").await);
+    s.gui.answer(Answer::Confirm).await.unwrap();
+    assert_eq!(core_offset(s.gpu(0)), Some(MhzOffset(100)));
+}
+
+#[tokio::test]
 async fn cancelling_apply_anyway_writes_nothing() {
     let mut s = setup_policy(NO_OPT_IN).await;
     s.gui.new_draft("oc").unwrap();
@@ -728,7 +741,7 @@ async fn a_profile_for_several_gpus_asks_before_it_applies() {
     assert_eq!(q.title, "Apply to 2 GPUs?");
     assert_eq!(
         q.text,
-        "This profile applies to Simulated GPU (sim:0) and Simulated GPU (sim:1). Apply it to all of them?"
+        "\"every\" applies to Simulated GPU (sim:0) and Simulated GPU (sim:1). Apply it to all of them?"
     );
     assert_eq!(power_limit(s.gpu(0)), Some(Milliwatts(320_000)), "nothing before the answer");
 

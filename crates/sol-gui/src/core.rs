@@ -17,7 +17,7 @@ use crate::tuning::{
 };
 use crate::view::{Snapshot, View};
 use sol_core::device::{ClockDomain, DeviceId};
-use sol_core::profile::{DeviceMatch, PowerSetting, Profile, SCHEMA_VERSION};
+use sol_core::profile::{DeviceMatch, FanSetting, PowerSetting, Profile, SCHEMA_VERSION};
 use sol_core::tuner::ApplyReport;
 use sol_ipc::framing::Client;
 use sol_ipc::{
@@ -134,7 +134,7 @@ impl<C: Connector> GuiCore<C> {
 
     /// Ask the service for its status, connecting first if needed, and return what to show.
     pub async fn poll(&mut self) -> View {
-        let (mut view, why) = match self.request(&Request::Status).await {
+        let (mut view, why) = match self.read_status().await {
             Ok(Response::Status {
                 devices, guard, backends, startup_profile, next_startup_profile, ..
             }) => {
@@ -202,11 +202,11 @@ impl<C: Connector> GuiCore<C> {
     /// Clear a tripped crash guard (`GuardClear`). `Ok` holds the service's confirmation, `Err`
     /// why it didn't happen. The next [`poll`](Self::poll) shows the result.
     pub async fn clear_guard(&mut self) -> Result<String, String> {
-        match self.request(&Request::GuardClear).await {
+        match self.write_once(&Request::GuardClear).await {
             Ok(Response::Ok { message }) => Ok(message),
             Ok(Response::Error { message }) => Err(message),
             Ok(other) => Err(unexpected(&other)),
-            Err(why) => Err(why.title()),
+            Err(why) => Err(why),
         }
     }
 
@@ -308,7 +308,7 @@ impl<C: Connector> GuiCore<C> {
         let draft = self.current()?;
         if draft.unsaved() {
             let name = draft.profile.name.clone();
-            self.tuning.question = Some(Question::Close { index, name });
+            self.tuning.ask(Question::Close { index, name });
             return Ok(());
         }
         self.remove_draft(index);
@@ -328,7 +328,7 @@ impl<C: Connector> GuiCore<C> {
         let power = match value {
             None => None,
             Some(v) => {
-                let b = power_range(self.matched().as_deref(), unit, &self.policy()?)
+                let b = power_range(self.matched().as_deref(), unit, self.policy().ok())
                     .map_err(|_| "The power limit can't be changed here.".to_string())?;
                 let v = v.clamp(b.min as f32, b.max as f32);
                 Some(match unit {
@@ -374,7 +374,7 @@ impl<C: Connector> GuiCore<C> {
         let offset = match mhz {
             None => None,
             Some(v) => {
-                let b = offset_range(self.matched().as_deref(), domain, &self.policy()?)
+                let b = offset_range(self.matched().as_deref(), domain, self.policy().ok())
                     .map_err(|_| format!("The {domain} offset can't be changed here."))?;
                 Some(v.clamp(b.min, b.max))
             }
@@ -446,7 +446,7 @@ impl<C: Connector> GuiCore<C> {
             }
         };
         if self.profiles.hand_edited(&file) {
-            self.tuning.question = Some(Question::OverwriteHandEdited { file });
+            self.tuning.ask(Question::OverwriteHandEdited { file });
             return Ok(());
         }
         self.write(&file)
@@ -476,23 +476,22 @@ impl<C: Connector> GuiCore<C> {
             // A question asked now, or the result.
             Ok(()) => (!asking && self.tuning.question.is_some()) || self.result_all_applied() != Some(true),
             Err(why) => {
-                self.notice = Some(NoticeView::failed(format!("{file} wasn't applied: {why}")));
+                self.notice = Some(NoticeView::failed(format!("{file}: {why}")));
                 true
             }
         }
     }
 
-    /// Apply `profile`, asking first when it applies to several GPUs. A question the window is
-    /// already asking is never replaced: the tray can apply while one waits.
+    /// A tray apply must not replace the result behind a pending one-time opt-in.
     async fn ask_or_apply(&mut self, profile: Profile) -> Result<(), String> {
         let devices = matching(&profile, self.devices().ok_or_else(|| self.unreachable())?);
         self.policy()?;
+        if self.tuning.question.is_some() {
+            return Err("Answer the question the window is asking first.".into());
+        }
         if devices.len() > 1 {
-            if self.tuning.question.is_some() {
-                return Err("Answer the question the window is asking first.".into());
-            }
             let devices = devices.iter().map(|d| label(&d.info)).collect();
-            self.tuning.question = Some(Question::ApplyToSeveral { devices, profile });
+            self.tuning.ask(Question::ApplyToSeveral { devices, profile });
             return Ok(());
         }
         self.send_apply(profile).await
@@ -529,7 +528,7 @@ impl<C: Connector> GuiCore<C> {
             return Err(format!("A profile named \"{name}\" already exists: choose another name."));
         }
         if !loaded.canonical {
-            self.tuning.question = Some(Question::RenameHandEdited { file: file.into(), name: name.into() });
+            self.tuning.ask(Question::RenameHandEdited { file: file.into(), name: name.into() });
             return Ok(());
         }
         self.rename_now(file, name)
@@ -608,7 +607,7 @@ impl<C: Connector> GuiCore<C> {
             return Err(format!("{file} isn't in the profile folder any more."));
         }
         let rules = self.rules_for_file(file);
-        self.tuning.question = Some(Question::Delete { file: file.into(), rules });
+        self.tuning.ask(Question::Delete { file: file.into(), rules });
         Ok(())
     }
 
@@ -658,8 +657,7 @@ impl<C: Connector> GuiCore<C> {
             }
             None => "The service cannot apply a startup profile while its config is rejected.".into(),
         };
-        self.tuning.question =
-            Some(Question::StartupWarning { file: file.into(), name: profile.name, warning });
+        self.tuning.ask(Question::StartupWarning { file: file.into(), name: profile.name, warning });
         Ok(())
     }
 
@@ -770,7 +768,7 @@ impl<C: Connector> GuiCore<C> {
             self.switcher.paused = off_because;
             return;
         }
-        let devices = match self.request(&Request::Status).await {
+        let devices = match self.read_status().await {
             Ok(Response::Status { devices, guard: None, .. }) => devices,
             Ok(Response::Status { guard: Some(g), .. }) => {
                 self.switcher.paused = Some(format!(
@@ -857,7 +855,7 @@ impl<C: Connector> GuiCore<C> {
             Before::of(&reached.iter().map(|d| d.active_profile.clone()).collect::<Vec<_>>())
         });
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
-        match self.request(&request).await {
+        match self.write_once(&request).await {
             Ok(Response::Applied { reports }) => {
                 let partial = !reports.iter().all(|r| r.items.iter().all(|i| i.outcome.is_success()));
                 self.switcher.message = None;
@@ -872,7 +870,7 @@ impl<C: Connector> GuiCore<C> {
             }
             Ok(Response::Error { message }) => self.switcher.message = Some(skipped(message)),
             Ok(other) => self.switcher.message = Some(skipped(unexpected(&other))),
-            Err(why) => self.switcher.message = Some(skipped(why.title())),
+            Err(why) => self.switcher.message = Some(why),
         }
     }
 
@@ -888,13 +886,13 @@ impl<C: Connector> GuiCore<C> {
             Before::Profile(name) => match self.earlier_profile(name) {
                 Ok(profile) => {
                     let request = Request::ApplyProfile { profile, allow_unverified: false };
-                    self.switcher.message = match self.request(&request).await {
+                    self.switcher.message = match self.write_once(&request).await {
                         Ok(Response::Applied { .. }) => None,
                         Ok(Response::Error { message }) => {
                             Some(format!("\"{name}\" wasn't applied again after {}: {message}", s.app))
                         }
                         Ok(other) => Some(format!("\"{name}\" wasn't applied again: {}", unexpected(&other))),
-                        Err(why) => Some(format!("\"{name}\" wasn't applied again: {}", why.title())),
+                        Err(why) => Some(why),
                     };
                     return;
                 }
@@ -903,11 +901,14 @@ impl<C: Connector> GuiCore<C> {
         };
         let mut failed = None;
         for id in &s.devices {
-            match self.request(&Request::Reset { device: Some(id.clone()) }).await {
+            match self.write_once(&Request::Reset { device: Some(id.clone()) }).await {
                 Ok(Response::Applied { .. }) => {}
                 Ok(Response::Error { message }) => failed = Some(message),
                 Ok(other) => failed = Some(unexpected(&other)),
-                Err(why) => failed = Some(why.title()),
+                Err(why) => {
+                    self.switcher.message = Some(why);
+                    return;
+                }
             }
         }
         self.switcher.message = match (failed, stock_because) {
@@ -1078,6 +1079,7 @@ impl<C: Connector> GuiCore<C> {
     /// `allow_unverified`. Only offered when an item there was blocked as unverified, never for
     /// one known to be broken.
     pub fn apply_anyway(&mut self, device: &str) -> Result<(), String> {
+        self.policy()?;
         let result = self.tuning.result.as_ref().ok_or("Nothing has been applied.")?;
         let What::Apply(profile) = &result.what else {
             return Err("A return to stock is never blocked.".into());
@@ -1103,8 +1105,31 @@ impl<C: Connector> GuiCore<C> {
             outcome.label,
             list(&items),
         );
-        self.tuning.question = Some(Question::ApplyAnyway { device: id, risk });
+        self.tuning.ask(Question::ApplyAnyway { device: id, risk });
         Ok(())
+    }
+
+    /// Hand only the selected GPU's fans back to firmware, independent of any draft.
+    pub async fn return_fans(&mut self, displayed: &str) -> Result<(), String> {
+        let id = self.displayed_gpu(displayed)?;
+        let request =
+            Request::SetFan { device: Some(id), setting: FanSetting::Auto, allow_unverified: false };
+        self.manual_write(request, What::FansAuto, "you returned the fans to firmware by hand").await
+    }
+
+    /// A status poll may have changed the selection since the window was drawn.
+    fn displayed_gpu(&self, displayed: &str) -> Result<DeviceId, String> {
+        self.tuning
+            .selected
+            .as_ref()
+            .filter(|id| id.0 == displayed && self.device(displayed).is_some())
+            .cloned()
+            .ok_or_else(|| "The GPU selection changed. Check the selected GPU and try again.".into())
+    }
+
+    pub async fn reset_displayed(&mut self, displayed: &str) -> Result<(), String> {
+        let id = self.displayed_gpu(displayed)?;
+        self.reset(Some(id)).await
     }
 
     /// Return to stock (TUN-3) for the GPU the picker selects: the default power limit, no
@@ -1120,11 +1145,7 @@ impl<C: Connector> GuiCore<C> {
     }
 
     async fn reset(&mut self, device: Option<DeviceId>) -> Result<(), String> {
-        let response = self.request(&Request::Reset { device }).await.map_err(|why| why.title())?;
-        self.stepped_aside_for(&response, "you returned to stock by hand");
-        let result = self.result(What::Reset, response);
-        self.tuning.show(result);
-        Ok(())
+        self.manual_write(Request::Reset { device }, What::Reset, "you returned to stock by hand").await
     }
 
     /// Whether the last apply or return to stock took effect in full, when there was one. The tray
@@ -1145,8 +1166,16 @@ impl<C: Connector> GuiCore<C> {
         if unsaved.is_empty() {
             return true;
         }
-        self.tuning.question = Some(Question::Quit { unsaved });
+        self.tuning.ask(Question::Quit { unsaved });
         false
+    }
+
+    /// The window can still be displaying a question that a reconnect invalidated.
+    pub async fn answer_shown(&mut self, number: u64, answer: Answer) -> Result<AfterAnswer, String> {
+        if self.tuning.questions_asked != number {
+            return Err("The question changed. Review the current question before answering.".into());
+        }
+        self.answer(answer).await
     }
 
     /// Answer the question the panel shows.
@@ -1189,9 +1218,13 @@ impl<C: Connector> GuiCore<C> {
 
     async fn send_apply(&mut self, profile: Profile) -> Result<(), String> {
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
-        let response = self.request(&request).await.map_err(|why| why.title())?;
-        self.stepped_aside_for(&response, "you applied a profile by hand");
-        let result = self.result(What::Apply(profile), response);
+        self.manual_write(request, What::Apply(profile), "you applied a profile by hand").await
+    }
+
+    async fn manual_write(&mut self, request: Request, what: What, how: &str) -> Result<(), String> {
+        let response = self.write_once(&request).await?;
+        self.stepped_aside_for(&response, how);
+        let result = self.result(what, response);
         self.tuning.show(result);
         Ok(())
     }
@@ -1205,7 +1238,7 @@ impl<C: Connector> GuiCore<C> {
         let mut narrowed = profile.clone();
         narrowed.target.id = Some(device.clone());
         let request = Request::ApplyProfile { profile: narrowed.clone(), allow_unverified: true };
-        let response = self.request(&request).await.map_err(|why| why.title())?;
+        let response = self.write_once(&request).await?;
         self.stepped_aside_for(&response, "you applied a profile by hand");
         let again = self.result(What::Apply(narrowed), response);
         let mut result = self.tuning.result.take().ok_or("Nothing has been applied.")?;
@@ -1300,20 +1333,49 @@ impl<C: Connector> GuiCore<C> {
         }
     }
 
-    /// Send one request. A connection that has ended is opened again once, so a service that
-    /// stopped or restarted since the last request is reported as it is now.
-    async fn request(&mut self, request: &Request) -> Result<Response, Unreachable> {
+    /// Only reads retry on a new connection. A lost reply cannot tell us whether a write ran.
+    async fn read_status(&mut self) -> Result<Response, Unreachable> {
         if let Some(c) = &mut self.connection {
-            match c.call(request).await {
-                Ok(response) => return Ok(response),
+            let previous = c.policy.take();
+            match c.call(&Request::Status).await {
+                Ok(response) => {
+                    if previous != c.policy {
+                        self.tuning.discard_write_consent();
+                    }
+                    return Ok(response);
+                }
                 Err(_) => self.connection = None,
             }
         }
+        self.tuning.discard_write_consent();
         let mut c = self.connect().await?;
         self.connections += 1;
-        let response = c.call(request).await.map_err(|e| Unreachable::Other { detail: e.to_string() })?;
+        let response =
+            c.call(&Request::Status).await.map_err(|e| Unreachable::Other { detail: e.to_string() })?;
         self.connection = Some(c);
         Ok(response)
+    }
+
+    async fn write_once(&mut self, request: &Request) -> Result<Response, String> {
+        if self.connection.is_none() {
+            self.connection = Some(self.connect().await.map_err(|why| why.title())?);
+            self.connections += 1;
+        }
+        let connection = self.connection.as_mut().ok_or("The connection closed.")?;
+        match connection.call(request).await {
+            Ok(response @ Response::Error { .. }) => return Ok(response),
+            Ok(response @ Response::Ok { .. }) if matches!(request, Request::GuardClear) => {
+                return Ok(response);
+            }
+            Ok(response @ Response::Applied { .. }) if !matches!(request, Request::GuardClear) => {
+                return Ok(response);
+            }
+            _ => {}
+        }
+        self.connection = None;
+        self.poll().await;
+        self.tuning.show(ApplyResult { number: 0, what: What::Unknown, devices: Vec::new(), error: None });
+        Err("Write outcome unknown. Check the current status before trying again.".into())
     }
 
     /// Open a connection and shake hands. A service that speaks another protocol version gets

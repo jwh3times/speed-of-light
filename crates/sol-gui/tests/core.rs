@@ -450,11 +450,9 @@ async fn reconnect_requires_a_fresh_policy_before_tuning() {
     link.take_down(Unreachable::Stopped);
     tokio::task::yield_now().await;
     link.bring_up();
-    gui.apply().await.unwrap();
+    assert!(gui.apply().await.unwrap_err().contains("unknown"));
     assert_eq!(writes.load(Ordering::SeqCst), 0);
-    assert!(!gui.tuning().can_apply);
-
-    gui.poll().await;
+    // The failed call refreshed status on the new connection before returning.
     assert!(gui.tuning().can_apply);
     gui.apply().await.unwrap();
     assert_eq!(writes.load(Ordering::SeqCst), 1);
@@ -505,13 +503,23 @@ async fn bad_policy_keeps_readings_and_blocks_tuning_even_after_a_healthy_poll()
         assert!(!view.devices[0].readings.is_empty());
         assert!(gui.tuning().enabled, "the picker and reset stay available");
         assert!(!gui.tuning().can_apply);
-        assert!(!gui.tuning().draft.unwrap().power.available);
+        assert!(gui.history().is_some());
+        assert!(gui.tuning().draft.unwrap().power.available, "local edits use driver bounds");
+        gui.set_power(Some(80.0)).unwrap();
+        gui.set_offset(sol_core::device::ClockDomain::Core, Some(30)).unwrap();
+        gui.set_fan_mode(sol_gui::FanModeChoice::Fixed).unwrap();
+        gui.set_fan_duty(60.0).unwrap();
+        gui.save().unwrap();
+        assert!(gui.unsaved().is_empty());
         assert!(gui.apply().await.is_err());
+        assert!(gui.apply_from_tray("quiet.toml").await);
         assert_eq!(writes.load(Ordering::SeqCst), 0);
     }
     gui.use_at_startup("quiet.toml").unwrap();
     assert!(gui.tuning().question.unwrap().text.contains("cannot apply"));
     assert!(gui.take_elevation().is_none());
+    gui.answer(sol_gui::Answer::Confirm).await.unwrap();
+    assert!(gui.take_elevation().is_some());
 }
 
 #[tokio::test]
