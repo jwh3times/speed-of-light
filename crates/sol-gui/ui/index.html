@@ -31,6 +31,8 @@
     <div class="header-tools">
       <label for="device">GPU</label>
       <select id="device" disabled></select>
+      <button id="return-fans" type="button" disabled aria-describedby="fans-help">Return fans to firmware</button>
+      <span id="fans-help" class="visually-hidden">Restore automatic fan control on the selected GPU. Power and clock settings stay unchanged.</span>
       <button id="stock" class="stock" type="button" disabled aria-describedby="stock-help"><svg class="icon" aria-hidden="true"><use href="#icon-stock"/></svg>Return to stock</button>
       <span id="stock-help" class="visually-hidden">The selected GPU goes back to its default power limit, no clock offsets and firmware fan control, at once.</span>
     </div>

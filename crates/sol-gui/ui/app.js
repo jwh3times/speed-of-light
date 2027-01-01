@@ -20,6 +20,7 @@ const backends = $("sol-backends");
 const gpus = $("#gpus");
 const devicePicker = $("#device");
 const stock = $("#stock");
+const returnFans = $("#return-fans");
 const error = $("#error");
 const result = $("sol-result");
 const panel = $("sol-tuning-panel");
@@ -110,6 +111,7 @@ function renderDevices(t) {
   if (t.selected !== null && document.activeElement !== devicePicker) devicePicker.value = t.selected;
   devicePicker.disabled = !t.enabled || t.devices.length === 0;
   stock.disabled = !t.enabled || t.selected === null;
+  returnFans.disabled = stock.disabled;
 }
 
 function renderTuning(t) {
@@ -184,6 +186,7 @@ document.addEventListener("command", (e) => run(e.detail.name, e.detail.args));
 devicePicker.addEventListener("change", () => run("select_device", { id: devicePicker.value }));
 // The core resets the GPU it has selected: the picker only shows that choice.
 stock.addEventListener("click", () => run("reset"));
+returnFans.addEventListener("click", () => run("return_fans"));
 
 // The service's reply is announced: the banner it would sit in goes once the guard is clear.
 document.addEventListener("clear-guard", async () => {

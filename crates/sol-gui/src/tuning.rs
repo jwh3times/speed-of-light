@@ -99,8 +99,25 @@ pub(crate) struct Tuning {
 }
 
 impl Tuning {
+    /// Local save, delete and quit decisions do not depend on the service.
+    pub fn discard_write_consent(&mut self) {
+        if matches!(
+            self.question,
+            Some(
+                Question::ApplyToSeveral { .. }
+                    | Question::ApplyAnyway { .. }
+                    | Question::StartupWarning { .. }
+            )
+        ) {
+            self.question = None;
+        }
+    }
+
     /// Show `result` as a new one, with the next number.
     pub fn show(&mut self, mut result: ApplyResult) {
+        if matches!(self.question, Some(Question::ApplyAnyway { .. })) {
+            self.question = None;
+        }
         self.results_shown += 1;
         result.number = self.results_shown;
         self.result = Some(result);
@@ -264,7 +281,6 @@ pub(crate) struct Bounds {
 /// Why a control can't be changed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Unavailable {
-    Policy,
     Unreachable,
     NoGpu,
     NoCapabilities,
@@ -276,7 +292,6 @@ pub(crate) enum Unavailable {
 impl Unavailable {
     fn words(&self, what: &str) -> String {
         match self {
-            Unavailable::Policy => "Write policy caps are unavailable.".into(),
             Unavailable::Unreachable => "The service can't be reached.".into(),
             Unavailable::NoGpu => "It applies to no GPU the service manages.".into(),
             Unavailable::NoCapabilities => "The service couldn't read this GPU's limits.".into(),
@@ -313,7 +328,7 @@ where
 }
 
 /// The power limit's bounds on one GPU, in `unit`.
-fn power_bounds(caps: &Capabilities, unit: PowerUnit, policy: &PolicyCaps) -> Option<Bounds> {
+fn power_bounds(caps: &Capabilities, unit: PowerUnit, cap_percent: Option<f32>) -> Option<Bounds> {
     let pl = caps.power_limit?;
     let default = f64::from(pl.default.0);
     if default <= 0.0 {
@@ -323,13 +338,13 @@ fn power_bounds(caps: &Capabilities, unit: PowerUnit, policy: &PolicyCaps) -> Op
         PowerUnit::Percent => (
             (f64::from(pl.min.0) * 100.0 / default).ceil(),
             (f64::from(pl.max.0) * 100.0 / default).floor(),
-            policy.max_power_percent.map(|p| f64::from(p).floor()),
+            cap_percent.map(|p| f64::from(p).floor()),
         ),
         PowerUnit::Watts => (
             (f64::from(pl.min.0) / 1000.0).ceil(),
             (f64::from(pl.max.0) / 1000.0).floor(),
             // The tuner rounds the cap to the milliwatt; a whole watt below it is always inside.
-            policy.max_power_percent.map(|p| ((default * f64::from(p) / 100.0).round() / 1000.0).floor()),
+            cap_percent.map(|p| ((default * f64::from(p) / 100.0).round() / 1000.0).floor()),
         ),
     };
     let capped = cap.is_some_and(|c| c < max);
@@ -364,24 +379,26 @@ fn stock(devices: &[&DeviceStatus], unit: PowerUnit) -> Option<f32> {
     }
 }
 
-/// The bounds the power limit's slider stops at, in `unit`.
+/// Local drafts use driver bounds when policy is unavailable. Only a valid policy
+/// can enable Apply, independently of the values a draft can hold.
 pub(crate) fn power_range(
     devices: Option<&[&DeviceStatus]>,
     unit: PowerUnit,
-    policy: &PolicyCaps,
+    policy: Option<PolicyCaps>,
 ) -> Result<Bounds, Unavailable> {
-    common(devices.ok_or(Unavailable::Unreachable)?, |c| power_bounds(c, unit, policy))
+    let cap = policy.and_then(|p| p.max_power_percent);
+    common(devices.ok_or(Unavailable::Unreachable)?, |c| power_bounds(c, unit, cap))
 }
 
 pub(crate) fn offset_range(
     devices: Option<&[&DeviceStatus]>,
     domain: ClockDomain,
-    policy: &PolicyCaps,
+    policy: Option<PolicyCaps>,
 ) -> Result<Bounds, Unavailable> {
-    let cap = match domain {
-        ClockDomain::Core => policy.max_core_offset_mhz,
-        ClockDomain::Memory => policy.max_memory_offset_mhz,
-    };
+    let cap = policy.and_then(|p| match domain {
+        ClockDomain::Core => p.max_core_offset_mhz,
+        ClockDomain::Memory => p.max_memory_offset_mhz,
+    });
     common(devices.ok_or(Unavailable::Unreachable)?, |c| offset_bounds(c, domain, cap))
 }
 
@@ -463,11 +480,14 @@ impl DraftView {
         let matched = devices.map(|all| matching(p, all));
         let several = matched.as_ref().is_some_and(|m| m.len() > 1);
         let matched_ref = matched.as_deref();
-        let state = match (&draft.file, draft.unsaved()) {
+        let mut state = match (&draft.file, draft.unsaved()) {
             (None, _) => "Not saved yet".to_string(),
             (Some(f), true) => format!("Unsaved changes to {f}"),
             (Some(f), false) => format!("Saved in {f}"),
         };
+        if devices.is_some() && policy.is_none() {
+            state += ". Editing only. Policy limits are unavailable, so the sliders show driver limits.";
+        }
         DraftView {
             name: p.name.clone(),
             file: draft.file.clone(),
@@ -478,18 +498,14 @@ impl DraftView {
             power: power_control(draft, matched_ref, several, policy),
             core_offset: offset_control(
                 p.clocks.core_offset_mhz,
-                policy
-                    .ok_or(missing_policy(matched_ref))
-                    .and_then(|p| offset_range(matched_ref, ClockDomain::Core, &p)),
+                offset_range(matched_ref, ClockDomain::Core, policy),
                 several,
                 "core offset",
                 policy.and_then(|p| p.max_core_offset_mhz),
             ),
             memory_offset: offset_control(
                 p.clocks.memory_offset_mhz,
-                policy
-                    .ok_or(missing_policy(matched_ref))
-                    .and_then(|p| offset_range(matched_ref, ClockDomain::Memory, &p)),
+                offset_range(matched_ref, ClockDomain::Memory, policy),
                 several,
                 "memory offset",
                 policy.and_then(|p| p.max_memory_offset_mhz),
@@ -497,10 +513,6 @@ impl DraftView {
             fan: FanControl::build(draft, matched_ref, selected),
         }
     }
-}
-
-fn missing_policy(matched: Option<&[&DeviceStatus]>) -> Unavailable {
-    if matched.is_some() { Unavailable::Policy } else { Unavailable::Unreachable }
 }
 
 fn power_control(
@@ -515,7 +527,7 @@ fn power_control(
         Some(PowerSetting::Percent(v) | PowerSetting::Watts(v)) => Some(v),
         None => None,
     };
-    let range = policy.ok_or(missing_policy(matched)).and_then(|p| power_range(matched, unit, &p));
+    let range = power_range(matched, unit, policy);
     let cap =
         policy.and_then(|p| p.max_power_percent).map_or_else(String::new, |c| format!("{c} % of stock"));
     let (available, min, max, bounds) = match &range {

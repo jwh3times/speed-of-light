@@ -647,6 +647,9 @@ stops mid-session and comes back, one that speaks another protocol version, whic
 nothing but the handshake, and an impostor on the pipe, named with no install offered, the GUI
 connecting once it is gone. The tests also check that reconnecting requires a fresh policy
 before tuning and that invalid policy blocks tuning while readings remain visible.
+`crates/sol-gui/tests/recovery.rs` checks fan recovery separately from full reset on two
+simulated GPUs, checks that write confirmations expire, and drops replies after the service
+handles writes to verify that the GUI refreshes status without replaying the command.
 `crates/sol-gui/tests/tuning.rs` covers the tuning panel the same
 way, with a temporary profile folder: drafts (unsaved marking, outliving the service, the
 questions before Close and Quit), the sliders' bounds at the driver's range and the policy caps, saving and opening

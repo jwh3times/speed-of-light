@@ -20,6 +20,8 @@ pub(crate) struct ApplyResult {
 pub(crate) enum What {
     /// The profile exactly as it was sent: *Apply anyway* sends it again.
     Apply(Profile),
+    FansAuto,
+    Unknown,
     Reset,
 }
 
@@ -55,6 +57,20 @@ impl ApplyResult {
     pub fn view(&self) -> ResultView {
         let all_applied = self.all_applied();
         let (title, summary) = match (&self.what, &self.error) {
+            (What::Unknown, _) => (
+                "Write outcome unknown".into(),
+                "No reliable reply arrived. Check the current status before trying again.".into(),
+            ),
+            (What::FansAuto, Some(e)) => ("Fans not returned to firmware".into(), e.clone()),
+            (What::FansAuto, None) if all_applied => {
+                ("Fans returned to firmware".into(), "Power and clock settings are unchanged.".into())
+            }
+            (What::FansAuto, None) if self.devices.is_empty() => {
+                ("Fans not returned to firmware".into(), "The service couldn't find the selected GPU.".into())
+            }
+            (What::FansAuto, None) => {
+                ("Fan recovery incomplete".into(), "Check the fan result below.".into())
+            }
             (What::Apply(p), Some(e)) => {
                 (format!("\"{}\" wasn't applied", p.name), format!("The service refused it: {e}"))
             }

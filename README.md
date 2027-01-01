@@ -254,10 +254,15 @@ enforced (with the value set and the one the driver reads back), Rejected, Block
 with an icon and a colour (green for Applied, red for Failed, amber for the rest). An item blocked
 because nobody has verified it on your driver offers **Apply anyway**, for that one apply, after a
 warning that names the risk; one known to be broken never does. A profile that applies to more
-than one GPU asks before it applies. **Return to stock**, at the top of every screen, resets the
-picked GPU at once. If the service rejects its config or sends an invalid write policy,
-the status line explains why tuning is blocked. You can still monitor the GPU and use
-**Return to stock**.
+than one GPU asks before it applies. If the service rejects its config or sends an invalid
+write policy, you can still monitor the GPU and edit and save profiles locally. The sliders
+show driver limits while policy limits are unavailable. Applying a profile is disabled.
+
+Two recovery buttons at the top of every screen work on the selected GPU even when tuning
+is blocked. **Return fans to firmware** leaves power and clocks alone. **Return to stock**
+also restores the default power limit and clears clock offsets. If the service connection
+breaks during a write, the GUI reports **Write outcome unknown** and asks for fresh status.
+Check the settings before trying again. The GUI won't resend the request on reconnect.
 
 The **Profiles** screen lists every file in your profile folder, with why a file can't be used
 when it isn't a valid profile, and marks the one whose name the service's startup profile has:
