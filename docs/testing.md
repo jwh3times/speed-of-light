@@ -645,7 +645,9 @@ reasons, notices, the startup profile and backends), the crash-guard banner and 
 unreachable states: not installed, stopped, a development pipe nothing serves, a service that
 stops mid-session and comes back, one that speaks another protocol version, which gets
 nothing but the handshake, and an impostor on the pipe, named with no install offered, the GUI
-connecting once it is gone. `crates/sol-gui/tests/tuning.rs` covers the tuning panel the same
+connecting once it is gone. The tests also check that reconnecting requires a fresh policy
+before tuning and that invalid policy blocks tuning while readings remain visible.
+`crates/sol-gui/tests/tuning.rs` covers the tuning panel the same
 way, with a temporary profile folder: drafts (unsaved marking, outliving the service, the
 questions before Close and Quit), the sliders' bounds at the driver's range and the policy caps, saving and opening
 profiles with the question before overwriting a hand-edited file, every apply outcome (Not

@@ -255,7 +255,9 @@ with an icon and a colour (green for Applied, red for Failed, amber for the rest
 because nobody has verified it on your driver offers **Apply anyway**, for that one apply, after a
 warning that names the risk; one known to be broken never does. A profile that applies to more
 than one GPU asks before it applies. **Return to stock**, at the top of every screen, resets the
-picked GPU at once.
+picked GPU at once. If the service rejects its config or sends an invalid write policy,
+the status line explains why tuning is blocked. You can still monitor the GPU and use
+**Return to stock**.
 
 The **Profiles** screen lists every file in your profile folder, with why a file can't be used
 when it isn't a valid profile, and marks the one whose name the service's startup profile has:
@@ -266,7 +268,8 @@ and **Delete** work on the files; delete asks first, and renaming a file you edi
 before rewriting it, offering **Save a renamed copy** to keep the original. **Apply** applies the
 saved file, not an unsaved draft of it. **Use at startup** makes a profile the one the service
 applies at every start, through one administrator prompt (`sol-service set-startup-profile`,
-below); it warns first when your service config's policy caps would refuse part of it. The
+below). It warns first if the policy caps would block part of the profile or the service
+has rejected its config and would skip the entire profile. The
 service keeps its own copy, so a later edit to the file needs **Use at startup** again, and it
 takes effect at the next service start. **Clear startup profile** removes it the same way. A
 checkbox starts the GUI in the tray when you log in (`sol-gui --background`, for your user only);
@@ -330,14 +333,17 @@ found, or rejected and why), then, once the startup profile was set or cleared s
 installed service's next start applies (`at the next start: ...`; the JSON always carries it as
 `next_startup_profile`, `null` in a console session), and the effective write policy.
 
-Even with no GPUs, `sol status` shows where the settings came from, explicit console
-overrides and whether unverified writes need per-request consent. A rejected service config
-still gives a successful status query. The output explains how to recover and repair it.
+Even with no GPUs, `sol status` shows where the settings came from, whether the console
+command specified `--allow-unverified` and whether unverified writes need per-request
+consent. If the service rejected its config, `sol status` explains how to recover and
+exits with code 0.
 In `sol --json status`, `policy_caps: null` means the caps are unavailable. Within a caps
 object, a `null` limit means uncapped and a zero offset cap means no offset is allowed.
 See the [protocol v6 fields](docs/architecture.md#state). Upgrade the service and clients
-together. An invalid policy makes status exit with an error and prevents tuning.
-`sol watch --json` still prints only telemetry samples.
+together. If the policy in the reply is missing or inconsistent, tuning is blocked and
+`sol status` exits with code 1. Text output still shows the readings. JSON status leaves
+standard output empty. `sol watch --json` keeps streaming telemetry samples and sends
+the warning to standard error.
 
 To try the service without touching your GPU, install with `--simulate 1`. For a console session instead,
 use `sol-service run` from an elevated terminal while the service isn't running; it takes
