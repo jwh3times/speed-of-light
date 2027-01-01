@@ -102,7 +102,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
   `manifest.json`, which `scripts/check-vendored.mjs` checks. The separate development GUI in
   `examples/frames/` uses the service example's simulator and the GUI tests' fake platform
   and connector. Its `history.rs` retains frame times by game session in memory, tested in
-  `tests/frames.rs`. See [Simulated frame monitoring](docs/testing.md#simulated-frame-monitoring).
+  `tests/frames.rs`. `tests/frame_isolation.rs` checks cooling and tuning while simulated
+  frame sources stall or fail. See [Simulated frame monitoring](docs/testing.md#simulated-frame-monitoring).
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `site/`: open `index.html` from disk to preview the download page. The kit assets are copied
   here so the page stands alone. `scripts/site.mjs` checks and stamps it, tested in
