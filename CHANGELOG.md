@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.45] - 2026-12-31
+
+### Added
+
+- A reproducible simulation checks that fan safeguards, tuning and Dashboard readings
+  continue when four frame streams run at 1,000 FPS or a collector stalls. The testing
+  guide shows how to compare fan deadlines with monitoring on and off.
+
 ## [0.24.44] - 2026-12-31
 
 ### Added
