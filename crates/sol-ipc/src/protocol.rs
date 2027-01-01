@@ -232,9 +232,9 @@ impl StatusPolicy {
                 );
                 flags_ok
                     && (p.origin != Defaults || caps == PolicyCaps::default())
-                    && caps.max_power_percent.is_none_or(|v| v.is_finite() && v > 0.0)
-                    && caps.max_core_offset_mhz.is_none_or(|v| v >= 0)
-                    && caps.max_memory_offset_mhz.is_none_or(|v| v >= 0)
+                    && caps.max_power_percent.is_none_or(SafetyPolicy::valid_power_cap)
+                    && caps.max_core_offset_mhz.is_none_or(SafetyPolicy::valid_offset_cap)
+                    && caps.max_memory_offset_mhz.is_none_or(SafetyPolicy::valid_offset_cap)
             }
             _ => false,
         }

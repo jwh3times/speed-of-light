@@ -105,7 +105,7 @@ impl ServiceConfig {
             ));
         }
         if let Some(p) = file.max_power_percent
-            && !(p.is_finite() && p > 0.0)
+            && !SafetyPolicy::valid_power_cap(p)
         {
             issues.push(format!("max_power_percent = {p} must be above 0"));
         }
@@ -114,7 +114,7 @@ impl ServiceConfig {
             ("max_memory_offset_mhz", file.max_memory_offset_mhz),
         ] {
             if let Some(mhz) = cap
-                && mhz < 0
+                && !SafetyPolicy::valid_offset_cap(mhz)
             {
                 issues.push(format!("{key} = {mhz} must be 0 or more (it caps the offset either way)"));
             }

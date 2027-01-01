@@ -114,9 +114,9 @@ async fn status_reports_policy_without_devices_and_rejection_is_success() {
             opts.policy.max_core_offset_mhz = Some(0);
         }
         let mut svc = Service::with_devices(vec![], opts, CompatMatrix::default());
-        let replies = [hello(6), svc.handle(Request::Status)];
+        let replies = [hello(PROTOCOL_VERSION), svc.handle(Request::Status)];
         let (requests, output) = exchange(&["status"], &replies).await;
-        assert_eq!(requests, [Request::Hello { protocol: 6 }, Request::Status]);
+        assert_eq!(requests, [Request::Hello { protocol: PROTOCOL_VERSION }, Request::Status]);
         assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
         let expected = match origin {
@@ -150,7 +150,7 @@ async fn invalid_policy_reports_failure_and_stops_tuning_but_watch_keeps_telemet
     let Response::Status { policy, devices, .. } = &mut status else { panic!() };
     *policy = None;
     let sample = serde_json::to_value(devices[0].telemetry.as_ref().unwrap()).unwrap();
-    let replies = [hello(6), status];
+    let replies = [hello(PROTOCOL_VERSION), status];
     let (_, human) = exchange(&["status"], &replies).await;
     assert_eq!(human.status.code(), Some(1));
     assert!(String::from_utf8(human.stderr).unwrap().contains("invalid write policy"));
@@ -158,7 +158,7 @@ async fn invalid_policy_reports_failure_and_stops_tuning_but_watch_keeps_telemet
     assert!(text.contains("now |") && !text.contains("policy caps: none"), "{text}");
     for args in [&["status", "--json"][..], &["fan", "fixed", "60"][..]] {
         let (requests, output) = exchange(args, &replies).await;
-        assert_eq!(requests, [Request::Hello { protocol: 6 }, Request::Status]);
+        assert_eq!(requests, [Request::Hello { protocol: PROTOCOL_VERSION }, Request::Status]);
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         assert!(String::from_utf8(output.stderr).unwrap().contains("invalid write policy"));
@@ -177,11 +177,12 @@ async fn invalid_policy_reports_failure_and_stops_tuning_but_watch_keeps_telemet
 async fn tuning_checks_status_and_recovery_does_not_need_permission() {
     let mut status = simulated_status();
     let ok = Response::Ok { message: "done".into() };
-    let (requests, output) = exchange(&["fan", "fixed", "60"], &[hello(6), status.clone(), ok.clone()]).await;
+    let (requests, output) =
+        exchange(&["fan", "fixed", "60"], &[hello(PROTOCOL_VERSION), status.clone(), ok.clone()]).await;
     assert!(output.status.success());
     assert!(matches!(
         &requests[..],
-        [Request::Hello { protocol: 6 }, Request::Status, Request::SetFan { .. }]
+        [Request::Hello { protocol: PROTOCOL_VERSION }, Request::Status, Request::SetFan { .. }]
     ));
     let Response::Status { policy: Some(p), .. } = &mut status else { panic!() };
     p.policy_caps = None;
@@ -191,17 +192,17 @@ async fn tuning_checks_status_and_recovery_does_not_need_permission() {
         cause: sol_ipc::RejectCause::Untrusted,
         reason: "the file could not be trusted".into(),
     });
-    let (requests, output) = exchange(&["fan", "fixed", "60"], &[hello(6), status]).await;
-    assert_eq!(requests, [Request::Hello { protocol: 6 }, Request::Status]);
+    let (requests, output) = exchange(&["fan", "fixed", "60"], &[hello(PROTOCOL_VERSION), status]).await;
+    assert_eq!(requests, [Request::Hello { protocol: PROTOCOL_VERSION }, Request::Status]);
     assert_eq!(output.status.code(), Some(1));
     let why = String::from_utf8(output.stderr).unwrap();
     assert!(why.contains("could not be trusted") && why.contains("sol fan auto"), "{why}");
-    let (requests, output) = exchange(&["fan", "auto"], &[hello(6), ok]).await;
+    let (requests, output) = exchange(&["fan", "auto"], &[hello(PROTOCOL_VERSION), ok]).await;
     assert!(output.status.success());
     assert!(matches!(
         &requests[..],
         [
-            Request::Hello { protocol: 6 },
+            Request::Hello { protocol: PROTOCOL_VERSION },
             Request::SetFan { setting: sol_core::profile::FanSetting::Auto, .. }
         ]
     ));
