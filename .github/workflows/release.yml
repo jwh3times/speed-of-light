@@ -262,7 +262,7 @@ jobs:
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Missing site environment API token}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Missing site environment account ID}"
-          npx --yes wrangler@4.176.2 deploy
+          npx --yes cf@1.4.0 deploy site
           echo "Deployed $TAG to workers.dev." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report a failed site job

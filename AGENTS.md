@@ -110,7 +110,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 - `compat/matrix.toml`: compiled into `sol-core`. Entries need evidence.
 - `site/`: open `index.html` from disk to preview the download page. The kit assets are copied
   here so the page stands alone. `scripts/site.mjs` checks and stamps it, tested in
-  `scripts/site.test.mjs`. Release deploys it via `wrangler.jsonc` (see `docs/agents/releases.md`).
+  `scripts/site.test.mjs`. Release uses the pinned `cf` CLI to deploy only `site/` with the
+  Worker settings in `cloudflare.config.ts` (see `docs/agents/releases.md` for the dry run).
 - `assets/brand/`: the app icon and the brand kit (`assets/brand/README.md`). The icon has two
   masters, `sol-icon-micro.svg` (the smallest sizes) and `sol-icon.svg`; edit only them, then run
   `node assets/brand/make-icons.mjs` (Windows, headless Edge) to regenerate the PNGs and `.ico`.

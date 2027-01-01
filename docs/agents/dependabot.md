@@ -45,8 +45,8 @@ and in the scheduled review. These facts apply to this repository only.
 `release.yml` runs on a push to `main`: `tag` stamps the changelog and tags the merge, and
 `package` builds the release zip on Windows. The optional `site` job stamps the newest
 packaged release into the download page and publishes it to workers.dev. Its deploy step
-pins Wrangler directly in the `npx` command in `.github/workflows/release.yml`. Check
-`wrangler.jsonc` with the pinned version's `deploy --dry-run` when updating that pin.
+pins `cf` directly in the `npx` command in `.github/workflows/release.yml`. When changing
+that pin, verify the new version with the [static site dry run](releases.md#download-site).
 
 `.github/dependabot.yml` opens updates daily; one review covers a grouped PR:
 
