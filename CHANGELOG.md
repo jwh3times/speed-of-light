@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.47] - 2027-01-01
+
+### Fixed
+
+- The contributor guides now distinguish Node 26 checks from manual measurements
+  and link to the prerequisites for the recorder benchmark and PresentMon tools.
+
 ## [0.24.46] - 2026-12-31
 
 ### Added
