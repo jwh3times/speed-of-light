@@ -262,7 +262,7 @@ Two recovery buttons at the top of every screen work on the selected GPU even wh
 is blocked. **Return fans to firmware** leaves power and clocks alone. **Return to stock**
 also restores the default power limit and clears clock offsets. If the service connection
 breaks during a write, the GUI reports **Write outcome unknown** and asks for fresh status.
-Check the settings before trying again. The GUI won't resend the request on reconnect.
+Check the settings before trying again. The GUI won't resend your manual request on reconnect.
 
 The **Profiles** screen lists every file in your profile folder, with why a file can't be used
 when it isn't a valid profile, and marks the one whose name the service's startup profile has:
@@ -285,8 +285,8 @@ it is off until you turn it on.
 its executable's name or browse for it; a rule matches the file name, whatever its folder or case.
 When it starts, the GUI applies the profile, as **Apply** would, and when it exits, the GPUs go
 back to what they had before (stock, if that profile is gone or the GPUs had different ones).
-The tray's tooltip and the status line say what has switched. Applying a profile or returning to
-stock by hand ends a switch, and the application's exit then changes nothing, until the GUI next
+The tray's tooltip and the status line say what has switched. Applying a profile by hand or using
+either recovery button ends a switch. The application's exit then changes nothing until the GUI next
 reconnects to the service, when it looks again from scratch. Switching pauses while the crash
 guard is tripped, never lets an unverified write through, and can be turned off with
 **Automatic switching**. Renaming a profile carries its rules along, and deleting it says which

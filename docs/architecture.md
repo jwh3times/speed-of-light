@@ -82,8 +82,7 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     an unsaved draft, quit with unsaved drafts). The sliders' bounds are the driver's range of
     every GPU a draft applies to, narrowed by the policy caps from `Status`. When policy is
     unavailable, driver bounds still allow local edits and saving. Apply stays disabled.
-    A draft's fans (its
-    mode, fixed duty, and curve with its tuning) are edited in the core too, which remembers what
+    The core also edits a draft's fan mode, fixed duty and curve settings. It remembers what
     each mode held so switching back finds it. Every fan edit is checked with `sol-core`'s
     `Profile::validate`, the service's own validation, so a refused edit leaves the draft as it
     was and says why in the service's words. The curve editor's view gives each point the bounds

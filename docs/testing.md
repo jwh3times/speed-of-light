@@ -646,7 +646,8 @@ unreachable states: not installed, stopped, a development pipe nothing serves, a
 stops mid-session and comes back, one that speaks another protocol version, which gets
 nothing but the handshake, and an impostor on the pipe, named with no install offered, the GUI
 connecting once it is gone. The tests also check that reconnecting requires a fresh policy
-before tuning and that invalid policy blocks tuning while readings remain visible.
+before tuning and that invalid policy blocks applying profiles while readings, history,
+local edits and saving remain available.
 `crates/sol-gui/tests/recovery.rs` checks fan recovery separately from full reset on two
 simulated GPUs, checks that write confirmations expire, and drops replies after the service
 handles writes to verify that the GUI refreshes status without replaying the command.
@@ -769,7 +770,8 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
 **Keyboard**, with no mouse:
 
 1. On each screen, Tab reaches every control in reading order, each with a visible focus ring:
-   the header's GPU picker and *Return to stock*, the tabs, then the screen's own controls.
+   the header's GPU picker, *Return fans to firmware*, *Return to stock*, the tabs, then the
+   screen's own controls.
 2. The tabs: Left and Right move between them, Home and End go to the first and the last, and
    only the selected tab is in the Tab order.
 3. Tuning: open a profile, start a new one, set each value with its checkbox, slider (the arrow
@@ -812,7 +814,8 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
 12. History: each graph's canvas is skipped, and its heading and each line's summary ("GPU: now
     65 °C; over the last hour 42 to 65 °C") are read instead.
 13. An apply's result is announced once when it comes, and a second apply's even when it reads the
-    same. *Apply anyway* and *Return to stock* are announced too.
+    same. *Apply anyway* and both recovery buttons are announced too. Check that Narrator
+    explains that *Return fans to firmware* leaves power and clocks unchanged.
 14. The service's state is announced when it changes: stop the console service and hear "Nothing
     is serving …", then start it again and hear "Connected to the service."
 15. A tripped crash guard is announced, and so is *Clear*'s reply.
