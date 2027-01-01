@@ -374,7 +374,9 @@ same documented protocol. Its three administrator actions run `sol-service` comm
 through the per-OS module, never the protocol. The one file of the service's it reads is the
 installed startup profile's copy, so the app rules can go back to it
 ([ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)).
-`PROTOCOL_VERSION` plus a `Hello` handshake guards compatibility.
+After checking the pipe owner, the CLI and GUI require a `Hello` reply matching
+`PROTOCOL_VERSION` before sending any other request. This includes the first poll
+of `sol watch`.
 
 ## State
 

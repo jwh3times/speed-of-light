@@ -30,7 +30,11 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   owns the GPUs, the startup-profile trust check against real ACLs on temporary files, and
   staging a startup profile in a temporary state folder (a good file stored where only
   administrators can change it, a missing or invalid one changing nothing, clearing).
-- `sol-cli`, by running the real `sol` binary: what it prints when nothing serves the pipe (an
+- `sol-cli` runs the real `sol` binary against a scripted local pipe in `tests/handshake.rs`.
+  A mismatched, refused or unexpected handshake gets no further request, even from
+  `sol watch`. With a matching reply, the tests compare JSON status and watch telemetry
+  with a simulated GPU's readings.
+- Other `sol-cli` binary tests cover what it prints when nothing serves the pipe (an
   unserved pipe name), that its text output through a pipe is UTF-8, and `sol selftest` on a
   simulated GPU: refused without `--write`, and a finished run's report and matrix entries, in
   text and `--json` (`tests/selftest.rs`). With `--record`, it is refused without `--write` and

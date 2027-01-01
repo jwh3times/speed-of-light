@@ -134,7 +134,16 @@ fn read_profile(path: &PathBuf) -> Result<Profile> {
 async fn connect(
     pipe: &str,
 ) -> Result<sol_ipc::framing::Client<tokio::net::windows::named_pipe::NamedPipeClient>> {
-    sol_ipc::pipe::connect(pipe).await.map_err(|e| open_error(pipe, e))
+    let mut client = sol_ipc::pipe::connect(pipe).await.map_err(|e| open_error(pipe, e))?;
+    let reason = match client.call(&Request::Hello { protocol: PROTOCOL_VERSION }).await? {
+        Response::Hello { protocol, .. } if protocol == PROTOCOL_VERSION => return Ok(client),
+        Response::Hello { protocol, .. } => {
+            format!("protocol mismatch: sol speaks {PROTOCOL_VERSION}, the service speaks {protocol}")
+        }
+        Response::Error { message } => message,
+        _ => "unexpected handshake reply".into(),
+    };
+    bail!("{reason}. Install sol and sol-service from the same release.")
 }
 
 /// The error for a pipe `sol` couldn't open, or refused.
@@ -169,11 +178,6 @@ fn unreachable_error(why: String, e: std::io::Error) -> anyhow::Error {
 
 async fn call(pipe: &str, req: Request) -> Result<Response> {
     let mut client = connect(pipe).await?;
-    match client.call(&Request::Hello { protocol: PROTOCOL_VERSION }).await? {
-        Response::Hello { .. } => {}
-        Response::Error { message } => bail!("{message}"),
-        other => bail!("unexpected handshake reply: {other:?}"),
-    }
     Ok(client.call(&req).await?)
 }
 
@@ -264,7 +268,6 @@ async fn main() -> Result<()> {
         }
         Command::Watch { interval_ms } => {
             let mut client = connect(&cli.pipe).await?;
-            client.call(&Request::Hello { protocol: PROTOCOL_VERSION }).await?;
             let mut tick = tokio::time::interval(Duration::from_millis(interval_ms.max(100)));
             loop {
                 tokio::select! {
