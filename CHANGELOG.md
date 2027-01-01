@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.49] - 2027-01-01
+
+### Fixed
+
+- The contributor guide now shows how to check formatting without changing files
+  and run Clippy and tests with the same locked dependencies as CI.
+
 ## [0.24.48] - 2027-01-01
 
 ### Changed
