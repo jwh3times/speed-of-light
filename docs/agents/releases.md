@@ -29,7 +29,7 @@ Only pushes to main trigger Release. Site jobs queue separately and skip superse
 so a late build or retry cannot roll back a newer deployment.
 
 For a local dry run, copy the pinned `npx` command from **Deploy static assets**, append
-`--dry-run` and run it from the repository root (`npx --yes cf@1.4.0 deploy site --dry-run`).
+`--dry-run` after `deploy site` and run it from the repository root.
 Compare the assets under `.cloudflare/output/` with `site/`. Check that the Worker is
 `speed-of-light`, its compatibility date is `2026-12-01`, `workersDev` is true and
 `previewUrls` is false. After a release, verify the deployed tag and the address
