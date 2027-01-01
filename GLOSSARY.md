@@ -95,9 +95,10 @@ never the user's own file; a console session reads the file it was given.
 _Avoid_: boot profile, default profile
 
 **App rule**:
-An application, named by its executable's file name, paired with the **Profile** to apply while it
-runs. When the application exits, or the **GUI** quits while it runs, the GPUs go back to what was
-in effect before it started.
+An application, identified by its executable's file name, paired with the **Profile** to apply
+while it runs. The **GUI** normally restores the previous settings when the application exits
+or the **GUI** quits, but a rejected **Service config** pauses both switching and restoration
+without deleting the rule.
 _Avoid_: per-game profile, trigger
 
 **Service config**:
@@ -106,6 +107,29 @@ allows unverified writes, how often it ticks, its stability window and how much 
 copy taken at install time (the startup profile can also be set later), never the user's own
 file; a console session reads the file it was given.
 _Avoid_: settings file, config (on its own)
+
+**Service config origin**:
+How the **Service** obtained its settings at startup: defaults when no file was supplied,
+an installed copy, a console-supplied file, or a rejected file. An explicit file with
+default values retains its origin, even when a console option overrides a setting.
+_Avoid_: config path, policy source
+
+**Effective write policy**:
+The rules the running **Service** established at startup, including the **Policy caps**,
+any console overrides and whether **Unverified** writes require a **Per-request opt-in**.
+If the **Service config** was rejected, the caps are unavailable and the only GPU changes
+permitted are a full return to **Stock** or returning just the fans to **Firmware control**.
+_Avoid_: write permissions, active settings
+
+**Per-request opt-in**:
+Explicit consent to **Unverified** writes for a single request from a **Client**. It leaves
+the **Effective write policy** unchanged and never permits **Broken** entries.
+_Avoid_: global override, permanent consent
+
+**Unknown write outcome**:
+A write for which the **Client** received no conclusive result. The **Service** may have
+applied some or all of the requested changes before the connection was lost.
+_Avoid_: failed write, pending write
 
 **Policy caps**:
 The user's own limits on power and clock offsets, set inside the range the driver allows. They
