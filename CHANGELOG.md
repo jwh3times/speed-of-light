@@ -15,6 +15,15 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.52] - 2027-01-01
+
+### Fixed
+
+- Service-backed `sol` commands, including `sol watch`, now stop before sending
+  any further requests if the service refuses the handshake, reports a different
+  protocol version or sends an unexpected reply. The error tells you to install
+  `sol` and `sol-service` from the same release.
+
 ## [0.24.51] - 2027-01-01
 
 ### Added
