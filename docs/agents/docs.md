@@ -46,7 +46,7 @@
   `recording.rs`, `selftest.rs`), or how `sol` handles the stop keys
   (`crates/sol-cli/src/signals.rs`). Also update for changes to the static download page's
   structure, release placeholders, stamping or resource policy (`site/`, `scripts/site.mjs`,
-  `wrangler.jsonc` and the `site` job in `.github/workflows/release.yml`).
+  `cloudflare.config.ts` and the `site` job in `.github/workflows/release.yml`).
 - `docs/safety.md`: every safety invariant and the test that guards it. Update in the same change
   that adds or changes an invariant, or adds, renames or removes its guarding test, in any crate
   (for example `crates/sol-core/src/tuner.rs`, `fan.rs`, `crashguard.rs`, `compat.rs` and

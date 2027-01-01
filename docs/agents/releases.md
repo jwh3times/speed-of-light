@@ -22,10 +22,18 @@ After the Windows package matrix finishes, the `site` job checks out the newest 
 published if its ZIP uploaded successfully, even if an older package failed. Only the newest
 entry sets the [matrix output](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idoutputs).
 The job downloads that release's `SHA256SUMS.txt`, stamps a temporary page, replaces
-the preview in the runner checkout and runs the pinned Wrangler CLI. `wrangler.jsonc`
-publishes only `site/` as Workers Static Assets on workers.dev, with no Worker script.
+the preview in the runner checkout and runs the pinned Cloudflare CLI (`cf`). Passing
+`site` to `deploy` builds only the static assets, without a Worker script or a separate
+bundler. Keep `cloudflare.config.ts` free of imports so no local package install is needed.
 Only pushes to main trigger Release. Site jobs queue separately and skip superseded tags
 so a late build or retry cannot roll back a newer deployment.
+
+For a local dry run, copy the pinned `npx` command from **Deploy static assets**, append
+`--dry-run` after `deploy site` and run it from the repository root.
+Compare the assets under `.cloudflare/output/` with `site/`. Check that the Worker is
+`speed-of-light`, its compatibility date is `2026-12-01`, `workersDev` is true and
+`previewUrls` is false. After a release, verify the deployed tag and the address
+`speed-of-light.jerryholland00.workers.dev` in the site job.
 
 Configure the GitHub `site` environment to allow only the `main` branch before deployment.
 Keep `CLOUDFLARE_API_TOKEN` (Workers Scripts edit on the chosen account) and
