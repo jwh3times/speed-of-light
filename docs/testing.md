@@ -14,7 +14,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
   [recovering a segment](#recovering-a-segment), [ordered replay](#ordered-replay) and the
   [regression fixtures](#regression-fixtures), which `sol-service` replays through the service
   too.
-- `sol-ipc`: protocol round trips, a pinned wire format, framing (malformed and oversized
+- `sol-ipc`: protocol round trips, a pinned wire format, rejection of missing or contradictory
+  policy fields while retaining monitoring data, framing (malformed and oversized
   input), and a real named-pipe round trip including the anti-squatting check. Server identity
   (ADR 0006): who may own the pipe on the default and on a custom pipe, the impostor message,
   a real pipe the test's own account owns refused as the default pipe with nothing reaching it
@@ -33,7 +34,8 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 - `sol-cli` runs the real `sol` binary against a scripted local pipe in `tests/handshake.rs`.
   A mismatched, refused or unexpected handshake gets no further request, even from
   `sol watch`. With a matching reply, the tests compare JSON status and watch telemetry
-  with a simulated GPU's readings.
+  with a simulated GPU's readings. They check policy summaries without devices, recovery
+  commands and the exit codes for rejected configurations and malformed policy.
 - Other `sol-cli` binary tests cover what it prints when nothing serves the pipe (an
   unserved pipe name), that its text output through a pipe is UTF-8, and `sol selftest` on a
   simulated GPU: refused without `--write`, and a finished run's report and matrix entries, in

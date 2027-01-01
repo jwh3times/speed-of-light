@@ -15,7 +15,7 @@ use clap::{Parser, Subcommand};
 use sol_core::DeviceId;
 use sol_core::profile::{FanSetting, Profile};
 use sol_core::units::Percent;
-use sol_ipc::{PROTOCOL_VERSION, Request, Response};
+use sol_ipc::{PROTOCOL_VERSION, Request, Response, StatusPolicy};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -178,11 +178,23 @@ fn unreachable_error(why: String, e: std::io::Error) -> anyhow::Error {
 
 async fn call(pipe: &str, req: Request) -> Result<Response> {
     let mut client = connect(pipe).await?;
+    if req.tunes() {
+        let Response::Status { policy, .. } = client.call(&Request::Status).await? else {
+            bail!("expected service status before tuning");
+        };
+        if let Err(reason) = StatusPolicy::tuning_caps(policy.as_ref()) {
+            let message = policy.as_ref().map_or_else(|| reason.into(), format::policy_summary);
+            return Ok(Response::Error { message });
+        }
+    }
     Ok(client.call(&req).await?)
 }
 
 fn print_response(resp: &Response, json: bool) -> Result<i32> {
     if json {
+        if matches!(resp, Response::Status { policy: None, .. }) {
+            bail!("{}", StatusPolicy::INVALID);
+        }
         println!("{}", serde_json::to_string_pretty(resp)?);
     }
     let code = match resp {
@@ -197,7 +209,7 @@ fn print_response(resp: &Response, json: bool) -> Result<i32> {
             }
             if reports.iter().all(|r| r.all_applied()) && !reports.is_empty() { 0 } else { 2 }
         }
-        Response::Status { devices, guard, backends, startup_profile, next_startup_profile, policy_caps } => {
+        Response::Status { devices, guard, backends, startup_profile, next_startup_profile, policy } => {
             if !json {
                 println!("{}", format::startup_profile_line(startup_profile));
                 if let Some(line) =
@@ -205,7 +217,9 @@ fn print_response(resp: &Response, json: bool) -> Result<i32> {
                 {
                     println!("{line}");
                 }
-                println!("{}\n", format::policy_caps_line(policy_caps));
+                if let Some(policy) = policy {
+                    println!("{}\n", format::policy_summary(policy));
+                }
                 if let Some(line) = format::backends_line(backends, devices.is_empty()) {
                     println!("{line}\n");
                 }
@@ -217,6 +231,9 @@ fn print_response(resp: &Response, json: bool) -> Result<i32> {
                 }
                 for d in devices {
                     println!("{}", format::status_block(d));
+                }
+                if policy.is_none() {
+                    bail!("{}", StatusPolicy::INVALID);
                 }
             }
             0
@@ -269,16 +286,22 @@ async fn main() -> Result<()> {
         Command::Watch { interval_ms } => {
             let mut client = connect(&cli.pipe).await?;
             let mut tick = tokio::time::interval(Duration::from_millis(interval_ms.max(100)));
+            let mut warned = false;
             loop {
                 tokio::select! {
                     _ = tick.tick() => {}
                     _ = tokio::signal::ctrl_c() => return Ok(()),
                 }
-                if let Response::Status { devices, .. } = client.call(&Request::Status).await? {
+                if let Response::Status { devices, policy, .. } = client.call(&Request::Status).await? {
+                    if policy.is_none() && !warned {
+                        eprintln!("{}", StatusPolicy::INVALID);
+                    }
+                    warned = policy.is_none();
                     for d in devices {
                         match &d.telemetry {
                             Some(t) if json => println!("{}", serde_json::to_string(t)?),
                             Some(t) => println!("{}", format::telemetry_line(&d.info.name, t)),
+                            None if json => continue,
                             None => println!(
                                 "{} | {}",
                                 d.info.name,

@@ -12,7 +12,8 @@ use sol_core::units::Percent;
 /// opt-in for the one and never for the other without reading the reason's words.
 /// 5: `status` carries `next_startup_profile`, so a startup profile set or cleared while the
 /// service runs shows before its next start (#106).
-pub const PROTOCOL_VERSION: u32 = 5;
+/// 6: status carries write_policy. Rejection makes the entire policy_caps object null.
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// What the service did with its startup profile at this start. On the wire it is an object
 /// tagged by `state`, e.g. `{"state":"applied","name":"quiet","all_applied":true}`. It says
@@ -86,7 +87,7 @@ pub enum SkipCause {
     NoGpu,
 }
 
-/// Why the startup profile was rejected.
+/// Why the startup profile or service config was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectCause {
@@ -94,19 +95,171 @@ pub enum RejectCause {
     Untrusted,
     /// The file couldn't be read.
     Unreadable,
-    /// Not a valid profile.
+    /// Not a valid profile or config.
     Invalid,
+}
+
+impl RejectCause {
+    /// Safe text shared by status, skipped startup profiles and tuning refusals.
+    pub fn config_reason(self) -> &'static str {
+        match self {
+            Self::Untrusted => "the file could not be trusted",
+            Self::Unreadable => "the file could not be read",
+            Self::Invalid => "the settings are invalid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyOrigin {
+    Defaults,
+    Installed,
+    Console,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyOverride {
+    AllowUnverified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnverifiedRule {
+    AllowedByDefault,
+    RequiresOptIn,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigRejection {
+    #[serde(deserialize_with = "wire_name")]
+    pub cause: RejectCause,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WritePolicy {
+    #[serde(deserialize_with = "wire_name")]
+    pub origin: PolicyOrigin,
+    #[serde(deserialize_with = "override_names")]
+    pub overrides: Vec<PolicyOverride>,
+    #[serde(deserialize_with = "wire_name")]
+    pub unverified: UnverifiedRule,
+    #[serde(default, deserialize_with = "present_rejection", skip_serializing_if = "Option::is_none")]
+    pub rejection: Option<ConfigRejection>,
+}
+
+// Accept only JSON strings for these names. Serde enums also accept tagged objects.
+fn wire_name<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    T::deserialize(serde::de::value::StringDeserializer::new(String::deserialize(d)?))
+}
+
+fn override_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PolicyOverride>, D::Error> {
+    #[derive(Deserialize)]
+    struct Name(#[serde(deserialize_with = "wire_name")] PolicyOverride);
+    Ok(Vec::<Name>::deserialize(d)?.into_iter().map(|n| n.0).collect())
+}
+
+fn present_rejection<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ConfigRejection>, D::Error> {
+    named_fields(d).map(Some)
+}
+
+// Serde also accepts a struct as a positional array. Policy requires named fields,
+// including nullable limits. Forward null only to types that accept it.
+fn named_fields<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    nullable_object(d)?.ok_or_else(|| serde::de::Error::custom("expected a policy object"))
+}
+
+fn nullable_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    use serde::de::{self, value};
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Object<T> {
+        type Value = Option<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("named policy fields")
+        }
+        fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> Result<Option<T>, M::Error> {
+            T::deserialize(value::MapAccessDeserializer::new(map)).map(Some)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Option<T>, E> {
+            Ok(None)
+        }
+    }
+    d.deserialize_any(Object(std::marker::PhantomData))
+}
+
+/// Both sibling fields travel together, independently of device discovery.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatusPolicy {
+    #[serde(deserialize_with = "nullable_object")]
+    pub policy_caps: Option<PolicyCaps>,
+    #[serde(deserialize_with = "named_fields")]
+    pub write_policy: Box<WritePolicy>,
+}
+
+impl StatusPolicy {
+    pub const INVALID: &'static str = "invalid write policy in service status";
+
+    pub fn tuning_caps(policy: Option<&Self>) -> Result<PolicyCaps, &'static str> {
+        let p = policy.ok_or(Self::INVALID)?;
+        match &p.write_policy.rejection {
+            Some(r) => Err(r.cause.config_reason()),
+            None => p.policy_caps.ok_or(Self::INVALID),
+        }
+    }
+
+    fn consistent(&self) -> bool {
+        use PolicyOrigin::*;
+        use UnverifiedRule::*;
+        let p = &self.write_policy;
+        match (p.origin, self.policy_caps, p.rejection.as_ref()) {
+            (Rejected, None, Some(r)) => {
+                p.unverified == Blocked && p.overrides.is_empty() && r.reason == r.cause.config_reason()
+            }
+            (Defaults | Installed | Console, Some(caps), None) => {
+                let flags_ok = matches!(
+                    (p.origin, p.overrides.as_slice(), p.unverified),
+                    (Defaults | Console, [PolicyOverride::AllowUnverified], AllowedByDefault)
+                        | (Installed | Console, [], AllowedByDefault)
+                        | (_, [], RequiresOptIn)
+                );
+                flags_ok
+                    && (p.origin != Defaults || caps == PolicyCaps::default())
+                    && caps.max_power_percent.is_none_or(|v| v.is_finite() && v > 0.0)
+                    && caps.max_core_offset_mhz.is_none_or(|v| v >= 0)
+                    && caps.max_memory_offset_mhz.is_none_or(|v| v >= 0)
+            }
+            _ => false,
+        }
+    }
+}
+
+// Deserialize only the flattened policy fields here. A bad policy cannot erase
+// usable telemetry or turn a missing field into permission to tune.
+fn decode_policy<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StatusPolicy>, D::Error> {
+    Ok(StatusPolicy::deserialize(d).ok().filter(StatusPolicy::consistent))
 }
 
 /// The policy caps in force: the service config's limits on every write, whoever asks. Each is
 /// `null` when uncapped (the driver's own range applies).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyCaps {
     /// The highest power limit, as a percentage of the card's default.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub max_power_percent: Option<f32>,
     /// The largest core clock offset either way, in MHz.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub max_core_offset_mhz: Option<i32>,
     /// The largest memory clock offset either way, in MHz.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub max_memory_offset_mhz: Option<i32>,
 }
 
@@ -181,6 +334,17 @@ pub enum Request {
     GuardClear,
 }
 
+impl Request {
+    /// Reset and handing fans to firmware are recovery operations.
+    pub fn tunes(&self) -> bool {
+        match self {
+            Self::ApplyProfile { .. } => true,
+            Self::SetFan { setting, .. } => *setting != FanSetting::Auto,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
@@ -199,8 +363,9 @@ pub enum Response {
         /// What the installed service will apply at its next start. `null` in a console session,
         /// whose next start uses whatever file its command line names.
         next_startup_profile: Option<NextStartupProfile>,
-        /// The policy caps in force, each `null` when uncapped.
-        policy_caps: PolicyCaps,
+        /// None marks an invalid policy. Monitoring data can still be used.
+        #[serde(flatten, deserialize_with = "decode_policy")]
+        policy: Option<StatusPolicy>,
     },
     Applied {
         reports: Vec<ApplyReport>,
@@ -290,7 +455,7 @@ mod tests {
             serde_json::from_str(r#"{"type":"apply_profile","profile":{"schema":1,"name":"x"}}"#).unwrap();
         assert!(matches!(r, Request::ApplyProfile { allow_unverified: false, .. }));
 
-        assert_eq!(PROTOCOL_VERSION, 5, "protocol 5 added `next_startup_profile` to `status`");
+        assert_eq!(PROTOCOL_VERSION, 6, "protocol 6 requires the effective write policy");
         let applied = Response::Applied {
             reports: vec![ApplyReport {
                 device: DeviceId("sim:0".into()),
@@ -323,16 +488,118 @@ mod tests {
             }],
             startup_profile: StartupProfileStatus::Pending { name: "quiet".into() },
             next_startup_profile: Some(NextStartupProfile::None),
-            policy_caps: PolicyCaps {
-                max_power_percent: Some(90.0),
-                max_core_offset_mhz: None,
-                max_memory_offset_mhz: Some(500),
-            },
+            policy: Some(StatusPolicy {
+                policy_caps: Some(PolicyCaps {
+                    max_power_percent: Some(90.0),
+                    max_core_offset_mhz: None,
+                    max_memory_offset_mhz: Some(500),
+                }),
+                write_policy: Box::new(WritePolicy {
+                    origin: PolicyOrigin::Console,
+                    overrides: vec![PolicyOverride::AllowUnverified],
+                    unverified: UnverifiedRule::AllowedByDefault,
+                    rejection: None,
+                }),
+            }),
         };
         assert_eq!(
             serde_json::to_string(&status).unwrap(),
-            r#"{"type":"status","devices":[],"guard":null,"backends":[{"backend":"nvidia-nvml","status":"not_ready","detail":"NVIDIA driver is not loaded","devices":0}],"startup_profile":{"state":"pending","name":"quiet"},"next_startup_profile":{"state":"none"},"policy_caps":{"max_power_percent":90.0,"max_core_offset_mhz":null,"max_memory_offset_mhz":500}}"#
+            r#"{"type":"status","devices":[],"guard":null,"backends":[{"backend":"nvidia-nvml","status":"not_ready","detail":"NVIDIA driver is not loaded","devices":0}],"startup_profile":{"state":"pending","name":"quiet"},"next_startup_profile":{"state":"none"},"policy_caps":{"max_power_percent":90.0,"max_core_offset_mhz":null,"max_memory_offset_mhz":500},"write_policy":{"origin":"console","overrides":["allow_unverified"],"unverified":"allowed_by_default"}}"#
         );
+    }
+
+    #[test]
+    fn invalid_policy_never_grants_tuning_or_hides_monitoring() {
+        use serde_json::json;
+        let valid = json!({
+            "type":"status","devices":[],"guard":null,
+            "backends":[{"backend":"test","status":"ok","detail":"ready","devices":0}],
+            "startup_profile":{"state":"none"},"next_startup_profile":null,
+            "policy_caps":{"max_power_percent":null,"max_core_offset_mhz":0,"max_memory_offset_mhz":null},
+            "write_policy":{"origin":"installed","overrides":[],"unverified":"requires_opt_in"}
+        });
+        let decode = |value: &serde_json::Value| {
+            let Response::Status { policy, backends, .. } = serde_json::from_value(value.clone()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(backends[0].detail, "ready");
+            policy
+        };
+        assert_eq!(decode(&valid).unwrap().policy_caps.unwrap().max_core_offset_mhz, Some(0));
+        for (parent, fields) in [
+            ("", &["policy_caps", "write_policy"][..]),
+            ("/policy_caps", &["max_power_percent", "max_core_offset_mhz", "max_memory_offset_mhz"][..]),
+            ("/write_policy", &["origin", "overrides", "unverified"][..]),
+        ] {
+            for field in fields {
+                let mut bad = valid.clone();
+                bad.pointer_mut(parent).unwrap().as_object_mut().unwrap().remove(*field);
+                assert_eq!(decode(&bad), None, "{bad}");
+            }
+        }
+        for (path, value) in [
+            ("/policy_caps", json!(null)),
+            ("/policy_caps", json!([null, 0, null])),
+            ("/write_policy", json!(["installed", [], "requires_opt_in"])),
+            ("/policy_caps/max_power_percent", json!(0)),
+            ("/policy_caps/max_core_offset_mhz", json!(-1)),
+            ("/policy_caps/max_memory_offset_mhz", json!(-2)),
+            ("/write_policy", json!("bad")),
+            ("/write_policy/origin", json!("unknown")),
+            ("/write_policy/origin", json!({"installed":null})),
+            ("/write_policy/unverified", json!({"requires_opt_in":null})),
+            ("/write_policy/origin", json!("defaults")),
+            ("/write_policy/origin", json!("rejected")),
+            ("/write_policy/unverified", json!("blocked")),
+            ("/write_policy/overrides", json!(["allow_unverified"])),
+        ] {
+            let mut bad = valid.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert_eq!(decode(&bad), None, "{bad}");
+        }
+        let mut allowed = valid.clone();
+        allowed["write_policy"]["unverified"] = json!("allowed_by_default");
+        assert!(decode(&allowed).is_some());
+        allowed["write_policy"]["overrides"] = json!(["allow_unverified"]);
+        assert_eq!(decode(&allowed), None);
+        allowed["write_policy"]["origin"] = json!("console");
+        assert!(decode(&allowed).is_some());
+        allowed["write_policy"]["overrides"] = json!([{"allow_unverified":null}]);
+        assert_eq!(decode(&allowed), None);
+        allowed["write_policy"]["overrides"] = json!(["allow_unverified", "allow_unverified"]);
+        assert_eq!(decode(&allowed), None);
+        allowed["write_policy"]["origin"] = json!("defaults");
+        allowed["policy_caps"]["max_core_offset_mhz"] = json!(null);
+        allowed["write_policy"]["overrides"] = json!([]);
+        assert_eq!(decode(&allowed), None);
+        allowed["write_policy"]["overrides"] = json!(["allow_unverified"]);
+        assert!(decode(&allowed).is_some());
+        let mut rejected = valid.clone();
+        rejected["policy_caps"] = json!(null);
+        rejected["write_policy"] = json!({"origin":"rejected","overrides":[],"unverified":"blocked",
+            "rejection":{"cause":"invalid","reason":"the settings are invalid"}});
+        let status: Response = serde_json::from_value(rejected.clone()).unwrap();
+        assert_eq!(serde_json::to_value(status).unwrap(), rejected);
+        assert!(decode(&rejected).unwrap().policy_caps.is_none());
+        for (path, value) in [
+            ("/policy_caps", valid["policy_caps"].clone()),
+            ("/write_policy/rejection", json!(null)),
+            ("/write_policy/rejection/cause", json!({"invalid":null})),
+            ("/write_policy/rejection", json!(["invalid", "the settings are invalid"])),
+            ("/write_policy/rejection/reason", json!("private.toml")),
+            ("/write_policy/unverified", json!("allowed_by_default")),
+            ("/write_policy/overrides", json!(["allow_unverified"])),
+        ] {
+            let mut bad = rejected.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert_eq!(decode(&bad), None, "{bad}");
+        }
+        let mut healthy = valid;
+        healthy["write_policy"]["rejection"] = rejected["write_policy"]["rejection"].clone();
+        assert_eq!(decode(&healthy), None);
+        healthy["write_policy"]["rejection"] = json!(null);
+        assert_eq!(decode(&healthy), None);
     }
 
     #[test]

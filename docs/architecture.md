@@ -406,7 +406,23 @@ kept) and, when they are installed, `config.toml` (the service config) and
 - `Service::write_policy` reports the startup settings even before device discovery. It
   distinguishes defaults, an installed copy, a console file and a rejected copy. It records
   an explicit `--allow-unverified` independently of the file's value. Rejection makes caps
-  unavailable in this snapshot. Protocol v5 still sends its existing caps object (ADR 0012).
+  unavailable in this snapshot.
+- Protocol 6 requires two sibling fields in every status, even with no GPUs
+  ([ADR 0012](adr/0012-distinguish-unavailable-policy-caps.md)).
+  - `policy_caps` contains `max_power_percent` (percent of stock), `max_core_offset_mhz`
+    and `max_memory_offset_mhz` (absolute limits in MHz). Every key is required.
+    A null limit is uncapped. Zero MHz allows only the stock offset.
+  - `write_policy.origin` is `defaults`, `installed`, `console` or `rejected`.
+    `overrides` is an explicit array, empty or containing `allow_unverified` once.
+    A flag alone keeps the defaults origin. A healthy `unverified` rule is
+    `allowed_by_default` or `requires_opt_in`.
+  - Only a rejected config sends `policy_caps: null`, `unverified: "blocked"` and
+    a `write_policy.rejection` object. Its `cause` and fixed `reason` must match
+    (`untrusted` / “the file could not be trusted”, `unreadable` / “the file could
+    not be read”, `invalid` / “the settings are invalid”). Overrides are empty.
+  - Invalid policy disables tuning while independently decoded monitoring remains
+    usable. The CLI checks status on the same connection before tuning. The GUI
+    uses the latest status on its connection. Reset and fan-auto need no tuning permission.
 - The installed service's command line holds only `service` and, for a test install, the
   simulate flags.
 - In a console, `run --config <file>` and `run --startup-profile <file>` read the named files

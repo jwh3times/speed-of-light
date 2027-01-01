@@ -17,7 +17,7 @@ fn main() -> Result<()> {
         policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
         startup_profile: None,
         stability_window: Duration::from_secs(3600),
-        policy_inputs: Default::default(),
+        policy_inputs: sol_service::config::ConfigOrigin::Installed.into(),
     };
     let mut service = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default())
         .with_conflict_detector(Vec::new);

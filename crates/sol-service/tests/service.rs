@@ -30,7 +30,7 @@ fn options(dir: &Path) -> ServiceOptions {
         policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
         startup_profile: None,
         stability_window: Duration::from_secs(3600),
-        policy_inputs: Default::default(),
+        policy_inputs: ConfigOrigin::Installed.into(),
     }
 }
 
@@ -571,7 +571,20 @@ fn console_policy_records_explicit_flags_even_when_redundant() {
         };
         let settings = overrides.load(config.as_deref())?;
         let opts = ServiceOptions::from_config(dir.path().into(), settings, None);
-        Ok::<_, String>(Service::with_devices(vec![], opts, CompatMatrix::default()).write_policy())
+        let mut svc = Service::with_devices(vec![], opts, CompatMatrix::default());
+        let wire = status_policy(&mut svc);
+        assert_eq!(
+            wire.write_policy.origin,
+            if config.is_some() { sol_ipc::PolicyOrigin::Console } else { sol_ipc::PolicyOrigin::Defaults }
+        );
+        let expected = if args.contains(&"--allow-unverified") {
+            vec![sol_ipc::PolicyOverride::AllowUnverified]
+        } else {
+            vec![]
+        };
+        assert_eq!(wire.write_policy.overrides, expected);
+        assert_eq!(wire.write_policy.unverified, svc.write_policy().unverified);
+        Ok::<_, String>(svc.write_policy())
     };
     let flag = boot(&["--allow-unverified"]).unwrap();
     assert_eq!(flag.inputs.origin, ConfigOrigin::Defaults);
@@ -606,11 +619,13 @@ fn installed_policy_keeps_its_origin_and_caps_even_without_devices() {
         let opts = ServiceOptions::from_config(dir.path().into(), config, None);
         Service::with_devices(vec![], opts, CompatMatrix::default())
     };
+    assert_eq!(status_policy(&mut boot()).write_policy.origin, sol_ipc::PolicyOrigin::Defaults);
     let defaults = boot().write_policy();
     assert_eq!(defaults.inputs.origin, ConfigOrigin::Defaults);
     assert_eq!(defaults.unverified, UnverifiedRule::RequiresOptIn);
     assert_eq!(defaults.caps, Some(PolicyCaps::default()));
     std::fs::write(&path, "schema = 1\n").unwrap();
+    assert_eq!(status_policy(&mut boot()).write_policy.origin, sol_ipc::PolicyOrigin::Installed);
     let installed = boot().write_policy();
     assert_eq!(installed.inputs.origin, ConfigOrigin::Installed);
     assert!(!installed.inputs.allow_unverified_override);
@@ -738,6 +753,14 @@ fn rejected_config_details_stay_in_the_log_for_every_cause() {
         assert_eq!(policy.inputs.origin, ConfigOrigin::Rejected(cause));
         assert_eq!(policy.unverified, UnverifiedRule::Blocked);
         assert_eq!(policy.caps, None);
+        let wire = status_policy(&mut svc);
+        assert_eq!(wire.policy_caps, None);
+        assert_eq!(wire.write_policy.origin, sol_ipc::PolicyOrigin::Rejected);
+        assert_eq!(wire.write_policy.unverified, UnverifiedRule::Blocked);
+        assert!(wire.write_policy.overrides.is_empty());
+        let rejection = wire.write_policy.rejection.unwrap();
+        assert_eq!(rejection.cause, cause);
+        assert!(rejection.reason.contains(safe));
         let (_, skip, reason) = skipped(&mut svc);
         assert_eq!(skip, SkipCause::WritesBlocked);
         assert!(reason.contains(safe) && reason.contains("sol-service install --config"), "{reason}");
@@ -865,9 +888,9 @@ fn startup_state(svc: &mut Service) -> StartupProfileStatus {
 }
 
 /// The policy caps `status` reports.
-fn policy_caps(svc: &mut Service) -> PolicyCaps {
+fn status_policy(svc: &mut Service) -> sol_ipc::StatusPolicy {
     match svc.handle(Request::Status) {
-        Response::Status { policy_caps, .. } => policy_caps,
+        Response::Status { policy: Some(policy), .. } => policy,
         other => panic!("expected Status, got {other:?}"),
     }
 }
@@ -891,7 +914,7 @@ fn status_says_no_startup_profile_is_set_and_nothing_is_capped() {
     let mut svc = service(dir.path(), &gpu);
     assert_eq!(startup_state(&mut svc), StartupProfileStatus::None);
     assert_eq!(
-        policy_caps(&mut svc),
+        status_policy(&mut svc).policy_caps.unwrap(),
         PolicyCaps { max_power_percent: None, max_core_offset_mhz: None, max_memory_offset_mhz: None }
     );
 }
@@ -914,7 +937,7 @@ fn status_names_the_applied_startup_profile_and_the_caps_from_the_service_config
     assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(50)));
     assert_eq!(startup_state(&mut svc), applied("quiet", true));
     assert_eq!(
-        policy_caps(&mut svc),
+        status_policy(&mut svc).policy_caps.unwrap(),
         PolicyCaps {
             max_power_percent: Some(95.0),
             max_core_offset_mhz: None,

@@ -401,11 +401,7 @@ impl Service {
     /// (`reset`, fans to firmware) is never refused: stock is inside every cap.
     fn writes_blocked(&self) -> Option<String> {
         let config::ConfigOrigin::Rejected(cause) = self.opts.policy_inputs.origin else { return None };
-        let why = match cause {
-            RejectCause::Untrusted => "the file could not be trusted",
-            RejectCause::Unreadable => "the file could not be read",
-            RejectCause::Invalid => "the settings are invalid",
-        };
+        let why = cause.config_reason();
         Some(format!(
             "the service config was rejected, so writes are blocked: {why}. Ask an administrator to \
              fix it and run `sol-service install --config` again. `sol reset` and `sol fan auto` still work"
@@ -444,12 +440,9 @@ impl Service {
     }
 
     pub fn handle(&mut self, req: Request) -> Response {
-        let tunes = match &req {
-            Request::ApplyProfile { .. } => true,
-            Request::SetFan { setting, .. } => *setting != FanSetting::Auto,
-            _ => false,
-        };
-        if tunes && let Some(message) = self.writes_blocked() {
+        if req.tunes()
+            && let Some(message) = self.writes_blocked()
+        {
             return Response::Error { message };
         }
         match req {
@@ -477,7 +470,7 @@ impl Service {
                         .stored_startup_profile
                         .as_mut()
                         .map(|read| StartupProfile::next_status(read())),
-                    policy_caps: PolicyCaps::from(&self.opts.policy),
+                    policy: Some(self.write_policy().into()),
                 }
             }
             Request::ApplyProfile { profile, allow_unverified } => match profile.validate() {

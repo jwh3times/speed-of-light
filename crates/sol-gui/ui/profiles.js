@@ -77,11 +77,11 @@ class ProfileManager extends HTMLElement {
 
     this.empty.hidden = m.profiles.length > 0;
     // Rebuilt only when what it shows changes, so focus and an open rename survive the poll.
-    const key = JSON.stringify([m.profiles, enabled, this.renaming]);
+    const key = JSON.stringify([m.profiles, enabled, t.can_apply, this.renaming]);
     if (this.list.dataset.key !== key) {
       const focused = document.activeElement?.dataset?.action;
       const focusedFile = document.activeElement?.closest?.("li")?.dataset.file;
-      this.list.replaceChildren(...m.profiles.map((p) => this.row(p, enabled)));
+      this.list.replaceChildren(...m.profiles.map((p) => this.row(p, enabled, t.can_apply)));
       this.list.dataset.key = key;
       if (focused && focusedFile !== undefined) {
         [...this.list.children]
@@ -111,7 +111,7 @@ class ProfileManager extends HTMLElement {
     this.apps.update(m.apps, m.profiles);
   }
 
-  row(p, enabled) {
+  row(p, enabled, canApply) {
     const li = el("li", "profile");
     li.dataset.file = p.file;
     const headingId = uniqueId("profile");
@@ -146,7 +146,7 @@ class ProfileManager extends HTMLElement {
     rename.dataset.action = "rename";
     rename.disabled = !valid;
     actions.append(
-      act("Apply", "apply_profile", { file: p.file }, enabled && valid, "tuning"),
+      act("Apply", "apply_profile", { file: p.file }, canApply && valid, "tuning"),
       rename,
       act("Duplicate", "duplicate_profile", { file: p.file }, valid),
       act("Delete…", "delete_profile", { file: p.file }, true),

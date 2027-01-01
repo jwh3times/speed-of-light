@@ -328,8 +328,18 @@ starts with the startup profile and what happened to it at this start (applied, 
 waiting for a GPU, skipped because the crash guard tripped, writes are blocked or no GPU was
 found, or rejected and why), then, once the startup profile was set or cleared since, what the
 installed service's next start applies (`at the next start: ...`; the JSON always carries it as
-`next_startup_profile`, `null` in a console session), and the policy caps in force. To try the
-service without touching your GPU, install with `--simulate 1`. For a console session instead,
+`next_startup_profile`, `null` in a console session), and the effective write policy.
+
+Even with no GPUs, `sol status` shows where the settings came from, explicit console
+overrides and whether unverified writes need per-request consent. A rejected service config
+still gives a successful status query. The output explains how to recover and repair it.
+In `sol --json status`, `policy_caps: null` means the caps are unavailable. Within a caps
+object, a `null` limit means uncapped and a zero offset cap means no offset is allowed.
+See the [protocol v6 fields](docs/architecture.md#state). Upgrade the service and clients
+together. An invalid policy makes status exit with an error and prevents tuning.
+`sol watch --json` still prints only telemetry samples.
+
+To try the service without touching your GPU, install with `--simulate 1`. For a console session instead,
 use `sol-service run` from an elevated terminal while the service isn't running; it takes
 `--config` too, plus `--tick-ms`, `--stability-secs`, `--log-level` and `--allow-unverified`,
 which win over the file.
