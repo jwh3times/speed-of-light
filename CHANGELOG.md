@@ -15,6 +15,14 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.46] - 2026-12-31
+
+### Added
+
+- The capture validation report now includes seven offline frame timing comparisons
+  and a replay of reader interruptions. The trials found silent data loss and
+  disagreements in frame rate lows. Live capture remains disabled.
+
 ## [0.24.45] - 2026-12-31
 
 ### Added
