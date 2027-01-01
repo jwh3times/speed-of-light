@@ -6,8 +6,7 @@ use serde::Serialize;
 use sol_core::crashguard::Sentinel;
 use sol_core::device::{FanReading, PerfLimiter, Telemetry};
 use sol_ipc::{
-    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, PolicyCaps,
-    StartupProfileStatus,
+    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, StartupProfileStatus,
 };
 use std::fmt::Display;
 
@@ -22,7 +21,6 @@ pub(crate) struct Snapshot {
     pub backends: Vec<BackendStatus>,
     pub startup_profile: StartupProfileStatus,
     pub next_startup_profile: Option<NextStartupProfile>,
-    pub policy_caps: PolicyCaps,
 }
 
 /// Everything the window and the tray show, after one poll.

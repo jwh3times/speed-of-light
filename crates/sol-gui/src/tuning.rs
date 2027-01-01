@@ -57,9 +57,8 @@ pub(crate) enum Question {
     RenameHandEdited { file: String, name: String },
     /// Delete `file` from the profile folder, and the app rules for `rules`, which name it.
     Delete { file: String, rules: Vec<String> },
-    /// Make the profile in `file`, named `name`, the startup profile, though the service will
-    /// refuse `problems` at each start for the policy caps.
-    StartupOverCaps { file: String, name: String, problems: Vec<String> },
+    /// Confirm a startup profile the current policy would refuse in whole or in part.
+    StartupWarning { file: String, name: String, warning: String },
     /// Re-send the last apply to `device` with `allow_unverified`, once.
     ApplyAnyway { device: DeviceId, risk: String },
     /// Close the draft at `index`, named `name`, discarding its unsaved changes.
@@ -137,6 +136,8 @@ impl Tuning {
 pub struct TuningView {
     /// Whether the controls work: only while the service answers.
     pub enabled: bool,
+    /// Tuning requires a valid policy with available caps on this connection.
+    pub can_apply: bool,
     /// The device picker. It scopes the panel, and a new profile targets the selected GPU.
     pub devices: Vec<DeviceChoice>,
     pub selected: Option<String>,
@@ -263,6 +264,7 @@ pub(crate) struct Bounds {
 /// Why a control can't be changed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Unavailable {
+    Policy,
     Unreachable,
     NoGpu,
     NoCapabilities,
@@ -274,6 +276,7 @@ pub(crate) enum Unavailable {
 impl Unavailable {
     fn words(&self, what: &str) -> String {
         match self {
+            Unavailable::Policy => "Write policy caps are unavailable.".into(),
             Unavailable::Unreachable => "The service can't be reached.".into(),
             Unavailable::NoGpu => "It applies to no GPU the service manages.".into(),
             Unavailable::NoCapabilities => "The service couldn't read this GPU's limits.".into(),
@@ -412,7 +415,7 @@ impl TuningView {
     pub(crate) fn build(
         tuning: &Tuning,
         devices: Option<&[DeviceStatus]>,
-        policy: &PolicyCaps,
+        policy: Option<PolicyCaps>,
         profiles: Vec<ProfileFile>,
         manager: ManagerView,
         notice: Option<NoticeView>,
@@ -424,6 +427,7 @@ impl TuningView {
             .collect();
         TuningView {
             enabled: devices.is_some(),
+            can_apply: devices.is_some() && policy.is_some(),
             devices: choices,
             selected: tuning.selected.as_ref().map(ToString::to_string),
             profiles,
@@ -452,7 +456,7 @@ impl DraftView {
     fn build(
         draft: &Draft,
         devices: Option<&[DeviceStatus]>,
-        policy: &PolicyCaps,
+        policy: Option<PolicyCaps>,
         selected: Option<&DeviceId>,
     ) -> Self {
         let p = &draft.profile;
@@ -474,28 +478,36 @@ impl DraftView {
             power: power_control(draft, matched_ref, several, policy),
             core_offset: offset_control(
                 p.clocks.core_offset_mhz,
-                offset_range(matched_ref, ClockDomain::Core, policy),
+                policy
+                    .ok_or(missing_policy(matched_ref))
+                    .and_then(|p| offset_range(matched_ref, ClockDomain::Core, &p)),
                 several,
                 "core offset",
-                policy.max_core_offset_mhz,
+                policy.and_then(|p| p.max_core_offset_mhz),
             ),
             memory_offset: offset_control(
                 p.clocks.memory_offset_mhz,
-                offset_range(matched_ref, ClockDomain::Memory, policy),
+                policy
+                    .ok_or(missing_policy(matched_ref))
+                    .and_then(|p| offset_range(matched_ref, ClockDomain::Memory, &p)),
                 several,
                 "memory offset",
-                policy.max_memory_offset_mhz,
+                policy.and_then(|p| p.max_memory_offset_mhz),
             ),
             fan: FanControl::build(draft, matched_ref, selected),
         }
     }
 }
 
+fn missing_policy(matched: Option<&[&DeviceStatus]>) -> Unavailable {
+    if matched.is_some() { Unavailable::Policy } else { Unavailable::Unreachable }
+}
+
 fn power_control(
     draft: &Draft,
     matched: Option<&[&DeviceStatus]>,
     several: bool,
-    policy: &PolicyCaps,
+    policy: Option<PolicyCaps>,
 ) -> PowerControl {
     let unit = draft.unit();
     let stock = stock(matched.unwrap_or_default(), unit);
@@ -503,8 +515,9 @@ fn power_control(
         Some(PowerSetting::Percent(v) | PowerSetting::Watts(v)) => Some(v),
         None => None,
     };
-    let range = power_range(matched, unit, policy);
-    let cap = policy.max_power_percent.map_or_else(String::new, |c| format!("{c} % of stock"));
+    let range = policy.ok_or(missing_policy(matched)).and_then(|p| power_range(matched, unit, &p));
+    let cap =
+        policy.and_then(|p| p.max_power_percent).map_or_else(String::new, |c| format!("{c} % of stock"));
     let (available, min, max, bounds) = match &range {
         Ok(b) => (
             true,
@@ -630,12 +643,9 @@ impl QuestionView {
                 ),
                 choices: vec![choice(Answer::Confirm, "Delete it"), choice(Answer::Cancel, "Cancel")],
             },
-            Question::StartupOverCaps { name, problems, .. } => QuestionView {
+            Question::StartupWarning { name, warning, .. } => QuestionView {
                 title: format!("Use {name} at startup anyway?"),
-                text: format!(
-                    "\"{name}\" sets values past the policy caps in your service config. At each start, the service will refuse {}, and apply the rest. Use it at startup anyway?",
-                    list(problems)
-                ),
+                text: format!("{warning} Use it at startup anyway?"),
                 choices: vec![
                     choice(Answer::Confirm, "Use it at startup anyway"),
                     choice(Answer::Cancel, "Cancel"),

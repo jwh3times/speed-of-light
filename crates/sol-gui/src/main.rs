@@ -436,6 +436,7 @@ mod app {
     fn unreachable_tuning() -> TuningView {
         TuningView {
             enabled: false,
+            can_apply: false,
             devices: Vec::new(),
             selected: None,
             profiles: Vec::new(),

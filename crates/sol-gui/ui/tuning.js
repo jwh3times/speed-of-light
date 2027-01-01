@@ -207,7 +207,7 @@ class TuningPanel extends HTMLElement {
     this.core.update(d.core_offset, enabled);
     this.memory.update(d.memory_offset, enabled);
     this.fans.update(d.fan, enabled);
-    this.apply.disabled = !enabled;
+    this.apply.disabled = !t.can_apply;
     this.save.disabled = false;
   }
 

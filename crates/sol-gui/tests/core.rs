@@ -402,7 +402,15 @@ fn service_reporting(devices: Vec<DeviceStatus>) -> Handler {
             backends: Vec::new(),
             startup_profile: StartupProfileStatus::None,
             next_startup_profile: None,
-            policy_caps: PolicyCaps::default(),
+            policy: Some(sol_ipc::StatusPolicy {
+                policy_caps: Some(PolicyCaps::default()),
+                write_policy: Box::new(sol_ipc::WritePolicy {
+                    origin: sol_ipc::PolicyOrigin::Defaults,
+                    overrides: vec![],
+                    unverified: sol_ipc::UnverifiedRule::RequiresOptIn,
+                    rejection: None,
+                }),
+            }),
         },
         other => Response::Error { message: format!("not this test's request: {other:?}") },
     })
@@ -418,6 +426,92 @@ fn device_status(telemetry: Option<Telemetry>, telemetry_error: Option<&str>) ->
         active_profile: None,
         notices: Vec::new(),
     }
+}
+
+#[tokio::test]
+async fn reconnect_requires_a_fresh_policy_before_tuning() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    running.run(1);
+    let service = running.handler();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let sent = writes.clone();
+    let link = Duplex::to(Arc::new(move |req| {
+        if matches!(req, Request::ApplyProfile { .. }) {
+            sent.fetch_add(1, Ordering::SeqCst);
+        }
+        service(req)
+    }));
+    let mut gui = GuiCore::new(link.clone(), no_profiles(), no_platform());
+    gui.poll().await;
+    gui.new_draft("quiet").unwrap();
+    gui.set_power(Some(90.0)).unwrap();
+
+    link.take_down(Unreachable::Stopped);
+    tokio::task::yield_now().await;
+    link.bring_up();
+    gui.apply().await.unwrap();
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    assert!(!gui.tuning().can_apply);
+
+    gui.poll().await;
+    assert!(gui.tuning().can_apply);
+    gui.apply().await.unwrap();
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn bad_policy_keeps_readings_and_blocks_tuning_even_after_a_healthy_poll() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    running.run(1);
+    let service = running.handler();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let sent = writes.clone();
+    let polls = AtomicUsize::new(0);
+    let link = Duplex::to(Arc::new(move |req| {
+        if matches!(req, Request::ApplyProfile { .. }) {
+            sent.fetch_add(1, Ordering::SeqCst);
+        }
+        let mut reply = service(req);
+        if let Response::Status { policy, .. } = &mut reply {
+            match polls.fetch_add(1, Ordering::SeqCst) {
+                0 => {}
+                1 => *policy = None,
+                _ => {
+                    let p = policy.as_mut().unwrap();
+                    p.policy_caps = None;
+                    p.write_policy.origin = sol_ipc::PolicyOrigin::Rejected;
+                    p.write_policy.unverified = sol_ipc::UnverifiedRule::Blocked;
+                    p.write_policy.rejection = Some(sol_ipc::ConfigRejection {
+                        cause: RejectCause::Unreadable,
+                        reason: "the file could not be read".into(),
+                    });
+                }
+            }
+        }
+        reply
+    }));
+    let mut gui = GuiCore::new(link, dir.path().join("profiles"), no_platform());
+    gui.poll().await;
+    assert!(gui.tuning().can_apply);
+    gui.new_draft("quiet").unwrap();
+    gui.set_power(Some(90.0)).unwrap();
+    gui.save().unwrap();
+    for expected in ["invalid write policy", "could not be read"] {
+        let view = gui.poll().await;
+        assert!(matches!(view.service, ServiceView::Connected { .. }));
+        assert!(view.status_line.contains(expected), "{}", view.status_line);
+        assert!(!view.devices[0].readings.is_empty());
+        assert!(gui.tuning().enabled, "the picker and reset stay available");
+        assert!(!gui.tuning().can_apply);
+        assert!(!gui.tuning().draft.unwrap().power.available);
+        assert!(gui.apply().await.is_err());
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+    }
+    gui.use_at_startup("quiet.toml").unwrap();
+    assert!(gui.tuning().question.unwrap().text.contains("cannot apply"));
+    assert!(gui.take_elevation().is_none());
 }
 
 #[tokio::test]

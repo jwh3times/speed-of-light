@@ -118,7 +118,7 @@ function renderTuning(t) {
   panel.update(t);
   manager.update(t);
   notice.update(t.notice);
-  result.update(t.result, t.enabled);
+  result.update(t.result, t.can_apply);
   question.update(t.question);
   const number = t.result?.number ?? null;
   if (number !== lastResult) {

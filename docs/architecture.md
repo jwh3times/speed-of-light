@@ -46,15 +46,15 @@ entry for that tag before writing a separate HTML file. Release replaces the run
   - It serves the pipe from the moment it starts. Until a GPU is ready (the driver can still
     be loading at boot), it re-opens the backends with backoff, and `status` says what it is
     waiting for.
-  - `status` also says what the service did with its startup profile at this start, and which
-    policy caps are in force (each `null` when uncapped). The startup profile is `none` (not
+  - `status` also says what the service did with its startup profile at this start and reports
+    the [write policy](#state). The startup profile is `none` (not
     set), `pending` (waiting for a GPU), `applied` (with `all_applied` false when it reached no
     GPU or any item was refused or failed), `skipped` (with a `cause`: `crash_guard`,
     `writes_blocked` or `no_gpu`) or `rejected` (with a `cause`: `untrusted`, `unreadable` or
     `invalid`), each with a `reason` in words where there is one. It describes this start:
     clearing the crash guard doesn't apply a skipped profile until the service starts again.
-    Clients learn both from the service, never from its files (protocol 3,
-    [ADR 0004](adr/0004-the-gui-is-tauri.md)).
+    Clients learn both from the service, never from its files
+    ([ADR 0004](adr/0004-the-gui-is-tauri.md)).
   - `status` also carries `next_startup_profile`: what the installed service applies at its
     next start, read from its stored copy for each `status`, so a startup profile
     `set-startup-profile` sets or clears while the service runs shows at once. It is `none`,
@@ -125,8 +125,9 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     off the core's lock so the poll goes on while the prompt is open, one at a time:
     - *Use at startup* runs the installed, administrator-only copy
       (`%ProgramFiles%\SpeedOfLight\sol-service.exe`) with `set-startup-profile <full path>`,
-      after a warning when `sol-core`'s planner finds the policy caps from `Status` would refuse
-      part of the profile on its GPUs;
+      after a warning if the policy caps would block part of the profile or a rejected
+      service config would block the whole profile. Missing or malformed policy prevents
+      starting this action.
     - *Clear startup profile* runs the same copy with `set-startup-profile --clear`;
     - *Install the service*, offered only while the service isn't installed, runs `install` of
       the `sol-service.exe` beside the GUI (`--install-simulate N`, a development flag, adds
@@ -180,7 +181,9 @@ entry for that tag before writing a separate HTML file. Release replaces the run
 
 ## Data flow for an apply
 
-1. Client sends `ApplyProfile { profile, allow_unverified }`.
+1. The CLI and GUI check the [write policy](#state) on the current connection before
+   sending `ApplyProfile { profile, allow_unverified }`. The service independently refuses
+   the request if it rejected its config.
 2. `tuner::plan` resolves the profile against the device's `Capabilities` and the user's
    `SafetyPolicy` (the service config's policy caps). Out-of-range items are `Rejected`. It's
    pure, so nothing is written.
@@ -406,7 +409,26 @@ kept) and, when they are installed, `config.toml` (the service config) and
 - `Service::write_policy` reports the startup settings even before device discovery. It
   distinguishes defaults, an installed copy, a console file and a rejected copy. It records
   an explicit `--allow-unverified` independently of the file's value. Rejection makes caps
-  unavailable in this snapshot. Protocol v5 still sends its existing caps object (ADR 0012).
+  unavailable in this snapshot.
+- Protocol 6 requires two sibling fields in every status, even with no GPUs
+  ([ADR 0012](adr/0012-distinguish-unavailable-policy-caps.md)).
+  - `policy_caps` contains `max_power_percent` (percent of stock), `max_core_offset_mhz`
+    and `max_memory_offset_mhz` (absolute limits in MHz). Every key is required.
+    A null limit is uncapped. Power caps must be finite and positive. Offset caps
+    must be nonnegative integers. Zero MHz allows only the stock offset.
+  - `write_policy.origin` is `defaults`, `installed`, `console` or `rejected`.
+    `overrides` is an explicit array, empty or containing `allow_unverified` once.
+    A healthy `unverified` rule is `allowed_by_default` or `requires_opt_in`.
+    Only `defaults` and `console` can carry the override, which always means
+    `allowed_by_default`. With `defaults`, all limits are null and the rule is
+    `requires_opt_in` unless overridden. A healthy policy omits `rejection`.
+  - Only a rejected config sends `policy_caps: null`, `unverified: "blocked"` and
+    a `write_policy.rejection` object. Its `cause` and fixed `reason` must match
+    (`untrusted` / “the file could not be trusted”, `unreadable` / “the file could
+    not be read”, `invalid` / “the settings are invalid”). Overrides are empty.
+  - Invalid policy disables tuning while independently decoded monitoring remains
+    usable. The CLI checks status on the same connection before tuning. The GUI
+    uses the latest status on its connection. Reset and fan-auto need no tuning permission.
 - The installed service's command line holds only `service` and, for a test install, the
   simulate flags.
 - In a console, `run --config <file>` and `run --startup-profile <file>` read the named files

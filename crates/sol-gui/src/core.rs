@@ -20,7 +20,9 @@ use sol_core::device::{ClockDomain, DeviceId};
 use sol_core::profile::{DeviceMatch, PowerSetting, Profile, SCHEMA_VERSION};
 use sol_core::tuner::ApplyReport;
 use sol_ipc::framing::Client;
-use sol_ipc::{DeviceStatus, PROTOCOL_VERSION, PolicyCaps, Request, Response, StartupProfileStatus};
+use sol_ipc::{
+    DeviceStatus, PROTOCOL_VERSION, PolicyCaps, Request, Response, StartupProfileStatus, StatusPolicy,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
@@ -82,6 +84,26 @@ impl<C: Connector + std::fmt::Debug> std::fmt::Debug for GuiCore<C> {
 struct Connection<S> {
     client: Client<S>,
     service_version: String,
+    // A new connection must supply its own policy before it receives tuning requests.
+    policy: Option<StatusPolicy>,
+}
+
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Connection<S> {
+    async fn call(&mut self, request: &Request) -> std::io::Result<Response> {
+        if request.tunes()
+            && let Err(reason) = StatusPolicy::tuning_caps(self.policy.as_ref())
+        {
+            return Ok(Response::Error { message: reason.into() });
+        }
+        let response = self.client.call(request).await?;
+        if matches!(request, Request::Status) {
+            self.policy = match &response {
+                Response::Status { policy, .. } => policy.clone(),
+                _ => None,
+            };
+        }
+        Ok(response)
+    }
 }
 
 impl<C: Connector> GuiCore<C> {
@@ -114,15 +136,9 @@ impl<C: Connector> GuiCore<C> {
     pub async fn poll(&mut self) -> View {
         let (mut view, why) = match self.request(&Request::Status).await {
             Ok(Response::Status {
-                devices,
-                guard,
-                backends,
-                startup_profile,
-                next_startup_profile,
-                policy_caps,
+                devices, guard, backends, startup_profile, next_startup_profile, ..
             }) => {
-                let snapshot =
-                    Snapshot { devices, guard, backends, startup_profile, next_startup_profile, policy_caps };
+                let snapshot = Snapshot { devices, guard, backends, startup_profile, next_startup_profile };
                 // A request that succeeded left its connection open.
                 let view = match &self.connection {
                     Some(c) => (View::connected(&c.service_version, &snapshot), None),
@@ -169,6 +185,11 @@ impl<C: Connector> GuiCore<C> {
             }
             view.tooltip = crate::view::with_second_line(&view.tooltip, line);
         }
+        if view.controls_enabled
+            && let Err(reason) = self.policy()
+        {
+            view.status_line += &format!(" Tuning blocked: {reason}.");
+        }
         view
     }
 
@@ -196,7 +217,14 @@ impl<C: Connector> GuiCore<C> {
         let startup = self.snapshot.as_ref().map(|s| (&s.startup_profile, s.next_startup_profile.as_ref()));
         let mut manager = ManagerView::build(files.clone(), startup, &self.autostart);
         manager.apps = self.apps_view(&files);
-        TuningView::build(&self.tuning, self.devices(), &self.policy(), files, manager, self.notice.clone())
+        TuningView::build(
+            &self.tuning,
+            self.devices(),
+            self.policy().ok(),
+            files,
+            manager,
+            self.notice.clone(),
+        )
     }
 
     /// Unsaved drafts' names. Quitting with any asks first.
@@ -300,7 +328,7 @@ impl<C: Connector> GuiCore<C> {
         let power = match value {
             None => None,
             Some(v) => {
-                let b = power_range(self.matched().as_deref(), unit, &self.policy())
+                let b = power_range(self.matched().as_deref(), unit, &self.policy()?)
                     .map_err(|_| "The power limit can't be changed here.".to_string())?;
                 let v = v.clamp(b.min as f32, b.max as f32);
                 Some(match unit {
@@ -346,7 +374,7 @@ impl<C: Connector> GuiCore<C> {
         let offset = match mhz {
             None => None,
             Some(v) => {
-                let b = offset_range(self.matched().as_deref(), domain, &self.policy())
+                let b = offset_range(self.matched().as_deref(), domain, &self.policy()?)
                     .map_err(|_| format!("The {domain} offset can't be changed here."))?;
                 Some(v.clamp(b.min, b.max))
             }
@@ -458,6 +486,7 @@ impl<C: Connector> GuiCore<C> {
     /// already asking is never replaced: the tray can apply while one waits.
     async fn ask_or_apply(&mut self, profile: Profile) -> Result<(), String> {
         let devices = matching(&profile, self.devices().ok_or_else(|| self.unreachable())?);
+        self.policy()?;
         if devices.len() > 1 {
             if self.tuning.question.is_some() {
                 return Err("Answer the question the window is asking first.".into());
@@ -614,13 +643,24 @@ impl<C: Connector> GuiCore<C> {
         }
         let devices =
             self.devices().ok_or("The service can't be reached, so its policy caps aren't known.")?;
-        let problems = over_caps(&profile, &matching(&profile, devices), &self.policy());
-        if !problems.is_empty() {
-            self.tuning.question =
-                Some(Question::StartupOverCaps { file: file.into(), name: profile.name, problems });
-            return Ok(());
-        }
-        self.queue_startup(file, profile.name)
+        let policy = self.connection.as_ref().and_then(|c| c.policy.as_ref()).ok_or(StatusPolicy::INVALID)?;
+        let warning = match policy.policy_caps {
+            Some(caps) => {
+                let problems = over_caps(&profile, &matching(&profile, devices), &caps);
+                if problems.is_empty() {
+                    return self.queue_startup(file, profile.name);
+                }
+                format!(
+                    "\"{}\" sets values past the policy caps in your service config. At each start, the service will refuse {}, and apply the rest.",
+                    profile.name,
+                    list(&problems)
+                )
+            }
+            None => "The service cannot apply a startup profile while its config is rejected.".into(),
+        };
+        self.tuning.question =
+            Some(Question::StartupWarning { file: file.into(), name: profile.name, warning });
+        Ok(())
     }
 
     fn queue_startup(&mut self, file: &str, name: String) -> Result<(), String> {
@@ -1122,7 +1162,7 @@ impl<C: Connector> GuiCore<C> {
                 self.copy_as(&file, &name)?;
             }
             (Question::Delete { file, .. }, Answer::Confirm) => self.delete_now(&file)?,
-            (Question::StartupOverCaps { file, name, .. }, Answer::Confirm) => {
+            (Question::StartupWarning { file, name, .. }, Answer::Confirm) => {
                 self.no_elevation_open()?;
                 self.queue_startup(&file, name)?;
             }
@@ -1243,8 +1283,8 @@ impl<C: Connector> GuiCore<C> {
         Some(matching(&draft.profile, self.devices()?))
     }
 
-    fn policy(&self) -> PolicyCaps {
-        self.snapshot.as_ref().map(|s| s.policy_caps).unwrap_or_default()
+    fn policy(&self) -> Result<PolicyCaps, &'static str> {
+        StatusPolicy::tuning_caps(self.connection.as_ref().and_then(|c| c.policy.as_ref()))
     }
 
     fn unreachable(&self) -> String {
@@ -1264,15 +1304,14 @@ impl<C: Connector> GuiCore<C> {
     /// stopped or restarted since the last request is reported as it is now.
     async fn request(&mut self, request: &Request) -> Result<Response, Unreachable> {
         if let Some(c) = &mut self.connection {
-            match c.client.call(request).await {
+            match c.call(request).await {
                 Ok(response) => return Ok(response),
                 Err(_) => self.connection = None,
             }
         }
         let mut c = self.connect().await?;
         self.connections += 1;
-        let response =
-            c.client.call(request).await.map_err(|e| Unreachable::Other { detail: e.to_string() })?;
+        let response = c.call(request).await.map_err(|e| Unreachable::Other { detail: e.to_string() })?;
         self.connection = Some(c);
         Ok(response)
     }
@@ -1283,7 +1322,7 @@ impl<C: Connector> GuiCore<C> {
         let mut client = Client::new(self.connector.connect().await?);
         match client.call(&Request::Hello { protocol: PROTOCOL_VERSION }).await {
             Ok(Response::Hello { protocol, service_version }) if protocol == PROTOCOL_VERSION => {
-                Ok(Connection { client, service_version })
+                Ok(Connection { client, service_version, policy: None })
             }
             Ok(Response::Hello { protocol, .. }) => {
                 Err(Unreachable::ProtocolMismatch { service_said: format!("it speaks protocol {protocol}") })

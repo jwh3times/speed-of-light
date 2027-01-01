@@ -41,6 +41,35 @@ pub fn next_startup_profile_line(
     Some(format!("at the next start: {what}"))
 }
 
+pub fn policy_summary(policy: &sol_ipc::StatusPolicy) -> String {
+    use sol_ipc::{PolicyOrigin, UnverifiedRule};
+    let p = &policy.write_policy;
+    let origin = match p.origin {
+        PolicyOrigin::Defaults => "defaults",
+        PolicyOrigin::Installed => "installed",
+        PolicyOrigin::Console => "console",
+        PolicyOrigin::Rejected => "rejected",
+    };
+    let overrides = if p.overrides.is_empty() { "none" } else { "allow_unverified" };
+    let rule = match p.unverified {
+        UnverifiedRule::RequiresOptIn => "requires opt-in",
+        UnverifiedRule::AllowedByDefault => "allowed by default",
+        UnverifiedRule::Blocked => "blocked",
+    };
+    let mut summary = format!("write policy: {origin}, overrides: {overrides}, unverified: {rule}\n");
+    if let Some(caps) = policy.policy_caps {
+        summary += &policy_caps_line(&caps);
+    } else if let Some(r) = &p.rejection {
+        summary += &format!(
+            "policy caps: unavailable\nTuning blocked because {}. \
+            Use `sol reset` or `sol fan auto` for recovery. Ask an administrator to correct \
+            the service config and reinstall with `sol-service install --config <file>`.",
+            r.reason
+        );
+    }
+    summary
+}
+
 /// The policy caps in force, each or "uncapped", or "none" when nothing is capped.
 pub fn policy_caps_line(c: &PolicyCaps) -> String {
     if *c == PolicyCaps::default() {

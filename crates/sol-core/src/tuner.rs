@@ -38,6 +38,18 @@ pub struct SafetyPolicy {
     pub max_memory_offset_mhz: Option<i32>,
 }
 
+impl SafetyPolicy {
+    /// A configured power cap is a positive percentage of the card's default.
+    pub fn valid_power_cap(percent: f32) -> bool {
+        percent.is_finite() && percent > 0.0
+    }
+
+    /// An absolute offset cap of zero permits only the stock clock.
+    pub fn valid_offset_cap(mhz: i32) -> bool {
+        mhz >= 0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {

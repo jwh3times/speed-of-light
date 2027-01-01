@@ -105,7 +105,7 @@ impl ServiceConfig {
             ));
         }
         if let Some(p) = file.max_power_percent
-            && !(p.is_finite() && p > 0.0)
+            && !SafetyPolicy::valid_power_cap(p)
         {
             issues.push(format!("max_power_percent = {p} must be above 0"));
         }
@@ -114,7 +114,7 @@ impl ServiceConfig {
             ("max_memory_offset_mhz", file.max_memory_offset_mhz),
         ] {
             if let Some(mhz) = cap
-                && mhz < 0
+                && !SafetyPolicy::valid_offset_cap(mhz)
             {
                 issues.push(format!("{key} = {mhz} must be 0 or more (it caps the offset either way)"));
             }
@@ -202,12 +202,7 @@ impl From<ConfigOrigin> for PolicyInputs {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnverifiedRule {
-    RequiresOptIn,
-    AllowedByDefault,
-    Blocked,
-}
+pub use sol_ipc::UnverifiedRule;
 
 /// The running service's policy, independent of device discovery and per-request consent.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -216,6 +211,35 @@ pub struct EffectiveWritePolicy {
     pub unverified: UnverifiedRule,
     /// Unavailable on rejection. An available policy can have individual uncapped settings.
     pub caps: Option<PolicyCaps>,
+}
+
+impl From<EffectiveWritePolicy> for sol_ipc::StatusPolicy {
+    fn from(policy: EffectiveWritePolicy) -> Self {
+        use sol_ipc::{ConfigRejection, PolicyOrigin, PolicyOverride, WritePolicy};
+        let (origin, rejection) = match policy.inputs.origin {
+            ConfigOrigin::Defaults => (PolicyOrigin::Defaults, None),
+            ConfigOrigin::Console => (PolicyOrigin::Console, None),
+            ConfigOrigin::Installed => (PolicyOrigin::Installed, None),
+            ConfigOrigin::Rejected(cause) => (
+                PolicyOrigin::Rejected,
+                Some(ConfigRejection { cause, reason: cause.config_reason().into() }),
+            ),
+        };
+        let overrides = if policy.inputs.allow_unverified_override {
+            vec![PolicyOverride::AllowUnverified]
+        } else {
+            vec![]
+        };
+        Self {
+            policy_caps: policy.caps,
+            write_policy: Box::new(WritePolicy {
+                origin,
+                overrides,
+                unverified: policy.unverified,
+                rejection,
+            }),
+        }
+    }
 }
 
 /// The installed service's config as the service read it at startup.
