@@ -30,8 +30,10 @@ and in the scheduled review. These facts apply to this repository only.
   to come, but no crate uses them yet, so their bumps only move `Cargo.toml`.
 - **Toolchain:** `rust-toolchain.toml` pins Rust 1.88, the same as `rust-version` in Cargo.toml (the
   MSRV). Dependabot does not bump it.
-- **Node 26** (`.nvmrc`) runs the repository scripts, which have no dependencies and no
-  `package.json`.
+- **Node 26** (`.nvmrc`) runs the JavaScript checks and utilities without a `package.json`
+  or npm dependencies. The manual [PowerShell recorder benchmark](../testing.md#recorder-measurements-manual-outside-ci)
+  and [PresentMon SDK probe and desktop benchmark](../testing.md#presentmon-capture-validation)
+  have separate prerequisites.
 - **The GUI's vendored frontend libraries** (`crates/sol-gui/ui/vendor/`, uPlot 1.6.32): outside
   Dependabot. A new version is re-vendored by hand from the `source` its `manifest.json` records,
   with the new SHA-256s there, and `node scripts/check-vendored.mjs` checks the bytes and licences.
@@ -39,7 +41,7 @@ and in the scheduled review. These facts apply to this repository only.
 `.github/workflows/ci.yml` runs three jobs, all required on `main`: `rust` (on `windows-latest`:
 `rustup toolchain install`, then `cargo fmt --all --check`, `cargo clippy --workspace
 --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`), `changelog`
-(`node scripts/check-changelog.mjs`) and `agents` (the repository scripts on Node 26).
+(`node scripts/check-changelog.mjs`) and `agents` (the other Node checks and tests).
 `release.yml` runs on a push to `main`: `tag` stamps the changelog and tags the merge, and
 `package` builds the release zip on Windows. The optional `site` job stamps the newest
 packaged release into the download page and publishes it to workers.dev. Its deploy step

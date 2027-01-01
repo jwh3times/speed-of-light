@@ -32,8 +32,11 @@ An unelevated service needs a custom `--pipe`: on the default pipe, clients refu
 no administrator owns (ADR 0006). In Git Bash, backslashes in `\\.\pipe\...` get mangled, so
 pass `--pipe` from PowerShell.
 
-The repository scripts need only Node 26 (`.nvmrc`), with nothing to install. CI's `agents` and
-`changelog` jobs run them:
+The checks and utilities below use Node 26 (`.nvmrc`) with no npm packages to install.
+CI runs the checks in its `agents` and `changelog` jobs. For manual measurements, see
+[Recorder measurements](docs/testing.md#recorder-measurements-manual-outside-ci)
+for the PowerShell benchmark and [PresentMon capture validation](docs/testing.md#presentmon-capture-validation)
+for the SDK probe and desktop benchmark.
 
 ```bash
 node scripts/sync-agents.mjs --check     # agent config is in sync
