@@ -741,7 +741,7 @@ async fn a_profile_for_several_gpus_asks_before_it_applies() {
     assert_eq!(q.title, "Apply to 2 GPUs?");
     assert_eq!(
         q.text,
-        "This profile applies to Simulated GPU (sim:0) and Simulated GPU (sim:1). Apply it to all of them?"
+        "\"every\" applies to Simulated GPU (sim:0) and Simulated GPU (sim:1). Apply it to all of them?"
     );
     assert_eq!(power_limit(s.gpu(0)), Some(Milliwatts(320_000)), "nothing before the answer");
 

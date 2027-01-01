@@ -308,7 +308,7 @@ impl<C: Connector> GuiCore<C> {
         let draft = self.current()?;
         if draft.unsaved() {
             let name = draft.profile.name.clone();
-            self.tuning.question = Some(Question::Close { index, name });
+            self.tuning.ask(Question::Close { index, name });
             return Ok(());
         }
         self.remove_draft(index);
@@ -446,7 +446,7 @@ impl<C: Connector> GuiCore<C> {
             }
         };
         if self.profiles.hand_edited(&file) {
-            self.tuning.question = Some(Question::OverwriteHandEdited { file });
+            self.tuning.ask(Question::OverwriteHandEdited { file });
             return Ok(());
         }
         self.write(&file)
@@ -491,7 +491,7 @@ impl<C: Connector> GuiCore<C> {
         }
         if devices.len() > 1 {
             let devices = devices.iter().map(|d| label(&d.info)).collect();
-            self.tuning.question = Some(Question::ApplyToSeveral { devices, profile });
+            self.tuning.ask(Question::ApplyToSeveral { devices, profile });
             return Ok(());
         }
         self.send_apply(profile).await
@@ -528,7 +528,7 @@ impl<C: Connector> GuiCore<C> {
             return Err(format!("A profile named \"{name}\" already exists: choose another name."));
         }
         if !loaded.canonical {
-            self.tuning.question = Some(Question::RenameHandEdited { file: file.into(), name: name.into() });
+            self.tuning.ask(Question::RenameHandEdited { file: file.into(), name: name.into() });
             return Ok(());
         }
         self.rename_now(file, name)
@@ -607,7 +607,7 @@ impl<C: Connector> GuiCore<C> {
             return Err(format!("{file} isn't in the profile folder any more."));
         }
         let rules = self.rules_for_file(file);
-        self.tuning.question = Some(Question::Delete { file: file.into(), rules });
+        self.tuning.ask(Question::Delete { file: file.into(), rules });
         Ok(())
     }
 
@@ -657,8 +657,7 @@ impl<C: Connector> GuiCore<C> {
             }
             None => "The service cannot apply a startup profile while its config is rejected.".into(),
         };
-        self.tuning.question =
-            Some(Question::StartupWarning { file: file.into(), name: profile.name, warning });
+        self.tuning.ask(Question::StartupWarning { file: file.into(), name: profile.name, warning });
         Ok(())
     }
 
@@ -1106,19 +1105,31 @@ impl<C: Connector> GuiCore<C> {
             outcome.label,
             list(&items),
         );
-        self.tuning.question = Some(Question::ApplyAnyway { device: id, risk });
+        self.tuning.ask(Question::ApplyAnyway { device: id, risk });
         Ok(())
     }
 
     /// Hand only the selected GPU's fans back to firmware, independent of any draft.
-    pub async fn return_fans(&mut self) -> Result<(), String> {
-        let id = self.tuning.selected.clone().ok_or("Select a GPU first.")?;
+    pub async fn return_fans(&mut self, displayed: &str) -> Result<(), String> {
+        let id = self.displayed_gpu(displayed)?;
         let request =
             Request::SetFan { device: Some(id), setting: FanSetting::Auto, allow_unverified: false };
-        let response = self.write_once(&request).await?;
-        self.stepped_aside_for(&response, "you returned the fans to firmware by hand");
-        self.tuning.show(self.result(What::FansAuto, response));
-        Ok(())
+        self.manual_write(request, What::FansAuto, "you returned the fans to firmware by hand").await
+    }
+
+    /// A status poll may have changed the selection since the window was drawn.
+    fn displayed_gpu(&self, displayed: &str) -> Result<DeviceId, String> {
+        self.tuning
+            .selected
+            .as_ref()
+            .filter(|id| id.0 == displayed && self.device(displayed).is_some())
+            .cloned()
+            .ok_or_else(|| "The GPU selection changed. Check the selected GPU and try again.".into())
+    }
+
+    pub async fn reset_displayed(&mut self, displayed: &str) -> Result<(), String> {
+        let id = self.displayed_gpu(displayed)?;
+        self.reset(Some(id)).await
     }
 
     /// Return to stock (TUN-3) for the GPU the picker selects: the default power limit, no
@@ -1134,11 +1145,7 @@ impl<C: Connector> GuiCore<C> {
     }
 
     async fn reset(&mut self, device: Option<DeviceId>) -> Result<(), String> {
-        let response = self.write_once(&Request::Reset { device }).await?;
-        self.stepped_aside_for(&response, "you returned to stock by hand");
-        let result = self.result(What::Reset, response);
-        self.tuning.show(result);
-        Ok(())
+        self.manual_write(Request::Reset { device }, What::Reset, "you returned to stock by hand").await
     }
 
     /// Whether the last apply or return to stock took effect in full, when there was one. The tray
@@ -1159,8 +1166,16 @@ impl<C: Connector> GuiCore<C> {
         if unsaved.is_empty() {
             return true;
         }
-        self.tuning.question = Some(Question::Quit { unsaved });
+        self.tuning.ask(Question::Quit { unsaved });
         false
+    }
+
+    /// The window can still be displaying a question that a reconnect invalidated.
+    pub async fn answer_shown(&mut self, number: u64, answer: Answer) -> Result<AfterAnswer, String> {
+        if self.tuning.questions_asked != number {
+            return Err("The question changed. Review the current question before answering.".into());
+        }
+        self.answer(answer).await
     }
 
     /// Answer the question the panel shows.
@@ -1203,9 +1218,13 @@ impl<C: Connector> GuiCore<C> {
 
     async fn send_apply(&mut self, profile: Profile) -> Result<(), String> {
         let request = Request::ApplyProfile { profile: profile.clone(), allow_unverified: false };
+        self.manual_write(request, What::Apply(profile), "you applied a profile by hand").await
+    }
+
+    async fn manual_write(&mut self, request: Request, what: What, how: &str) -> Result<(), String> {
         let response = self.write_once(&request).await?;
-        self.stepped_aside_for(&response, "you applied a profile by hand");
-        let result = self.result(What::Apply(profile), response);
+        self.stepped_aside_for(&response, how);
+        let result = self.result(what, response);
         self.tuning.show(result);
         Ok(())
     }

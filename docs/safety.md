@@ -9,7 +9,8 @@ Change an invariant only alongside its test.
 | Invariant | Where | Guarded by |
 | --- | --- | --- |
 | Fan recovery targets only the selected GPU and preserves power and clocks, even with rejected config | `GuiCore::return_fans` | `recovery::rejected_config_allows_selected_fans_and_separate_stock_recovery` |
-| A lost write reply triggers a status refresh without resending the write | `GuiCore::write_once` | `recovery::a_lost_write_reply_refreshes_status_without_repeating_the_write` |
+| A lost reply to a manual write triggers a status refresh without resending the write | `GuiCore::write_once` | `recovery::a_lost_write_reply_refreshes_status_without_repeating_the_write` |
+| A delayed window action cannot answer a replacement question or recover a different GPU | `GuiCore::answer_shown`, `GuiCore::displayed_gpu` | `recovery::a_delayed_confirmation_cannot_authorize_a_new_tray_question`, `recovery::recovery_rejects_a_click_for_a_gpu_that_disappeared` |
 | A write confirmation cannot outlive its connection or policy, or authorize a different profile from the tray | `GuiCore::read_status`, `GuiCore::ask_or_apply` | `recovery::a_restart_or_disconnect_drops_multi_gpu_consent_but_keeps_local_questions`, `recovery::changed_policy_cancels_opt_in_and_invalid_policy_blocks_all_apply_paths`, `tuning::tray_apply_cannot_replace_the_profile_awaiting_one_time_consent` |
 | Out-of-range values are rejected before anything is written (driver range and user policy) | `tuner::plan` | `tuner::tests::out_of_range_values_are_rejected_before_writing`, `policy_caps_apply_inside_the_driver_range` |
 | Writes on an unverified driver/arch are blocked unless the user opts in | `tuner::compat_gate` | `tuner::tests::unverified_drivers_are_blocked_by_default`, `service::unverified_writes_are_blocked_unless_the_request_opts_in` |

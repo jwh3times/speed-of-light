@@ -93,12 +93,18 @@ pub(crate) struct Tuning {
     pub drafts: Vec<Draft>,
     pub current: Option<usize>,
     pub question: Option<Question>,
+    pub questions_asked: u64,
     pub result: Option<ApplyResult>,
     /// How many results have been shown: the last one's number.
     pub results_shown: u64,
 }
 
 impl Tuning {
+    pub fn ask(&mut self, question: Question) {
+        self.questions_asked += 1;
+        self.question = Some(question);
+    }
+
     /// Local save, delete and quit decisions do not depend on the service.
     pub fn discard_write_consent(&mut self) {
         if matches!(
@@ -249,6 +255,7 @@ pub struct OffsetControl {
 /// A question for the user, with the answers to offer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QuestionView {
+    pub number: u64,
     pub title: String,
     pub text: String,
     pub choices: Vec<Choice>,
@@ -461,7 +468,10 @@ impl TuningView {
                 })
                 .collect(),
             draft: tuning.draft().map(|d| DraftView::build(d, devices, policy, tuning.selected.as_ref())),
-            question: tuning.question.as_ref().map(QuestionView::from_question),
+            question: tuning
+                .question
+                .as_ref()
+                .map(|q| QuestionView::from_question(q, tuning.questions_asked)),
             result: tuning.result.as_ref().map(ApplyResult::view),
             manager,
             notice,
@@ -610,18 +620,20 @@ fn applies_to(p: &Profile, devices: &[DeviceStatus]) -> String {
 }
 
 impl QuestionView {
-    fn from_question(q: &Question) -> Self {
+    fn from_question(q: &Question, number: u64) -> Self {
         let choice = |answer, label: &str| Choice { answer, label: label.into() };
         match q {
-            Question::ApplyToSeveral { devices, .. } => QuestionView {
+            Question::ApplyToSeveral { devices, profile } => QuestionView {
+                number,
                 title: format!("Apply to {} GPUs?", devices.len()),
-                text: format!("This profile applies to {}. Apply it to all of them?", list(devices)),
+                text: format!("\"{}\" applies to {}. Apply it to all of them?", profile.name, list(devices)),
                 choices: vec![
                     choice(Answer::Confirm, "Apply to all of them"),
                     choice(Answer::Cancel, "Cancel"),
                 ],
             },
             Question::OverwriteHandEdited { file } => QuestionView {
+                number,
                 title: format!("Overwrite {file}?"),
                 text: format!(
                     "{file} has text the GUI didn't write, such as comments or your own formatting. Saving rewrites it in the GUI's format and loses that text. Save a copy instead to keep the file as it is."
@@ -633,6 +645,7 @@ impl QuestionView {
                 ],
             },
             Question::RenameHandEdited { file, name } => QuestionView {
+                number,
                 title: format!("Rename {file}?"),
                 text: format!(
                     "{file} has text the GUI didn't write, such as comments or your own formatting. Renaming it to \"{name}\" rewrites it in the GUI's format and loses that text. Save a renamed copy instead to keep the file as it is."
@@ -644,6 +657,7 @@ impl QuestionView {
                 ],
             },
             Question::Delete { file, rules } => QuestionView {
+                number,
                 title: format!("Delete {file}?"),
                 text: format!(
                     "{file} is deleted from your profile folder. A GPU it was applied to keeps its settings, and a startup profile set from it stays set: the service keeps its own copy. If it's open in the tuning panel, it stays open there, unsaved.{}",
@@ -656,6 +670,7 @@ impl QuestionView {
                 choices: vec![choice(Answer::Confirm, "Delete it"), choice(Answer::Cancel, "Cancel")],
             },
             Question::StartupWarning { name, warning, .. } => QuestionView {
+                number,
                 title: format!("Use {name} at startup anyway?"),
                 text: format!("{warning} Use it at startup anyway?"),
                 choices: vec![
@@ -664,6 +679,7 @@ impl QuestionView {
                 ],
             },
             Question::ApplyAnyway { risk, .. } => QuestionView {
+                number,
                 title: "Apply anyway?".into(),
                 text: risk.clone(),
                 choices: vec![
@@ -672,6 +688,7 @@ impl QuestionView {
                 ],
             },
             Question::Close { name, .. } => QuestionView {
+                number,
                 title: format!("Close {name} without saving?"),
                 text: format!("{name} has changes you haven't saved. Closing it discards them."),
                 choices: vec![
@@ -680,6 +697,7 @@ impl QuestionView {
                 ],
             },
             Question::Quit { unsaved } => QuestionView {
+                number,
                 title: "Quit with unsaved changes?".into(),
                 text: format!(
                     "You have unsaved changes to {}. Quitting discards them. Your fans and settings carry on under the service either way.",

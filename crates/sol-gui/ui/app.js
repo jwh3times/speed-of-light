@@ -184,9 +184,9 @@ async function run(name, args = {}) {
 
 document.addEventListener("command", (e) => run(e.detail.name, e.detail.args));
 devicePicker.addEventListener("change", () => run("select_device", { id: devicePicker.value }));
-// The core resets the GPU it has selected: the picker only shows that choice.
-stock.addEventListener("click", () => run("reset"));
-returnFans.addEventListener("click", () => run("return_fans"));
+// The core checks the displayed ID against its latest selection before recovery.
+stock.addEventListener("click", () => run("reset", { device: devicePicker.value }));
+returnFans.addEventListener("click", () => run("return_fans", { device: devicePicker.value }));
 
 // The service's reply is announced: the banner it would sit in goes once the guard is clear.
 document.addEventListener("clear-guard", async () => {

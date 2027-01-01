@@ -19,6 +19,80 @@ mod common;
 use common::*;
 
 #[tokio::test]
+async fn recovery_rejects_a_click_for_a_gpu_that_disappeared() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 2);
+    let handle = running.handler();
+    let removed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gone = removed.clone();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let sent = writes.clone();
+    let link = Duplex::to(Arc::new(move |req| {
+        if !matches!(req, Request::Hello { .. } | Request::Status) {
+            sent.lock().unwrap().push(req.clone());
+        }
+        let mut response = handle(req);
+        if let sol_ipc::Response::Status { devices, .. } = &mut response
+            && gone.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            devices.truncate(1);
+        }
+        response
+    }));
+    let mut gui = GuiCore::new(link.clone(), dir.path().join("profiles"), Arc::new(FakePlatform::default()));
+    gui.poll().await;
+    gui.select_device("sim:1").unwrap();
+    let displayed = gui.tuning().selected.unwrap();
+    // Both GPUs are present, but the old picker value no longer matches.
+    assert!(gui.return_fans("sim:0").await.is_err());
+    link.take_down(Unreachable::Stopped);
+    assert!(!gui.poll().await.controls_enabled);
+    link.bring_up();
+    // The previous selection persists, but there is no current device list yet.
+    assert!(gui.return_fans(&displayed).await.is_err());
+    assert!(writes.lock().unwrap().is_empty());
+    removed.store(true, std::sync::atomic::Ordering::SeqCst);
+    gui.poll().await;
+    assert_eq!(gui.tuning().selected.as_deref(), Some("sim:0"));
+    assert!(gui.return_fans(&displayed).await.is_err());
+    assert!(gui.reset_displayed(&displayed).await.is_err());
+    assert!(writes.lock().unwrap().is_empty());
+    gui.reset_displayed("sim:0").await.unwrap();
+    assert!(matches!(&writes.lock().unwrap()[..], [Request::Reset { device: Some(id) }] if id.0 == "sim:0"));
+}
+
+#[tokio::test]
+async fn a_delayed_confirmation_cannot_authorize_a_new_tray_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 2);
+    let folder = dir.path().join("profiles");
+    std::fs::create_dir(&folder).unwrap();
+    for name in ["first", "second"] {
+        std::fs::write(
+            folder.join(format!("{name}.toml")),
+            format!("schema = 1\nname = \"{name}\"\n[power]\npercent = 80\n"),
+        )
+        .unwrap();
+    }
+    let (mut gui, link) = gui_with_profiles(&running, &folder);
+    gui.poll().await;
+    gui.apply_profile("first.toml").await.unwrap();
+    let first = gui.tuning().question.unwrap();
+    link.take_down(Unreachable::Stopped);
+    tokio::task::yield_now().await;
+    link.bring_up();
+    gui.poll().await;
+    assert!(gui.apply_from_tray("second.toml").await);
+    let second = gui.tuning().question.unwrap();
+    let before = running.gpus[0].tuning_state().unwrap();
+    assert!(gui.answer_shown(first.number, Answer::Confirm).await.is_err());
+    assert_eq!(running.gpus[0].tuning_state().unwrap(), before);
+    assert_eq!(gui.tuning().question.unwrap(), second);
+    gui.answer_shown(second.number, Answer::Confirm).await.unwrap();
+    assert_ne!(running.gpus[0].tuning_state().unwrap(), before);
+}
+
+#[tokio::test]
 async fn changed_policy_cancels_opt_in_and_invalid_policy_blocks_all_apply_paths() {
     let dir = tempfile::tempdir().unwrap();
     let running = Running::with_policy(dir.path(), 1, SafetyPolicy::default(), CompatMatrix::default());
@@ -142,7 +216,7 @@ async fn a_lost_write_reply_refreshes_status_without_repeating_the_write() {
         let outcome = match operation {
             "reset" => gui.reset_all().await,
             "apply" => gui.apply().await,
-            "fans" => gui.return_fans().await,
+            "fans" => gui.return_fans("sim:0").await,
             _ => gui.clear_guard().await.map(|_| ()),
         };
         let calls = received.lock().unwrap().clone();
@@ -188,17 +262,17 @@ async fn rejected_config_allows_selected_fans_and_separate_stock_recovery() {
         service.lock().unwrap().handle(req)
     }));
     let mut gui = GuiCore::new(link, dir.path().join("profiles"), Arc::new(FakePlatform::default()));
-    assert!(gui.return_fans().await.is_err());
+    assert!(gui.return_fans("sim:1").await.is_err());
     gui.poll().await;
     gui.select_device("sim:1").unwrap();
     gui.new_draft("quiet").unwrap();
-    gui.return_fans().await.unwrap();
+    gui.return_fans("sim:1").await.unwrap();
     assert!(matches!(&writes.lock().unwrap()[..],
         [Request::SetFan { device: Some(id), setting: FanSetting::Auto, allow_unverified: false }] if id.0 == "sim:1"));
     assert!(b.fans_on_firmware() && !a.fans_on_firmware());
     assert_eq!(b.tuning_state().unwrap(), tuned);
     assert_eq!(gui.tuning().result.unwrap().title, "Fans returned to firmware");
-    gui.reset_selected().await.unwrap();
+    gui.reset_displayed("sim:1").await.unwrap();
     assert_eq!(b.tuning_state().unwrap(), stock);
     assert!(!a.fans_on_firmware());
     assert!(

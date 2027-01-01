@@ -98,10 +98,11 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     `next_startup_profile`, so they change as soon as *Use at startup* or *Clear* succeeds, and
     fall back to this start's startup profile in a console session, which reports no next
     start. Pending write confirmations expire on disconnect, restart or policy change.
-    Only status reads retry. If a write loses its reply, the core refreshes status and reports
-    an unknown outcome, even for recovery commands. A tray apply waits for the window's
-    question to be answered and tells the shell to
-    open the window unless it applied in full. The dashboard's startup profile names the user's
+    The core checks the question number on each window answer and the displayed GPU ID
+    on each recovery click. Only status reads retry at the connection layer. If a write loses
+    its reply, the core refreshes status and reports an unknown outcome, even for recovery
+    commands. A tray apply is refused while a question is pending. The shell opens the window
+    unless the profile applied in full. The dashboard's startup profile names the user's
     file of the same name, matched by name only: the service applies the copy it took. It adds
     what the next start applies when that differs from this start. The app rules (`apps`, #19,
     [ADR 0007](adr/0007-the-gui-switches-profiles-for-applications.md)) are in the core too: the

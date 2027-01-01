@@ -276,16 +276,16 @@ mod app {
     }
 
     #[tauri::command]
-    async fn return_fans(app: AppHandle, gui: State<'_, Shared>) -> Tuned {
-        let result = gui.core.lock().await.return_fans().await;
+    async fn return_fans(app: AppHandle, gui: State<'_, Shared>, device: String) -> Tuned {
+        let result = gui.core.lock().await.return_fans(&device).await;
         refresh(&app, &gui).await;
         result.map(|()| tuning_now(&gui))
     }
 
     /// Return to stock (TUN-3) for the GPU the picker selects. Never asks first.
     #[tauri::command]
-    async fn reset(app: AppHandle, gui: State<'_, Shared>) -> Tuned {
-        let result = gui.core.lock().await.reset_selected().await;
+    async fn reset(app: AppHandle, gui: State<'_, Shared>, device: String) -> Tuned {
+        let result = gui.core.lock().await.reset_displayed(&device).await;
         refresh(&app, &gui).await;
         result.map(|()| tuning_now(&gui))
     }
@@ -293,8 +293,8 @@ mod app {
     /// Answer the panel's question. Choosing to quit quits: fans and settings carry on under the
     /// service.
     #[tauri::command]
-    async fn answer(app: AppHandle, gui: State<'_, Shared>, answer: Answer) -> Tuned {
-        let result = gui.core.lock().await.answer(answer).await;
+    async fn answer(app: AppHandle, gui: State<'_, Shared>, number: u64, answer: Answer) -> Tuned {
+        let result = gui.core.lock().await.answer_shown(number, answer).await;
         if result == Ok(AfterAnswer::Quit) {
             quit(&app, &gui).await;
         }
