@@ -167,9 +167,22 @@ fn in_range(
     v
 }
 
+/// Pass settings and the decision to block tuning together through both hosts.
+#[derive(Debug, Default, Clone)]
+pub struct StartupConfig {
+    pub(crate) settings: ServiceConfig,
+    pub(crate) inputs: PolicyInputs,
+}
+
+impl StartupConfig {
+    pub fn log_level(&self) -> tracing::Level {
+        self.settings.log_level
+    }
+}
+
 /// Startup facts that cannot be inferred from the resulting settings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct PolicySource {
+pub struct PolicyInputs {
     pub origin: ConfigOrigin,
     pub allow_unverified_override: bool,
 }
@@ -183,7 +196,7 @@ pub enum ConfigOrigin {
     Rejected(RejectCause),
 }
 
-impl From<ConfigOrigin> for PolicySource {
+impl From<ConfigOrigin> for PolicyInputs {
     fn from(origin: ConfigOrigin) -> Self {
         Self { origin, allow_unverified_override: false }
     }
@@ -199,7 +212,7 @@ pub enum UnverifiedRule {
 /// The running service's policy, independent of device discovery and per-request consent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EffectiveWritePolicy {
-    pub source: PolicySource,
+    pub inputs: PolicyInputs,
     pub unverified: UnverifiedRule,
     /// Unavailable on rejection. An available policy can have individual uncapped settings.
     pub caps: Option<PolicyCaps>,
@@ -221,14 +234,15 @@ pub enum Loaded {
 
 impl Loaded {
     /// Separate private log detail before passing the startup decision to the host.
-    pub fn into_startup(self) -> (ServiceConfig, PolicySource, Option<String>) {
-        match self {
-            Self::Missing => (ServiceConfig::default(), ConfigOrigin::Defaults.into(), None),
-            Self::Trusted(cfg) => (cfg, ConfigOrigin::Installed.into(), None),
+    pub fn into_startup(self) -> (StartupConfig, Option<String>) {
+        let (settings, origin, detail) = match self {
+            Self::Missing => (ServiceConfig::default(), ConfigOrigin::Defaults, None),
+            Self::Trusted(cfg) => (cfg, ConfigOrigin::Installed, None),
             Self::Rejected { cause, detail } => {
-                (ServiceConfig::default(), ConfigOrigin::Rejected(cause).into(), Some(detail))
+                (ServiceConfig::default(), ConfigOrigin::Rejected(cause), Some(detail))
             }
-        }
+        };
+        (StartupConfig { settings, inputs: origin.into() }, detail)
     }
 }
 

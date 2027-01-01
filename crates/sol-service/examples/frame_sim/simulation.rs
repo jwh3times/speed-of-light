@@ -2,7 +2,7 @@
 //! The frame source is an ordered iterator owned only while monitoring.
 use sol_core::compat::CompatMatrix;
 use sol_ipc::{Request, Response};
-use sol_service::{Service, ServiceOptions, config::ServiceConfig};
+use sol_service::{Service, ServiceOptions};
 
 use std::{collections::VecDeque, iter::Peekable, time::Duration};
 
@@ -118,12 +118,7 @@ pub struct Simulation {
 impl Simulation {
     pub fn new() -> std::io::Result<Self> {
         let dir = tempfile::tempdir()?;
-        let options = ServiceOptions::from_config(
-            dir.path().to_owned(),
-            &ServiceConfig::default(),
-            None,
-            Default::default(),
-        );
+        let options = ServiceOptions::from_config(dir.path().to_owned(), Default::default(), None);
         let gpu = Service::with_devices(Vec::new(), options, CompatMatrix::default())
             .with_conflict_detector(Vec::new);
         Ok(Self { gpu, _dir: dir, capture: None, latest: Reading::default() })

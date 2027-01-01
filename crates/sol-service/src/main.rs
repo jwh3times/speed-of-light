@@ -26,8 +26,8 @@ async fn main() -> Result<()> {
         Command::Run { sim, config, overrides, state_dir, pipe, startup_profile } => {
             // In a console the user named the files themselves, so they aren't trust-checked,
             // and a config that can't be used stops the run instead of blocking writes.
-            let (config, source) = overrides.load(config.as_deref()).map_err(anyhow::Error::msg)?;
-            init_console_logging(config.log_level);
+            let config = overrides.load(config.as_deref()).map_err(anyhow::Error::msg)?;
+            init_console_logging(config.log_level());
             if sim.simulate.is_none()
                 && let Err(why) = winsvc::console_may_open_real_gpus(&winsvc::installed_state())
             {
@@ -36,7 +36,6 @@ async fn main() -> Result<()> {
             let cfg = HostConfig {
                 sim,
                 config,
-                source,
                 state_dir: state_dir.unwrap_or_else(host::default_state_dir),
                 pipe,
                 startup_profile: startup_profile.map(|p| host::load_startup_profile(&p, false)),

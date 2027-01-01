@@ -60,23 +60,22 @@ pub struct ServiceOptions {
     pub startup_profile: Option<StartupProfile>,
     /// How long an applied profile must survive before the crash guard disarms.
     pub stability_window: Duration,
-    pub source: config::PolicySource,
+    pub policy_inputs: config::PolicyInputs,
 }
 
 impl ServiceOptions {
     /// Carry the startup decision alongside the settings, even when they equal the defaults.
     pub fn from_config(
         state_dir: PathBuf,
-        config: &config::ServiceConfig,
+        config: config::StartupConfig,
         startup_profile: Option<StartupProfile>,
-        source: config::PolicySource,
     ) -> Self {
         ServiceOptions {
             state_dir,
-            policy: config.policy.clone(),
+            policy: config.settings.policy,
             startup_profile,
-            stability_window: Duration::from_secs(config.stability_secs),
-            source,
+            stability_window: Duration::from_secs(config.settings.stability_secs),
+            policy_inputs: config.inputs,
         }
     }
 }
@@ -383,8 +382,8 @@ impl Service {
     /// Report the same startup settings that govern requests, even before a GPU is found.
     pub fn write_policy(&self) -> config::EffectiveWritePolicy {
         use config::UnverifiedRule;
-        let source = self.opts.source;
-        let (unverified, caps) = match source.origin {
+        let inputs = self.opts.policy_inputs;
+        let (unverified, caps) = match inputs.origin {
             config::ConfigOrigin::Rejected(_) => (UnverifiedRule::Blocked, None),
             _ => {
                 let rule = if self.opts.policy.allow_unverified {
@@ -395,13 +394,13 @@ impl Service {
                 (rule, Some(PolicyCaps::from(&self.opts.policy)))
             }
         };
-        config::EffectiveWritePolicy { source, unverified, caps }
+        config::EffectiveWritePolicy { inputs, unverified, caps }
     }
 
     /// Why writes are refused, when the service config was rejected. A return to stock
     /// (`reset`, fans to firmware) is never refused: stock is inside every cap.
     fn writes_blocked(&self) -> Option<String> {
-        let config::ConfigOrigin::Rejected(cause) = self.opts.source.origin else { return None };
+        let config::ConfigOrigin::Rejected(cause) = self.opts.policy_inputs.origin else { return None };
         let why = match cause {
             RejectCause::Untrusted => "the file could not be trusted",
             RejectCause::Unreadable => "the file could not be read",

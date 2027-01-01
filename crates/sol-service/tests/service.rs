@@ -30,7 +30,7 @@ fn options(dir: &Path) -> ServiceOptions {
         policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
         startup_profile: None,
         stability_window: Duration::from_secs(3600),
-        source: Default::default(),
+        policy_inputs: Default::default(),
     }
 }
 
@@ -569,28 +569,28 @@ fn console_policy_records_explicit_flags_even_when_redundant() {
         else {
             panic!()
         };
-        let (settings, source) = overrides.load(config.as_deref())?;
-        let opts = ServiceOptions::from_config(dir.path().into(), &settings, None, source);
+        let settings = overrides.load(config.as_deref())?;
+        let opts = ServiceOptions::from_config(dir.path().into(), settings, None);
         Ok::<_, String>(Service::with_devices(vec![], opts, CompatMatrix::default()).write_policy())
     };
     let flag = boot(&["--allow-unverified"]).unwrap();
-    assert_eq!(flag.source.origin, ConfigOrigin::Defaults);
-    assert!(flag.source.allow_unverified_override);
+    assert_eq!(flag.inputs.origin, ConfigOrigin::Defaults);
+    assert!(flag.inputs.allow_unverified_override);
     assert_eq!(flag.unverified, UnverifiedRule::AllowedByDefault);
     let file = path.to_str().unwrap();
     std::fs::write(&path, "schema = 1\n").unwrap();
     let plain = boot(&["--config", file, "--tick-ms", "500"]).unwrap();
-    assert_eq!(plain.source.origin, ConfigOrigin::Console);
-    assert!(!plain.source.allow_unverified_override);
+    assert_eq!(plain.inputs.origin, ConfigOrigin::Console);
+    assert!(!plain.inputs.allow_unverified_override);
     assert_eq!(plain.unverified, UnverifiedRule::RequiresOptIn);
     let explicit = boot(&["--config", file, "--allow-unverified"]).unwrap();
-    assert_eq!(explicit.source.origin, ConfigOrigin::Console);
-    assert!(explicit.source.allow_unverified_override);
+    assert_eq!(explicit.inputs.origin, ConfigOrigin::Console);
+    assert!(explicit.inputs.allow_unverified_override);
     assert_eq!(explicit.unverified, UnverifiedRule::AllowedByDefault);
     std::fs::write(&path, "schema = 1\nallow_unverified = true\n").unwrap();
     assert_eq!(boot(&["--config", file, "--allow-unverified"]).unwrap(), explicit);
     let from_file = boot(&["--config", file]).unwrap();
-    assert!(!from_file.source.allow_unverified_override);
+    assert!(!from_file.inputs.allow_unverified_override);
     assert_eq!(from_file.unverified, UnverifiedRule::AllowedByDefault);
     std::fs::write(&path, "schema = 99\n").unwrap();
     assert!(boot(&["--config", file, "--allow-unverified"]).is_err());
@@ -601,27 +601,27 @@ fn installed_policy_keeps_its_origin_and_caps_even_without_devices() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let boot = || {
-        let (config, source, detail) = config::load_installed(&path, |_| Ok(None)).into_startup();
+        let (config, detail) = config::load_installed(&path, |_| Ok(None)).into_startup();
         assert_eq!(detail, None);
-        let opts = ServiceOptions::from_config(dir.path().into(), &config, None, source);
+        let opts = ServiceOptions::from_config(dir.path().into(), config, None);
         Service::with_devices(vec![], opts, CompatMatrix::default())
     };
     let defaults = boot().write_policy();
-    assert_eq!(defaults.source.origin, ConfigOrigin::Defaults);
+    assert_eq!(defaults.inputs.origin, ConfigOrigin::Defaults);
     assert_eq!(defaults.unverified, UnverifiedRule::RequiresOptIn);
     assert_eq!(defaults.caps, Some(PolicyCaps::default()));
     std::fs::write(&path, "schema = 1\n").unwrap();
     let installed = boot().write_policy();
-    assert_eq!(installed.source.origin, ConfigOrigin::Installed);
-    assert!(!installed.source.allow_unverified_override);
+    assert_eq!(installed.inputs.origin, ConfigOrigin::Installed);
+    assert!(!installed.inputs.allow_unverified_override);
     assert_eq!(installed.caps, defaults.caps);
     std::fs::write(&path, "schema = 1\nmax_core_offset_mhz = 0\nallow_unverified = true\n").unwrap();
     let svc = boot();
     std::fs::write(&path, "schema = 1\n").unwrap();
     let active = svc.write_policy();
-    assert_eq!(active.source.origin, ConfigOrigin::Installed);
+    assert_eq!(active.inputs.origin, ConfigOrigin::Installed);
     assert_eq!(active.unverified, UnverifiedRule::AllowedByDefault);
-    assert!(!active.source.allow_unverified_override);
+    assert!(!active.inputs.allow_unverified_override);
     assert_eq!(active.caps.unwrap().max_core_offset_mhz, Some(0));
 }
 
@@ -630,7 +630,11 @@ fn policy_caps_bind_the_startup_profile_and_every_request() {
     // The caps come from a service config file, the way the host builds the service.
     let from_file = |toml: &str, dir: &Path, startup: Option<StartupProfile>| {
         let config = ServiceConfig::from_toml(toml).unwrap();
-        ServiceOptions::from_config(dir.to_path_buf(), &config, startup, ConfigOrigin::Installed.into())
+        ServiceOptions::from_config(
+            dir.to_path_buf(),
+            config::Loaded::Trusted(config).into_startup().0,
+            startup,
+        )
     };
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());
@@ -724,14 +728,14 @@ fn rejected_config_details_stay_in_the_log_for_every_cause() {
         ),
         (config::load_installed(&path, |_| Ok(None)), RejectCause::Invalid, "private_key", "invalid"),
     ] {
-        let (config, source, detail) = loaded.into_startup();
+        let (config, detail) = loaded.into_startup();
         assert!(detail.unwrap().contains(private));
         let startup = StartupProfile::Trusted(profile("[clocks]\ncore_offset_mhz = 80\n"));
-        let opts = ServiceOptions::from_config(dir.path().into(), &config, Some(startup), source);
+        let opts = ServiceOptions::from_config(dir.path().into(), config, Some(startup));
         let gpu = SimulatedGpu::new(SimConfig::default());
         let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
         let policy = svc.write_policy();
-        assert_eq!(policy.source.origin, ConfigOrigin::Rejected(cause));
+        assert_eq!(policy.inputs.origin, ConfigOrigin::Rejected(cause));
         assert_eq!(policy.unverified, UnverifiedRule::Blocked);
         assert_eq!(policy.caps, None);
         let (_, skip, reason) = skipped(&mut svc);
@@ -759,7 +763,7 @@ fn a_rejected_service_config_blocks_every_write_except_a_return_to_stock() {
     let a = SimulatedGpu::with_id(SimConfig::default(), "sim:a");
     let b = SimulatedGpu::with_id(SimConfig::default(), "sim:b");
     let mut cfg = options(dir.path());
-    cfg.source = ConfigOrigin::Rejected(RejectCause::Invalid).into();
+    cfg.policy_inputs = ConfigOrigin::Rejected(RejectCause::Invalid).into();
     cfg.startup_profile = Some(StartupProfile::Trusted(profile("[clocks]\ncore_offset_mhz = 100\n")));
     // A tuning tool that keeps starting and stopping, so later notices pile up.
     let checks = Arc::new(AtomicUsize::new(0));
@@ -838,7 +842,7 @@ fn sol_fan_auto_returns_fans_to_firmware_on_an_unverified_gpu_while_the_config_i
     let gpu = SimulatedGpu::new(SimConfig::default());
     let mut cfg = options(dir.path());
     cfg.policy = SafetyPolicy::default();
-    cfg.source = ConfigOrigin::Rejected(RejectCause::Invalid).into();
+    cfg.policy_inputs = ConfigOrigin::Rejected(RejectCause::Invalid).into();
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
     gpu.clone().set_fan_duty(Percent::clamped(70.0)).unwrap();
     assert!(!gpu.fans_on_firmware());
@@ -903,9 +907,8 @@ fn status_names_the_applied_startup_profile_and_the_caps_from_the_service_config
     let quiet = profile_named("quiet", "[clocks]\ncore_offset_mhz = 50\n");
     let opts = ServiceOptions::from_config(
         dir.path().to_path_buf(),
-        &config,
+        config::Loaded::Trusted(config).into_startup().0,
         Some(StartupProfile::Trusted(quiet)),
-        ConfigOrigin::Installed.into(),
     );
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
     assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(50)));
@@ -929,9 +932,8 @@ fn status_says_when_a_policy_cap_refused_part_of_the_startup_profile() {
     let oc = profile_named("oc", "[clocks]\ncore_offset_mhz = 150\nmemory_offset_mhz = 300\n");
     let opts = ServiceOptions::from_config(
         dir.path().to_path_buf(),
-        &config,
+        config::Loaded::Trusted(config).into_startup().0,
         Some(StartupProfile::Trusted(oc)),
-        ConfigOrigin::Installed.into(),
     );
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
     assert_eq!(gpu.tuning_state().unwrap().memory_offset, Some(MhzOffset(300)));
@@ -1145,7 +1147,7 @@ fn status_says_the_startup_profile_was_skipped_while_writes_are_blocked() {
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());
     let mut cfg = options(dir.path());
-    cfg.source = ConfigOrigin::Rejected(RejectCause::Invalid).into();
+    cfg.policy_inputs = ConfigOrigin::Rejected(RejectCause::Invalid).into();
     cfg.startup_profile =
         Some(StartupProfile::Trusted(profile_named("oc", "[clocks]\ncore_offset_mhz = 100\n")));
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
@@ -1162,7 +1164,7 @@ fn blocked_writes_are_the_skip_cause_even_when_the_crash_guard_also_tripped() {
     let boot = |dir: &Path, origin: ConfigOrigin| {
         let mut cfg = options(dir);
         cfg.startup_profile = Some(StartupProfile::Trusted(oc.clone()));
-        cfg.source = origin.into();
+        cfg.policy_inputs = origin.into();
         let gpu = SimulatedGpu::new(SimConfig::default());
         Service::with_devices(vec![Box::new(gpu)], cfg, CompatMatrix::default())
     };

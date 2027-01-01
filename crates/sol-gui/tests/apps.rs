@@ -144,7 +144,7 @@ impl Setup {
         let mut svc = self.running.service.lock().unwrap();
         let devices = self.running.gpus.iter().map(|g| Box::new(g.clone()) as Box<dyn GpuDevice>).collect();
         let opts = ServiceOptions {
-            source: sol_service::config::ConfigOrigin::Rejected(sol_ipc::RejectCause::Invalid).into(),
+            policy_inputs: sol_service::config::ConfigOrigin::Rejected(sol_ipc::RejectCause::Invalid).into(),
             ..options(self.state.path())
         };
         *svc = Service::with_devices(devices, opts, CompatMatrix::default());

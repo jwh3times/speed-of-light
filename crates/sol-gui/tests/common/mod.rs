@@ -28,7 +28,7 @@ pub fn options(dir: &Path) -> ServiceOptions {
         policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
         startup_profile: None,
         stability_window: Duration::from_secs(3600),
-        source: Default::default(),
+        policy_inputs: Default::default(),
     }
 }
 
