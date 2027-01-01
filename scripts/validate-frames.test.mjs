@@ -1,6 +1,52 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { game, readings, report, trial } from "./validate-frames.mjs";
+import { compareWindows, game, readings, report, trial } from "./validate-frames.mjs";
+
+test("only uninterrupted sets of 1000 paired intervals qualify for both lows", () => {
+  const run = Array(999).fill([100, 100]);
+  const incomplete = compareWindows([...run, null, ...run]);
+  assert.equal(incomplete.windows, 0);
+  assert.equal(incomplete.low01.worstPercent, null);
+  // The first window passes. The last replaces one 100-tick sample with 200
+  // on the reference clock. The slowest ten total 1100 vs 1000 ticks.
+  const result = compareWindows([...run, [100, 100], [100, 200]]);
+  assert.deepEqual(result, {
+    windows: 2,
+    average: { outside: 0, worstPercent: 0.1 },
+    low1: { outside: 1, worstPercent: 10 },
+    low01: { outside: 1, worstPercent: 100 },
+  });
+});
+
+test("paired clocks rank their tails independently and include the exact limits", () => {
+  const rows = [...Array(10).fill([200, 100]), ...Array(10).fill([100, 204]),
+    ...Array(970).fill([100, 101]), ...Array(10).fill([100, 100])];
+  // 101000 and 102010 ticks. The slowest ten on each clock are disjoint.
+  assert.deepEqual(compareWindows(rows), {
+    windows: 1,
+    average: { outside: 0, worstPercent: 1 },
+    low1: { outside: 0, worstPercent: 2 },
+    low01: { outside: 0, worstPercent: 2 },
+  });
+  assert.deepEqual(compareWindows(Array(1000).fill([200, 197])).average,
+    { outside: 1, worstPercent: 1.5 });
+  for (const bad of ["12", [1], [1, 2, 3], [0, 3], [-1, 1], [2, 1.5], ["1", 2], [1, 2 ** 53]]) {
+    assert.throws(() => compareWindows([bad]), /Invalid interval pair/);
+  }
+});
+
+test("the offline command reproduces the mixed low results after the desktop reader stopped", () => {
+  const output = execFileSync(process.execPath, [
+    "validate-frames.mjs", "fixtures/capture225/after.pairs.json",
+  ], { cwd: import.meta.dirname, encoding: "utf8" });
+  const result = JSON.parse(output);
+  assert.equal(result.windows, 212);
+  assert.equal(result.average.outside, 0);
+  assert.equal(result.low1.outside, 167);
+  assert.equal(result.low01.outside, 0);
+  assert.equal(result.low1.worstPercent.toFixed(3), "3.136");
+});
 
 // Synthetic display clock in 100 ns ticks. No timer, graphics driver or ETW.
 const ms = 10_000;
