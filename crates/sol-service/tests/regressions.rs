@@ -31,7 +31,7 @@ fn options(dir: &Path) -> ServiceOptions {
         policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
         startup_profile: None,
         stability_window: Duration::from_secs(3600),
-        config_rejected: None,
+        source: Default::default(),
     }
 }
 

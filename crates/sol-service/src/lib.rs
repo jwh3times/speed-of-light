@@ -60,27 +60,23 @@ pub struct ServiceOptions {
     pub startup_profile: Option<StartupProfile>,
     /// How long an applied profile must survive before the crash guard disarms.
     pub stability_window: Duration,
-    /// Why the installed service's config was rejected (untrusted, unreadable or invalid).
-    /// While set, every write except a return to stock is refused (ADR 0003).
-    pub config_rejected: Option<String>,
+    pub source: config::PolicySource,
 }
 
 impl ServiceOptions {
-    /// What the service runs with, given its service config: the config's policy caps and
-    /// stability window. `config_rejected` is why the installed copy couldn't be used, in which
-    /// case `config` is the defaults and every write but a return to stock is refused.
+    /// Carry the startup decision alongside the settings, even when they equal the defaults.
     pub fn from_config(
         state_dir: PathBuf,
         config: &config::ServiceConfig,
         startup_profile: Option<StartupProfile>,
-        config_rejected: Option<String>,
+        source: config::PolicySource,
     ) -> Self {
         ServiceOptions {
             state_dir,
             policy: config.policy.clone(),
             startup_profile,
             stability_window: Duration::from_secs(config.stability_secs),
-            config_rejected,
+            source,
         }
     }
 }
@@ -384,15 +380,37 @@ impl Service {
         self.tripped.as_ref()
     }
 
+    /// Report the same startup settings that govern requests, even before a GPU is found.
+    pub fn write_policy(&self) -> config::EffectiveWritePolicy {
+        use config::UnverifiedRule;
+        let source = self.opts.source;
+        let (unverified, caps) = match source.origin {
+            config::ConfigOrigin::Rejected(_) => (UnverifiedRule::Blocked, None),
+            _ => {
+                let rule = if self.opts.policy.allow_unverified {
+                    UnverifiedRule::AllowedByDefault
+                } else {
+                    UnverifiedRule::RequiresOptIn
+                };
+                (rule, Some(PolicyCaps::from(&self.opts.policy)))
+            }
+        };
+        config::EffectiveWritePolicy { source, unverified, caps }
+    }
+
     /// Why writes are refused, when the service config was rejected. A return to stock
     /// (`reset`, fans to firmware) is never refused: stock is inside every cap.
     fn writes_blocked(&self) -> Option<String> {
-        self.opts.config_rejected.as_ref().map(|why| {
-            format!(
-                "the service config was rejected, so writes are blocked: {why}. Fix it and run \
-                 `sol-service install --config` again; `sol reset` and `sol fan auto` still work"
-            )
-        })
+        let config::ConfigOrigin::Rejected(cause) = self.opts.source.origin else { return None };
+        let why = match cause {
+            RejectCause::Untrusted => "the file could not be trusted",
+            RejectCause::Unreadable => "the file could not be read",
+            RejectCause::Invalid => "the settings are invalid",
+        };
+        Some(format!(
+            "the service config was rejected, so writes are blocked: {why}. Ask an administrator to \
+             fix it and run `sol-service install --config` again. `sol reset` and `sol fan auto` still work"
+        ))
     }
 
     /// Apply the configured startup profile, unless it was rejected or the crash guard

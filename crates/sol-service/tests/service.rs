@@ -13,7 +13,7 @@ use sol_ipc::{
     Request, Response, SkipCause, StartupProfileStatus,
 };
 use sol_service::backends::Opened;
-use sol_service::config::ServiceConfig;
+use sol_service::config::{self, ConfigOrigin, ServiceConfig, UnverifiedRule};
 use sol_service::registration::STARTUP_PROFILE_FILE;
 use sol_service::startup_profile::{self, Change};
 use sol_service::{DeviceSource, Service, ServiceOptions, StartupProfile, host};
@@ -30,7 +30,7 @@ fn options(dir: &Path) -> ServiceOptions {
         policy: SafetyPolicy { allow_unverified: true, ..SafetyPolicy::default() },
         startup_profile: None,
         stability_window: Duration::from_secs(3600),
-        config_rejected: None,
+        source: Default::default(),
     }
 }
 
@@ -556,11 +556,81 @@ fn outcomes(reports: &[sol_core::tuner::ApplyReport]) -> Vec<String> {
 }
 
 #[test]
+fn console_policy_records_explicit_flags_even_when_redundant() {
+    use clap::Parser;
+    use sol_service::cli::{Cli, Command};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("console.toml");
+    let boot = |args: &[&str]| {
+        let Command::Run { config, overrides, .. } =
+            Cli::try_parse_from(["sol-service", "run"].into_iter().chain(args.iter().copied()))
+                .unwrap()
+                .command
+        else {
+            panic!()
+        };
+        let (settings, source) = overrides.load(config.as_deref())?;
+        let opts = ServiceOptions::from_config(dir.path().into(), &settings, None, source);
+        Ok::<_, String>(Service::with_devices(vec![], opts, CompatMatrix::default()).write_policy())
+    };
+    let flag = boot(&["--allow-unverified"]).unwrap();
+    assert_eq!(flag.source.origin, ConfigOrigin::Defaults);
+    assert!(flag.source.allow_unverified_override);
+    assert_eq!(flag.unverified, UnverifiedRule::AllowedByDefault);
+    let file = path.to_str().unwrap();
+    std::fs::write(&path, "schema = 1\n").unwrap();
+    let plain = boot(&["--config", file, "--tick-ms", "500"]).unwrap();
+    assert_eq!(plain.source.origin, ConfigOrigin::Console);
+    assert!(!plain.source.allow_unverified_override);
+    assert_eq!(plain.unverified, UnverifiedRule::RequiresOptIn);
+    let explicit = boot(&["--config", file, "--allow-unverified"]).unwrap();
+    assert_eq!(explicit.source.origin, ConfigOrigin::Console);
+    assert!(explicit.source.allow_unverified_override);
+    assert_eq!(explicit.unverified, UnverifiedRule::AllowedByDefault);
+    std::fs::write(&path, "schema = 1\nallow_unverified = true\n").unwrap();
+    assert_eq!(boot(&["--config", file, "--allow-unverified"]).unwrap(), explicit);
+    let from_file = boot(&["--config", file]).unwrap();
+    assert!(!from_file.source.allow_unverified_override);
+    assert_eq!(from_file.unverified, UnverifiedRule::AllowedByDefault);
+    std::fs::write(&path, "schema = 99\n").unwrap();
+    assert!(boot(&["--config", file, "--allow-unverified"]).is_err());
+}
+
+#[test]
+fn installed_policy_keeps_its_origin_and_caps_even_without_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let boot = || {
+        let (config, source, detail) = config::load_installed(&path, |_| Ok(None)).into_startup();
+        assert_eq!(detail, None);
+        let opts = ServiceOptions::from_config(dir.path().into(), &config, None, source);
+        Service::with_devices(vec![], opts, CompatMatrix::default())
+    };
+    let defaults = boot().write_policy();
+    assert_eq!(defaults.source.origin, ConfigOrigin::Defaults);
+    assert_eq!(defaults.unverified, UnverifiedRule::RequiresOptIn);
+    assert_eq!(defaults.caps, Some(PolicyCaps::default()));
+    std::fs::write(&path, "schema = 1\n").unwrap();
+    let installed = boot().write_policy();
+    assert_eq!(installed.source.origin, ConfigOrigin::Installed);
+    assert!(!installed.source.allow_unverified_override);
+    assert_eq!(installed.caps, defaults.caps);
+    std::fs::write(&path, "schema = 1\nmax_core_offset_mhz = 0\nallow_unverified = true\n").unwrap();
+    let svc = boot();
+    std::fs::write(&path, "schema = 1\n").unwrap();
+    let active = svc.write_policy();
+    assert_eq!(active.source.origin, ConfigOrigin::Installed);
+    assert_eq!(active.unverified, UnverifiedRule::AllowedByDefault);
+    assert!(!active.source.allow_unverified_override);
+    assert_eq!(active.caps.unwrap().max_core_offset_mhz, Some(0));
+}
+
+#[test]
 fn policy_caps_bind_the_startup_profile_and_every_request() {
     // The caps come from a service config file, the way the host builds the service.
     let from_file = |toml: &str, dir: &Path, startup: Option<StartupProfile>| {
         let config = ServiceConfig::from_toml(toml).unwrap();
-        ServiceOptions::from_config(dir.to_path_buf(), &config, startup, None)
+        ServiceOptions::from_config(dir.to_path_buf(), &config, startup, ConfigOrigin::Installed.into())
     };
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());
@@ -592,6 +662,9 @@ fn policy_caps_bind_the_startup_profile_and_every_request() {
     let gpu = SimulatedGpu::new(SimConfig::default());
     let opts = from_file("schema = 1\nmax_core_offset_mhz = 100\n", dir.path(), None);
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
+    let before = svc.write_policy();
+    assert_eq!(before.unverified, UnverifiedRule::RequiresOptIn);
+    assert_eq!(before.caps.unwrap().max_core_offset_mhz, Some(100));
     let mut ask = |mhz: i32, allow_unverified: bool| {
         let body = format!("[clocks]\ncore_offset_mhz = {mhz}\n");
         match svc.handle(Request::ApplyProfile { profile: profile(&body), allow_unverified }) {
@@ -605,6 +678,79 @@ fn policy_caps_bind_the_startup_profile_and_every_request() {
     assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(100)));
     // And without the opt-in, the unverified driver blocks even a write inside the caps.
     assert_eq!(ask(50, false), ["ClockOffset: blocked"]);
+    assert_eq!(svc.write_policy(), before);
+
+    let matrix = CompatMatrix::from_toml(
+        "[[entry]]\nvendor = \"simulated\"\nfeature = \"clock_offset\"\nstatus = \"broken\"\nnote = \"sim\"\nevidence = \"test\"\n",
+    ).unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], options(dir.path()), matrix);
+    let Response::Applied { reports } = svc.handle(Request::ApplyProfile {
+        profile: profile("[clocks]\ncore_offset_mhz = 50\n"),
+        allow_unverified: true,
+    }) else {
+        panic!()
+    };
+    assert!(matches!(
+        reports[0].items[0].outcome,
+        Outcome::Blocked { cause: sol_core::tuner::BlockCause::Broken, .. }
+    ));
+    assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
+}
+
+#[test]
+fn rejected_config_details_stay_in_the_log_for_every_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private-config.toml");
+    std::fs::write(&path, "schema = 1\nprivate_key = 42\n").unwrap();
+    for (loaded, cause, private, safe) in [
+        (
+            config::load_installed(&path, |_| Ok(Some("private ACL".into()))),
+            RejectCause::Untrusted,
+            "private ACL",
+            "could not be trusted",
+        ),
+        (
+            config::load_installed(&path, |_| Err("private error".into())),
+            RejectCause::Untrusted,
+            "private error",
+            "could not be trusted",
+        ),
+        (
+            config::load_installed(dir.path(), |_| Ok(None)),
+            RejectCause::Unreadable,
+            "can't read",
+            "could not be read",
+        ),
+        (config::load_installed(&path, |_| Ok(None)), RejectCause::Invalid, "private_key", "invalid"),
+    ] {
+        let (config, source, detail) = loaded.into_startup();
+        assert!(detail.unwrap().contains(private));
+        let startup = StartupProfile::Trusted(profile("[clocks]\ncore_offset_mhz = 80\n"));
+        let opts = ServiceOptions::from_config(dir.path().into(), &config, Some(startup), source);
+        let gpu = SimulatedGpu::new(SimConfig::default());
+        let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
+        let policy = svc.write_policy();
+        assert_eq!(policy.source.origin, ConfigOrigin::Rejected(cause));
+        assert_eq!(policy.unverified, UnverifiedRule::Blocked);
+        assert_eq!(policy.caps, None);
+        let (_, skip, reason) = skipped(&mut svc);
+        assert_eq!(skip, SkipCause::WritesBlocked);
+        assert!(reason.contains(safe) && reason.contains("sol-service install --config"), "{reason}");
+        let response = svc.handle(Request::Status);
+        let Response::Status { ref devices, .. } = response else { panic!() };
+        assert_eq!(devices[0].notices[0], reason);
+        let status = format!("{response:?}");
+        for secret in [private, "private-config", dir.path().file_name().unwrap().to_str().unwrap()] {
+            assert!(!status.contains(secret), "{status}");
+        }
+        let refusal = svc.handle(Request::ApplyProfile {
+            profile: profile("[clocks]\ncore_offset_mhz = 90\n"),
+            allow_unverified: true,
+        });
+        assert_eq!(refusal, Response::Error { message: reason });
+        assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
+    }
 }
 
 #[test]
@@ -613,7 +759,7 @@ fn a_rejected_service_config_blocks_every_write_except_a_return_to_stock() {
     let a = SimulatedGpu::with_id(SimConfig::default(), "sim:a");
     let b = SimulatedGpu::with_id(SimConfig::default(), "sim:b");
     let mut cfg = options(dir.path());
-    cfg.config_rejected = Some("config.toml: tick_ms = 1 must be in 250..=5000".into());
+    cfg.source = ConfigOrigin::Rejected(RejectCause::Invalid).into();
     cfg.startup_profile = Some(StartupProfile::Trusted(profile("[clocks]\ncore_offset_mhz = 100\n")));
     // A tuning tool that keeps starting and stopping, so later notices pile up.
     let checks = Arc::new(AtomicUsize::new(0));
@@ -639,9 +785,11 @@ fn a_rejected_service_config_blocks_every_write_except_a_return_to_stock() {
     assert!(checks.load(Ordering::SeqCst) >= 30);
     let (devices, _) = status(&mut svc);
     for d in &devices {
-        assert!(d.notices.first().is_some_and(|n| n.contains("tick_ms = 1")), "{:?}", d.notices);
+        let notice = &d.notices[0];
+        assert!(notice.contains("invalid") && !notice.contains("tick_ms"), "{notice}");
     }
-    assert!(svc.startup().unwrap_err().contains("tick_ms = 1"));
+    let reason = svc.startup().unwrap_err();
+    assert_eq!(reason, devices[0].notices[0]);
 
     // Every write that would tune is refused with the reason, opt-in or not.
     let curve = profile(CURVE).fan.unwrap();
@@ -659,7 +807,7 @@ fn a_rejected_service_config_blocks_every_write_except_a_return_to_stock() {
         Request::SetFan { device: None, setting: curve, allow_unverified: false },
     ] {
         match svc.handle(request.clone()) {
-            Response::Error { message } => assert!(message.contains("tick_ms = 1"), "{message}"),
+            Response::Error { message } => assert_eq!(message, reason),
             other => panic!("{request:?} -> {other:?}"),
         }
     }
@@ -676,6 +824,7 @@ fn a_rejected_service_config_blocks_every_write_except_a_return_to_stock() {
     };
     assert!(reports.iter().all(|r| r.all_applied()), "{reports:#?}");
     assert!(a.fans_on_firmware());
+    assert_eq!(a.tuning_state().unwrap().core_offset, Some(MhzOffset(120)));
     let Response::Applied { reports } = svc.handle(Request::Reset { device: None }) else { panic!() };
     assert!(reports.iter().all(|r| r.all_applied()), "{reports:#?}");
     assert_eq!(a.tuning_state().unwrap().core_offset, Some(MhzOffset(0)));
@@ -689,7 +838,7 @@ fn sol_fan_auto_returns_fans_to_firmware_on_an_unverified_gpu_while_the_config_i
     let gpu = SimulatedGpu::new(SimConfig::default());
     let mut cfg = options(dir.path());
     cfg.policy = SafetyPolicy::default();
-    cfg.config_rejected = Some("config.toml: tick_ms = 10 must be in 250..=5000".into());
+    cfg.source = ConfigOrigin::Rejected(RejectCause::Invalid).into();
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
     gpu.clone().set_fan_duty(Percent::clamped(70.0)).unwrap();
     assert!(!gpu.fans_on_firmware());
@@ -756,7 +905,7 @@ fn status_names_the_applied_startup_profile_and_the_caps_from_the_service_config
         dir.path().to_path_buf(),
         &config,
         Some(StartupProfile::Trusted(quiet)),
-        None,
+        ConfigOrigin::Installed.into(),
     );
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
     assert_eq!(gpu.tuning_state().unwrap().core_offset, Some(MhzOffset(50)));
@@ -782,7 +931,7 @@ fn status_says_when_a_policy_cap_refused_part_of_the_startup_profile() {
         dir.path().to_path_buf(),
         &config,
         Some(StartupProfile::Trusted(oc)),
-        None,
+        ConfigOrigin::Installed.into(),
     );
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], opts, CompatMatrix::default());
     assert_eq!(gpu.tuning_state().unwrap().memory_offset, Some(MhzOffset(300)));
@@ -996,13 +1145,13 @@ fn status_says_the_startup_profile_was_skipped_while_writes_are_blocked() {
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());
     let mut cfg = options(dir.path());
-    cfg.config_rejected = Some("config.toml: tick_ms = 1 must be in 250..=5000".into());
+    cfg.source = ConfigOrigin::Rejected(RejectCause::Invalid).into();
     cfg.startup_profile =
         Some(StartupProfile::Trusted(profile_named("oc", "[clocks]\ncore_offset_mhz = 100\n")));
     let mut svc = Service::with_devices(vec![Box::new(gpu.clone())], cfg, CompatMatrix::default());
     let (name, cause, reason) = skipped(&mut svc);
     assert_eq!((name.as_str(), cause), ("oc", SkipCause::WritesBlocked));
-    assert!(reason.contains("tick_ms = 1"), "{reason}");
+    assert!(reason.contains("invalid") && !reason.contains("tick_ms"), "{reason}");
 }
 
 #[test]
@@ -1010,21 +1159,25 @@ fn blocked_writes_are_the_skip_cause_even_when_the_crash_guard_also_tripped() {
     // Clearing the guard alone wouldn't let the profile apply, so the config is what to fix first.
     let dir = tempfile::tempdir().unwrap();
     let oc = profile_named("oc", "[clocks]\ncore_offset_mhz = 150\n");
-    let boot = |dir: &Path, config_rejected: Option<String>| {
+    let boot = |dir: &Path, origin: ConfigOrigin| {
         let mut cfg = options(dir);
         cfg.startup_profile = Some(StartupProfile::Trusted(oc.clone()));
-        cfg.config_rejected = config_rejected;
+        cfg.source = origin.into();
         let gpu = SimulatedGpu::new(SimConfig::default());
         Service::with_devices(vec![Box::new(gpu)], cfg, CompatMatrix::default())
     };
     // The first boot applies it, then the PC "crashes" inside the stability window.
-    drop(boot(dir.path(), None));
+    drop(boot(dir.path(), ConfigOrigin::Defaults));
 
-    let mut svc = boot(dir.path(), Some("config.toml: tick_ms = 1 must be in 250..=5000".into()));
+    let mut svc = boot(dir.path(), ConfigOrigin::Rejected(RejectCause::Invalid));
     assert!(svc.tripped().is_some());
     let (_, cause, reason) = skipped(&mut svc);
     assert_eq!(cause, SkipCause::WritesBlocked);
-    assert!(reason.contains("tick_ms = 1"), "{reason}");
+    assert!(reason.contains("invalid") && !reason.contains("tick_ms"), "{reason}");
+    assert!(matches!(svc.handle(Request::GuardClear), Response::Ok { .. }));
+    assert!(svc.tripped().is_none());
+    assert_eq!(svc.startup().unwrap_err(), reason);
+    assert_eq!(svc.write_policy().unverified, UnverifiedRule::Blocked);
 }
 
 #[test]

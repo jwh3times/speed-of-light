@@ -25,7 +25,7 @@ desktop, so the strategy is layered. Each layer catches what the one below can't
 - `sol-service`: the Windows service's registration (account, start type, recovery actions, a
   command line holding only the simulation, and uninstall reading simulated registrations from
   this version and earlier ones), the service config (strict parsing, ranges and defaults, and
-  loading a missing, invalid or untrusted file), the console's flags winning over the config,
+  loading a missing, inaccessible, invalid or untrusted file), the console's flags winning over the config,
   which backend states are retried, the rule behind `run`'s refusal while the installed service
   owns the GPUs, the startup-profile trust check against real ACLs on temporary files, and
   staging a startup profile in a temporary state folder (a good file stored where only
@@ -622,7 +622,8 @@ compatibility-matrix entry, which needs a hardware report or `selftest` output
 covers the thermal model, firmware auto-fan, the power cap and fault injection (permission
 errors, dead sensors and failing fan writes; the GUI tests below add ignored writes and a lost
 GPU), a driver that is still loading when the service starts, a tuning tool that starts later,
-policy caps binding the startup profile and every request, a rejected service config blocking
+the startup policy with no GPUs, redundant console overrides, policy caps binding the startup
+profile and every request, safe rejection messages, a rejected service config blocking
 every write but a return to stock, what `status` reports about the startup profile in each state
 and the caps in force, what it reports for the installed service's next start when
 `set-startup-profile`'s staging sets or clears the startup profile while the service runs, or

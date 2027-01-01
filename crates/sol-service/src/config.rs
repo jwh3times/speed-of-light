@@ -4,6 +4,7 @@
 
 use serde::Deserialize;
 use sol_core::tuner::SafetyPolicy;
+use sol_ipc::{PolicyCaps, RejectCause};
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::path::Path;
@@ -166,6 +167,44 @@ fn in_range(
     v
 }
 
+/// Startup facts that cannot be inferred from the resulting settings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PolicySource {
+    pub origin: ConfigOrigin,
+    pub allow_unverified_override: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigOrigin {
+    #[default]
+    Defaults,
+    Installed,
+    Console,
+    Rejected(RejectCause),
+}
+
+impl From<ConfigOrigin> for PolicySource {
+    fn from(origin: ConfigOrigin) -> Self {
+        Self { origin, allow_unverified_override: false }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnverifiedRule {
+    RequiresOptIn,
+    AllowedByDefault,
+    Blocked,
+}
+
+/// The running service's policy, independent of device discovery and per-request consent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectiveWritePolicy {
+    pub source: PolicySource,
+    pub unverified: UnverifiedRule,
+    /// Unavailable on rejection. An available policy can have individual uncapped settings.
+    pub caps: Option<PolicyCaps>,
+}
+
 /// The installed service's config as the service read it at startup.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Loaded {
@@ -174,7 +213,23 @@ pub enum Loaded {
     Trusted(ServiceConfig),
     /// Present but untrusted, unreadable or invalid, for this reason. The service then blocks
     /// every write except a return to stock (ADR 0003).
-    Rejected(String),
+    Rejected {
+        cause: RejectCause,
+        detail: String,
+    },
+}
+
+impl Loaded {
+    /// Separate private log detail before passing the startup decision to the host.
+    pub fn into_startup(self) -> (ServiceConfig, PolicySource, Option<String>) {
+        match self {
+            Self::Missing => (ServiceConfig::default(), ConfigOrigin::Defaults.into(), None),
+            Self::Trusted(cfg) => (cfg, ConfigOrigin::Installed.into(), None),
+            Self::Rejected { cause, detail } => {
+                (ServiceConfig::default(), ConfigOrigin::Rejected(cause).into(), Some(detail))
+            }
+        }
+    }
 }
 
 /// Read and check a service config someone named on a command line: what `install --config`
@@ -182,8 +237,14 @@ pub enum Loaded {
 /// running the command chose the file. Returns its text too, so `install` copies exactly what
 /// it checked.
 pub fn read_named(path: &Path) -> Result<(String, ServiceConfig), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
-    let cfg = ServiceConfig::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    read_config(path).map_err(|(_, detail)| detail)
+}
+
+fn read_config(path: &Path) -> Result<(String, ServiceConfig), (RejectCause, String)> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| (RejectCause::Unreadable, format!("can't read {}: {e}", path.display())))?;
+    let cfg = ServiceConfig::from_toml(&text)
+        .map_err(|e| (RejectCause::Invalid, format!("{}: {e}", path.display())))?;
     Ok((text, cfg))
 }
 
@@ -193,17 +254,29 @@ pub fn load_installed(
     path: &Path,
     untrusted: impl FnOnce(&Path) -> Result<Option<String>, String>,
 ) -> Loaded {
-    if !path.exists() {
-        return Loaded::Missing;
+    match path.try_exists() {
+        Ok(false) => return Loaded::Missing,
+        Ok(true) => {}
+        Err(e) => {
+            return Loaded::Rejected {
+                cause: RejectCause::Unreadable,
+                detail: format!("can't check {}: {e}", path.display()),
+            };
+        }
     }
     match untrusted(path) {
         Ok(None) => {}
-        Ok(Some(why)) => return Loaded::Rejected(why),
-        Err(e) => return Loaded::Rejected(format!("can't check who can change {}: {e}", path.display())),
+        Ok(Some(detail)) => return Loaded::Rejected { cause: RejectCause::Untrusted, detail },
+        Err(e) => {
+            return Loaded::Rejected {
+                cause: RejectCause::Untrusted,
+                detail: format!("can't check who can change {}: {e}", path.display()),
+            };
+        }
     }
-    match read_named(path) {
+    match read_config(path) {
         Ok((_, cfg)) => Loaded::Trusted(cfg),
-        Err(e) => Loaded::Rejected(e),
+        Err((cause, detail)) => Loaded::Rejected { cause, detail },
     }
 }
 
@@ -299,10 +372,23 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_to_check_existence_never_selects_uncapped_defaults() {
+        let path = Path::new("private\0config.toml");
+        let Loaded::Rejected { cause, detail } = load_installed(path, trusted) else {
+            panic!("an inaccessible path was treated as a missing config")
+        };
+        assert_eq!(cause, RejectCause::Unreadable);
+        assert!(detail.contains("private"));
+    }
+
+    #[test]
     fn an_invalid_service_config_is_rejected_naming_the_file_and_the_problem() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "schema = 1\ntick_ms = 1\n");
-        let Loaded::Rejected(why) = load_installed(&path, trusted) else { panic!("not rejected") };
+        let Loaded::Rejected { cause: RejectCause::Invalid, detail: why } = load_installed(&path, trusted)
+        else {
+            panic!("not rejected")
+        };
         assert!(why.contains("config.toml") && why.contains("tick_ms"));
     }
 
@@ -311,10 +397,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "schema = 1\n");
         let users_can_write = |_: &Path| Ok(Some("BUILTIN\\Users can write it".to_string()));
-        let Loaded::Rejected(why) = load_installed(&path, users_can_write) else { panic!("not rejected") };
+        let Loaded::Rejected { cause: RejectCause::Untrusted, detail: why } =
+            load_installed(&path, users_can_write)
+        else {
+            panic!("not rejected")
+        };
         assert!(why.contains("BUILTIN\\Users can write it"));
         let unknown = |_: &Path| Err("access denied".to_string());
-        let Loaded::Rejected(why) = load_installed(&path, unknown) else { panic!("not rejected") };
+        let Loaded::Rejected { cause: RejectCause::Untrusted, detail: why } = load_installed(&path, unknown)
+        else {
+            panic!("not rejected")
+        };
         assert!(why.contains("access denied"));
     }
 

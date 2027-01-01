@@ -20,8 +20,8 @@ pub struct HostConfig {
     pub sim: Simulation,
     /// The settings the service runs with: the service config's, or the defaults.
     pub config: ServiceConfig,
-    /// Why the service config was rejected; the service then blocks writes (ADR 0003).
-    pub config_rejected: Option<String>,
+    /// Only the origin and explicit flags cross into the service.
+    pub source: config::PolicySource,
     pub state_dir: PathBuf,
     pub pipe: String,
     pub startup_profile: Option<StartupProfile>,
@@ -77,8 +77,7 @@ pub fn stored_startup_profile(path: &Path) -> Option<StartupProfile> {
 pub async fn run(cfg: HostConfig, stop: impl Future<Output = ()>) -> Result<()> {
     let Simulation { simulate, sim_load, sim_ignore_writes } = cfg.sim;
     let tick_ms = cfg.config.tick_ms;
-    let opts =
-        ServiceOptions::from_config(cfg.state_dir, &cfg.config, cfg.startup_profile, cfg.config_rejected);
+    let opts = ServiceOptions::from_config(cfg.state_dir, &cfg.config, cfg.startup_profile, cfg.source);
     let mut service = Service::new(
         move || backends::open_with(simulate, sim_load, sim_ignore_writes),
         opts,

@@ -131,6 +131,19 @@ fn parse_log_level(name: &str) -> Result<tracing::Level, String> {
 }
 
 impl Overrides {
+    /// A named file must load successfully, even if a flag would override its settings.
+    pub fn load(
+        self,
+        path: Option<&std::path::Path>,
+    ) -> Result<(ServiceConfig, config::PolicySource), String> {
+        let (base, origin) = match path {
+            Some(path) => (config::read_named(path)?.1, config::ConfigOrigin::Console),
+            None => (ServiceConfig::default(), config::ConfigOrigin::Defaults),
+        };
+        let source = config::PolicySource { origin, allow_unverified_override: self.allow_unverified };
+        Ok((self.over(base), source))
+    }
+
     /// `base` with each flag that was given put in place of its value.
     pub fn over(self, mut base: ServiceConfig) -> ServiceConfig {
         if let Some(t) = self.tick_ms {

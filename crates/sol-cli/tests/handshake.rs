@@ -62,7 +62,7 @@ fn hello(protocol: u32) -> Response {
 
 fn simulated_status() -> Response {
     let dir = tempfile::tempdir().unwrap();
-    let opts = ServiceOptions::from_config(dir.path().into(), &Default::default(), None, None);
+    let opts = ServiceOptions::from_config(dir.path().into(), &Default::default(), None, Default::default());
     let gpu = SimulatedGpu::new(SimConfig::default());
     let mut service = Service::with_devices(vec![Box::new(gpu)], opts, CompatMatrix::default());
     service.tick(Duration::from_secs(1));
