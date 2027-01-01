@@ -401,7 +401,12 @@ kept) and, when they are installed, `config.toml` (the service config) and
 - The service reads its config once, at start. A missing one means the defaults, with no policy
   caps. One that is untrusted, unreadable or invalid doesn't stop the service: it runs and
   monitors, but refuses every write except a return to stock, and each GPU's notices say why
-  (ADR 0003).
+  (ADR 0003). The service log keeps the diagnostic. Clients get a fixed explanation for
+  the rejection category, including when the startup profile is skipped.
+- `Service::write_policy` reports the startup settings even before device discovery. It
+  distinguishes defaults, an installed copy, a console file and a rejected copy. It records
+  an explicit `--allow-unverified` independently of the file's value. Rejection makes caps
+  unavailable in this snapshot. Protocol v5 still sends its existing caps object (ADR 0012).
 - The installed service's command line holds only `service` and, for a test install, the
   simulate flags.
 - In a console, `run --config <file>` and `run --startup-profile <file>` read the named files

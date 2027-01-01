@@ -3,7 +3,7 @@
 //! are trusted by [`crate::trust`], and the service runs [`crate::host::run`].
 
 use crate::cli::Simulation;
-use crate::config::{self, ServiceConfig};
+use crate::config;
 use crate::host::{self, HostConfig};
 use crate::registration::{self, CONFIG_FILE, LOG_DIR, Registration, SERVICE_NAME, STARTUP_PROFILE_FILE};
 use crate::startup_profile::{self, Change, Stored};
@@ -420,16 +420,12 @@ fn service_main(_arguments: Vec<OsString>) {
     let Some(sim) = SERVICE_SIMULATION.get().cloned() else { return };
     let state_dir = host::default_state_dir();
     // Read before logging starts, so the file's log level applies from the first line.
-    let (config, config_rejected) = match host::load_service_config(&state_dir.join(CONFIG_FILE)) {
-        config::Loaded::Missing => (ServiceConfig::default(), None),
-        config::Loaded::Trusted(c) => (c, None),
-        config::Loaded::Rejected(why) => (ServiceConfig::default(), Some(why)),
-    };
-    let _log = init_file_logging(&state_dir.join(LOG_DIR), config.log_level);
-    if let Some(why) = &config_rejected {
+    let (config, detail) = host::load_service_config(&state_dir.join(CONFIG_FILE)).into_startup();
+    let _log = init_file_logging(&state_dir.join(LOG_DIR), config.log_level());
+    if let Some(why) = detail {
         tracing::error!("service config rejected; writes are blocked until it is fixed: {why}");
     }
-    if let Err(e) = run_service(sim, config, config_rejected, state_dir) {
+    if let Err(e) = run_service(sim, config, state_dir) {
         tracing::error!("service failed: {e:#}");
     }
 }
@@ -450,12 +446,7 @@ fn init_file_logging(
     Some(guard)
 }
 
-fn run_service(
-    sim: Simulation,
-    config: ServiceConfig,
-    config_rejected: Option<String>,
-    state_dir: PathBuf,
-) -> Result<()> {
+fn run_service(sim: Simulation, config: config::StartupConfig, state_dir: PathBuf) -> Result<()> {
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     let status = service_control_handler::register(SERVICE_NAME, move |control| match control {
         ServiceControl::Stop | ServiceControl::Shutdown => {
@@ -490,7 +481,6 @@ fn run_service(
     let cfg = HostConfig {
         sim,
         config,
-        config_rejected,
         state_dir,
         pipe: sol_ipc::PIPE_NAME.into(),
         startup_profile,
