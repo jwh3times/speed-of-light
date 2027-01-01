@@ -97,8 +97,7 @@ _Avoid_: boot profile, default profile
 **App rule**:
 An application, identified by its executable's file name, paired with the **Profile** to apply
 while it runs. The **GUI** normally restores the previous settings when the application exits
-or the **GUI** quits, but a rejected **Service config** pauses both switching and restoration
-without deleting the rule.
+or the **GUI** quits, subject to the **Effective write policy**.
 _Avoid_: per-game profile, trigger
 
 **Service config**:
