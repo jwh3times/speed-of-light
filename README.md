@@ -314,10 +314,14 @@ start applies.
 The service config (`examples\config.toml` shows every key) holds your policy caps (the highest
 power limit and clock offsets the service will ever apply, whoever asks), the tick rate, the
 crash guard's stability window, the log level and `allow_unverified`. Without `--config` the
-service runs on the defaults, with no caps. If the installed copy can't be used (edited into
-something invalid, or changeable by a standard user), the service still runs and monitors but
-refuses every write except `sol reset` and `sol fan auto`, and `sol status` says why. Until your
-GPU and driver are in the compatibility matrix, the startup profile's power, clock and fan
+service runs on the defaults, with no caps. If the service can't trust, read or validate the
+installed copy, it keeps monitoring and refuses every write except `sol reset` and `sol fan auto`.
+Each GPU's notice in `sol status` and each refused write explain which check failed. Check the
+service log for details, especially if no GPU is present. Have an administrator correct the
+file and repeat the install command with the corrected `--config` file and the same startup
+profile and simulation options.
+
+Until your GPU and driver are in the compatibility matrix, the startup profile's power, clock and fan
 settings (all but `mode = "auto"`) stay blocked unless the config sets `allow_unverified = true`,
 and the service log shows the profile as not fully applied. `sol status` (and `sol --json status`)
 starts with the startup profile and what happened to it at this start (applied, applied in part,
