@@ -4,7 +4,11 @@ For [#24](https://github.com/jwh3times/speed-of-light/issues/24), [OVL-1 and OVL
 Intel's [PresentMon v2.6.1](https://github.com/GameTechDev/PresentMon/tree/v2.6.1#presentmon)
 uses Event Tracing for Windows (ETW) to observe presents without injecting code into the game.
 Both interfaces expose individual frames. The [Windows trial](#windows-trial) used a modified
-console reader. The SDK comparison covers source and documentation only.
+console reader. The [offline SDK measurement](capture-validation.md#offline-sdk-retention-measurement)
+exercises the pinned reader with synthetic samples. The
+[live SDK comparison](capture-validation.md#same-process-and-child-process-comparison)
+returned no rows in a Windows 11 guest whether the renderer ran inside the client
+or in a separate process.
 
 ## Capture and deployment
 
@@ -100,7 +104,9 @@ conditions and disclaimer in the accompanying materials. This review did not aud
 ## Overhead
 
 The [capture validation](capture-validation.md) reports the desktop pipeline and
-its limits. Production remains blocked. SDK overhead and integrated costs are unknown.
+its limits. The [desktop SDK trial](capture-validation.md#desktop-sdk-trial) measured
+the service and clients and found silent loss on reader overrun. Production remains
+blocked and integrated costs are unknown.
 
 Intel reports [less idle polling in 2.6.1](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1).
 Repeat the same game benchmark with capture off,

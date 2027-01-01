@@ -195,11 +195,48 @@ export function game(log) {
   };
 }
 
+// Sensitivity check for the paired Rally trials, not the live minute window.
+// Exactly 1000 intervals give ten samples for the 1% low and one for the 0.1%.
+export function compareWindows(pairs) {
+  const metric = () => ({ outside: 0, worstPercent: null });
+  const result = { windows: 0, average: metric(), low1: metric(), low01: metric() };
+  function compare(stat, limit, measured, reference) {
+    // Relative rate error is |reference duration / measured duration - 1|.
+    const difference = 100 * Math.abs(reference - measured);
+    if (difference > limit * measured) stat.outside++;
+    stat.worstPercent = Math.max(stat.worstPercent ?? 0, difference / measured);
+  }
+  const sum = values => values.reduce((total, ticks) => total + ticks, 0);
+  let streak = 0;
+  for (const [index, pair] of pairs.entries()) {
+    if (pair === null) {
+      streak = 0;
+      continue;
+    }
+    // Leave headroom for the sum of 1000 durations scaled by 100.
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+        !pair.every(t => Number.isInteger(t) && t > 0 && t <= Number.MAX_SAFE_INTEGER / 100_000)) {
+      throw Error("Invalid interval pair");
+    }
+    if (++streak < 1000) continue;
+    const window = pairs.slice(index - 999, index + 1);
+    const ranked = column => window.map(row => row[column]).sort((a, b) => b - a);
+    const measured = ranked(0);
+    const reference = ranked(1);
+    result.windows++;
+    compare(result.average, 1, sum(measured), sum(reference));
+    compare(result.low1, 2, sum(measured.slice(0, 10)), sum(reference.slice(0, 10)));
+    compare(result.low01, 2, measured[0], reference[0]);
+  }
+  return result;
+}
+
 if (import.meta.main) {
   const { readFileSync } = await import("node:fs");
   for (const path of process.argv.slice(2)) {
     const input = readFileSync(path, "utf8");
-    const result = path.endsWith(".json") ? trial(JSON.parse(input)) :
+    const result = path.endsWith(".pairs.json") ? compareWindows(JSON.parse(input)) :
+      path.endsWith(".json") ? trial(JSON.parse(input)) :
       path.endsWith(".txt") ? game(input) : report(input, { complete: true });
     console.log(JSON.stringify(result));
   }

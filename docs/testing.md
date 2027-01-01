@@ -309,7 +309,10 @@ rg -a -o -uuu $markers target/release-check
 
 Run `node --test scripts/validate-frames.test.mjs` to check frame rates and lows,
 gaps, delivery timing and trial accounting against synthetic data. CI runs these
-tests without a GPU or ETW. The separate [desktop benchmark](research/capture-validation.md#reproduce)
+tests without a GPU or ETW. The [paired replay](research/capture-validation.md#replay-every-uninterrupted-1000-interval-window)
+checks the two display clocks on saved durations. See the
+[collector decision](research/capture-validation.md#collector-decision) for the
+console, SDK and direct reader results. The separate [desktop benchmark](research/capture-validation.md#reproduce)
 uses live ETW traces and a simulated GPU for the fan deadline checks. Its
 [results](research/capture-validation.md#decision-by-gate) explain why production
 capture remains blocked.
