@@ -286,8 +286,9 @@ without a window reader. Native tray interaction, an actual Windows contrast
 theme, Narrator speech and their keyboard combinations on both Windows 10 and 11
 remain untested here. See [#267](https://github.com/jwh3times/speed-of-light/issues/267).
 Live measurement-to-display latency, game impact, resource budgets, driver and
-API coverage remain outside this simulation. The [live gate](research/capture-validation.md#decision-by-gate)
-and #225 remain unchanged.
+API coverage remain outside this simulation. See the
+[collector decision for #225](research/capture-validation.md#collector-decision)
+for the live measurements and their limits.
 
 **Release isolation passed.** Download the Windows x64 ZIP and `SHA256SUMS.txt`
 from [v0.24.44](https://github.com/jwh3times/speed-of-light/releases/tag/v0.24.44).
@@ -308,11 +309,13 @@ rg -a -o -uuu $markers target/release-check
 ### PresentMon capture validation
 
 Run `node --test scripts/validate-frames.test.mjs` to check frame rates and lows,
-gaps, delivery timing and trial accounting against synthetic data. CI runs these
-tests without a GPU or ETW. The [paired replay](research/capture-validation.md#replay-every-uninterrupted-1000-interval-window)
-checks the two display clocks on saved durations. See the
-[collector decision](research/capture-validation.md#collector-decision) for the
-console, SDK and direct reader results. The separate [desktop benchmark](research/capture-validation.md#reproduce)
+gaps, delivery timing and trial accounting against synthetic data. CI also
+replays the final desktop control (`after.pairs.json`) without a GPU or ETW.
+The [paired replay](research/capture-validation.md#replay-every-uninterrupted-1000-interval-window)
+compares the two display clocks across all seven saved runs. The manual
+[SDK retention probe](research/capture-validation.md#reproduce-the-offline-measurement)
+requires MinGW-w64 and the pinned PresentMon source. The separate
+[desktop benchmark](research/capture-validation.md#reproduce)
 uses live ETW traces and a simulated GPU for the fan deadline checks. Its
 [results](research/capture-validation.md#decision-by-gate) explain why production
 capture remains blocked.
