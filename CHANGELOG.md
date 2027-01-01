@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.24.50] - 2027-01-01
+
+### Changed
+
+- The release workflow now publishes the download page with Cloudflare’s `cf` CLI.
+  The download address stays the same and preview URLs remain disabled.
+
 ## [0.24.49] - 2027-01-01
 
 ### Fixed
