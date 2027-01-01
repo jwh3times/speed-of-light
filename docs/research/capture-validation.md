@@ -26,10 +26,15 @@ checks client behaviour and cooling independently of live display capture.
 | Display accuracy | Arithmetic passed on the same trace. Independent accuracy missing. | Missing | Failed the comparison with DXGI on both lows. Physical reference missing. |
 | Explicit loss versus stalls | Queue overflow detected. Live reader loss evidence missing. | Failed twice. Overruns looked like stalls. | Passed the injected interruption and pause trials. Late detection and healthy zero remain unverified. |
 | CPU and memory | Both failed | Measured CPU below 2%. One target exceeded 50 MiB by summed working set. Integrated cost missing. | Missing |
+| Dropped submissions versus missing events and healthy zero | Live evidence missing | Live evidence missing | Live evidence missing |
 | Game impact | Displayed baseline missing | Displayed baseline missing | Missing |
 | 250 ms updates and ≤500 ms to display | Failed with slow acknowledgements | Failed before rendering in one four-target trial. Polling every 250 ms did not guarantee delivery. | End-to-end latency missing |
 | Restricted execution, privacy and recovery | Partial identity checks. Failed sole-owner crash cleanup. | Unelevated query and normal cleanup passed. Cross-user and crash tests missing. | Clean shutdown in accepted trials. Production privileges and cross-user isolation missing. |
 | Concurrent simulated fan deadlines | Passed, 0 missed of 612 | Passed, 0 missed of 720 | Missing concurrent trial |
+
+Only the [scripted checks](../testing.md#simulated-frame-monitoring) distinguish
+a dropped submission from a missing observation and prove healthy zero. An
+empty poll, including a successful one, establishes none of those cases.
 
 The [remaining coverage](#sdk-comparison-and-remaining-coverage) applies to
 all candidates. Require an independent reference that identifies each
@@ -706,6 +711,27 @@ no interruptions. Final checks found no test processes or traces. This tests
 ordering on one private pipe. Production IPC, isolation between users, slow
 client backpressure and delayed source notifications remain unverified.
 
+### Replay the interruption counts without a desktop
+
+The [interruption sequences](../../scripts/fixtures/capture225/interruptions.json)
+retain durations and break reasons from the separate client's two rounds.
+The final digit identifies the round, except for `ring32`, the rejected
+32-slot trial. Each number is a complete interval in 100 ns ticks.
+Each string marks an interruption before the next interval. The ring
+and pressure tests both reported `counter`. No interval spans a break.
+
+1. Count numbers up to each string and then through the end of the array.
+   Compare these cumulative counts with the table above. Consecutive
+   strings count as separate breaks even when no new interval arrived.
+2. Check that `ring32` has 11 breaks. Each regular ring, pending, stop and
+   pressure sequence has one. Neither baseline nor stall has a break.
+3. Divide the largest number in each stall sequence by 10,000 to obtain
+   milliseconds. Check that each stop sequence ends with `"trace"`.
+
+These sequences reproduce interval counts and stall lengths. They omit
+process IDs, absolute timestamps, counters and rate messages. They cannot
+independently prove trace cleanup or the timeliness of a notification.
+
 ### Reproduce the client comparison
 
 Use the same original workspace and kit as above with the newer local prototype
@@ -790,7 +816,7 @@ both lows failed in every eligible window. With the reader off again, the
 1% low still failed in 167 windows. The clocks agreed on average FPS within
 1% throughout the eligible windows. This cannot tell us which clock was right.
 
-The [three replay inputs](../../scripts/fixtures/capture225) contain only
+The [seven paired inputs](../../scripts/fixtures/capture225) contain only
 duration pairs in 100 ns ticks, in observation order. The first value comes
 from the direct reader, the second from DXGI. For each recording, require a
 10 MHz clock, no reported interruptions and a unique game call bracket for
@@ -799,12 +825,22 @@ each captured present start. Match DXGI as in the
 Write one pair per adjacent change with consecutive IDs and both clocks
 increasing. Write `null` for any unmatched interval. Never join across it.
 The pilot, first two repeats and first marker control had no uninterrupted
-run of 1,000 intervals and therefore supply no eligible windows.
+run of 1,000 intervals and therefore supply no eligible windows. To check
+the pooled comparisons above, keep all non-null pairs in each file and
+rank each column independently. For each fraction use the rounded-up
+sample count divided by the sum of the selected durations in seconds.
+Removing nulls here pools completed intervals without forming new ones.
+The files omit the original timestamps, so they cannot verify the initial
+matching of process and display events.
 
 Run from the repository root with Node 26. No Windows kit or raw trace is
 needed. Each output line corresponds to one input file.
 
 ```powershell
+node scripts/validate-frames.mjs scripts/fixtures/capture225/pilot.pairs.json
+node scripts/validate-frames.mjs scripts/fixtures/capture225/repeat1.pairs.json
+node scripts/validate-frames.mjs scripts/fixtures/capture225/repeat2.pairs.json
+node scripts/validate-frames.mjs scripts/fixtures/capture225/before.pairs.json
 node scripts/validate-frames.mjs scripts/fixtures/capture225/gdi1.pairs.json
 node scripts/validate-frames.mjs scripts/fixtures/capture225/gdi2.pairs.json
 node scripts/validate-frames.mjs scripts/fixtures/capture225/after.pairs.json
@@ -852,6 +888,12 @@ foreach ($reader in 'off','gdi','gdi','off') {
 ```
 
 ## Offline simulator and recovery walkthroughs
+
+For the maintained equivalents in this checkout, use the
+[offline service walkthrough](../testing.md#offline-service-walkthrough)
+and `node --test scripts/validate-frames.test.mjs`. They exercise stalls,
+loss, recovery and arithmetic without the original browser prototype.
+The table below records the earlier browser observations only.
 
 The single-stream simulator on local branch `prototype/225-frame-simulator`
 at `8783f644dc737f67d0e6f75308af5f1c187958a3` runs without a collector, GPU,
