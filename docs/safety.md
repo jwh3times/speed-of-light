@@ -8,6 +8,8 @@ Change an invariant only alongside its test.
 
 | Invariant | Where | Guarded by |
 | --- | --- | --- |
+| The service distinguishes explicit GPU loss from unavailable sensors, even when the error text matches | NVIDIA UUID lookup and `Service::gpu_loss` | `tests::only_a_missing_known_uuid_turns_not_found_into_loss`, `service::service_distinguishes_gpu_loss_on_reads_from_a_missing_sensor` |
+| GPU loss interrupts the current tuning or reset plan. Earlier confirmed results stand, and a write interrupted during verification stays uncertain without a retry | `tuner::execute_with_loss`, `tuner::reset_with_loss` | `service::lost_power_verification_does_not_report_a_curve_as_applied`, `service::lost_fan_readback_is_uncertain_and_never_retried`, `service::reset_preserves_confirmed_items_and_the_stage_of_loss` |
 | Fan recovery targets only the selected GPU and preserves power and clocks, even with rejected config | `GuiCore::return_fans` | `recovery::rejected_config_allows_selected_fans_and_separate_stock_recovery` |
 | A lost reply to a manual write triggers a status refresh without resending the write | `GuiCore::write_once` | `recovery::a_lost_write_reply_refreshes_status_without_repeating_the_write` |
 | A delayed window action cannot answer a replacement question or recover a different GPU | `GuiCore::answer_shown`, `GuiCore::displayed_gpu` | `recovery::a_delayed_confirmation_cannot_authorize_a_new_tray_question`, `recovery::recovery_rejects_a_click_for_a_gpu_that_disappeared` |
@@ -16,7 +18,7 @@ Change an invariant only alongside its test.
 | Writes on an unverified driver/arch are blocked unless the user opts in | `tuner::compat_gate` | `tuner::tests::unverified_drivers_are_blocked_by_default`, `service::unverified_writes_are_blocked_unless_the_request_opts_in` |
 | Known-broken combinations are blocked even with the opt-in | `compat::lookup` (broken beats verified) | `tuner::tests::known_broken_is_blocked_even_when_unverified_is_allowed`, `compat::tests::broken_beats_verified_and_ranges_are_inclusive` |
 | The GUI offers *Apply anyway* only for an item blocked as `unverified`, never for one known to be broken; it asks first, naming the risk, and sends the opt-in on that one request to that one GPU, so nothing remembers it | `sol-gui` `GuiCore::apply_anyway` (the `cause` of protocol 4) | `sol-gui` `tuning::apply_anyway_asks_naming_the_risk_then_applies_that_once`, `tuning::an_item_known_broken_never_offers_apply_anyway`, `tuning::cancelling_apply_anyway_writes_nothing` |
-| Every write is read back; accepted-but-ignored writes are reported as `NotEnforced`. A fan write is read back as the driver's target where the driver reports one, because the fans' own speed lags while they spin up; a driver that ignores the write keeps its own target | `tuner::write_and_verify` (`verify_fan_duty`) | `tuner::tests::accepted_but_ignored_writes_are_not_enforced`, `tuner::tests::an_ignored_fan_write_is_caught_by_the_target_while_the_fans_ramp`, `tuner::tests::a_fan_write_is_not_reported_unenforced_while_the_fans_ramp`, and on recorded evidence `sol-core` `regressions::an_accepted_but_ignored_power_limit_is_reported_not_enforced`, `regressions::a_fan_target_the_driver_reports_is_applied_while_the_fans_still_spin_up` |
+| The tuner checks accepted power, clock and fixed-duty writes by reading them back. It reports accepted-but-ignored writes as `NotEnforced`. A fan write is read back as the driver's target where the driver reports one, because the fans' own speed lags while they spin up; a driver that ignores the write keeps its own target | `tuner::perform` (`verify_fan_duty`) | `tuner::tests::accepted_but_ignored_writes_are_not_enforced`, `tuner::tests::an_ignored_fan_write_is_caught_by_the_target_while_the_fans_ramp`, `tuner::tests::a_fan_write_is_not_reported_unenforced_while_the_fans_ramp`, and on recorded evidence `sol-core` `regressions::an_accepted_but_ignored_power_limit_is_reported_not_enforced`, `regressions::a_fan_target_the_driver_reports_is_applied_while_the_fans_still_spin_up` |
 | Returning to stock is never blocked by the matrix, whether a full reset or only handing the fans back to firmware (`sol fan auto`) | `tuner::reset`, `tuner::execute` (`FansAuto` skips the gate) | `tuner::tests::reset_restores_stock_and_verifies_it`, `tuner::tests::handing_fans_back_to_firmware_is_never_blocked_by_the_matrix`, `service::reset_returns_to_stock`, `service::sol_fan_auto_returns_fans_to_firmware_on_an_unverified_gpu_while_the_config_is_rejected`, `sol-gui` `tuning::return_to_stock_works_even_where_tuning_is_known_broken` |
 | Uninstall returns every GPU to stock, and says so when it can't | `reset_to_stock` | `service::uninstall_returns_every_gpu_to_stock`, `service::uninstall_reports_a_gpu_it_could_not_reset` |
 | Uninstalling a `--simulate` install writes to no real GPU, whichever version registered it; any other (or unreadable) install is reset | `registration::uninstall_resets_real_gpus` | `registration::tests::uninstalling_a_simulated_install_touches_no_real_gpu` |
@@ -38,6 +40,8 @@ Change an invariant only alongside its test.
 
 | Invariant | Where | Guarded by |
 | --- | --- | --- |
+| After GPU loss, the old curve stops. For a GPU known to have fans, the service attempts firmware handback on each successful telemetry poll until it succeeds, and at shutdown if still pending | `Managed::record_loss`, `Service::tick`, `Service::shutdown` | `service::unverified_fan_write_requires_handback_on_shutdown`, `service::interrupted_reset_retires_the_curve_and_retries_only_handback`, `service::loss_on_a_fanless_gpu_does_not_schedule_a_fan_write` |
+| NVIDIA handback attempts every fan and preserves loss alongside other failures. The service records explicit loss immediately, including during automatic fan operations | `hand_back_fans`, `Service::gpu_loss` | `tests::handback_reports_loss_even_after_an_earlier_error_and_attempts_every_fan`, `service::automatic_fan_operations_surface_loss_immediately` |
 | Duty is always in 0..=100; a non-finite value becomes 100 % | `units::Percent` | `units::tests::*` |
 | Curves must be monotonic (duty never falls as temperature rises) | `FanCurve::new` | `fan::tests::rejects_bad_curves` |
 | Output is never below the curve at the current temperature | `FanController::update` | property test `output_in_range_and_never_below_curve` |
@@ -147,8 +151,9 @@ accepted limits:
   from where it was, or a fixed fan duty) applied until something changes it. `sol probe` shows
   it, and `sol reset` through the service returns to stock. Only Ctrl+C and Ctrl+Break wait for
   the restore.
-- **GPU lost while running.** A driver update or reset under a running service isn't recovered
-  yet (#32).
+- **GPU lost while running.** The service can detect loss and attempt [fan handback](#fans)
+  through the existing device handle. It does not rediscover the card or enforce the
+  [recovery hold](adr/0014-require-explicit-clearance-after-gpu-loss.md) yet (#32).
 - **Sleep and resume.** Nobody has checked yet whether power and clock settings survive sleep
   (#33).
 - **Clock offsets are not stability-tested.** The tool verifies that the driver applied an

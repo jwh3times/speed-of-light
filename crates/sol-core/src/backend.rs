@@ -19,6 +19,15 @@ pub enum DeviceError {
 
 pub type DeviceResult<T> = Result<T, DeviceError>;
 
+/// The operation interrupted by explicit device loss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LossStage {
+    Read,
+    Write,
+    /// The driver accepted the write, but its effect is unknown.
+    Verification,
+}
+
 /// One GPU. Implementations must be thin: translate calls and errors, nothing else.
 /// Validation, policy and verification belong to [`crate::tuner`], not to backends.
 pub trait GpuDevice: Send + std::fmt::Debug {

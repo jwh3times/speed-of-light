@@ -2,9 +2,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use sol_core::backend::GpuDevice;
+use sol_core::backend::{Backend, DeviceError, GpuDevice, LossStage};
 use sol_core::compat::CompatMatrix;
 use sol_core::profile::{FanSetting, Profile};
+use sol_core::recording::replay::{Operation, Replay, Script};
 use sol_core::sim::{SimConfig, SimulatedGpu};
 use sol_core::tuner::{Outcome, SafetyPolicy};
 use sol_core::units::{MhzOffset, Percent};
@@ -113,6 +114,219 @@ fn run(svc: &mut Service, gpu: &SimulatedGpu, secs: u32) -> f32 {
 }
 
 const CURVE: &str = "[fan]\nmode = \"curve\"\npoints = [[40, 30], [60, 50], [75, 100]]\n";
+
+// Replay enforces the exact simulator calls, including no retry or fallback after loss.
+fn scripted(dir: &Path, gpu: &SimulatedGpu, calls: impl IntoIterator<Item = Operation>) -> (Service, Replay) {
+    let mut script = Script::default();
+    let id = script.add_device(gpu.info().clone()).unwrap();
+    script.discover(Duration::ZERO, Duration::ZERO, Ok(vec![id])).unwrap();
+    script.observe(id, Duration::ZERO, Duration::ZERO, Operation::Capabilities(gpu.capabilities())).unwrap();
+    for op in calls {
+        script.observe(id, Duration::ZERO, Duration::ZERO, op).unwrap();
+    }
+    let replay = Replay::new(script);
+    let svc =
+        Service::with_devices(replay.backend().devices().unwrap(), options(dir), CompatMatrix::default());
+    (svc, replay)
+}
+
+#[test]
+fn lost_fan_readback_is_uncertain_and_never_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let duty = Percent::clamped(60.0);
+    for readback in [
+        vec![Operation::FanTargets(Err(DeviceError::Lost))],
+        vec![
+            Operation::FanTargets(Err(DeviceError::NotSupported)),
+            Operation::Telemetry(Err(DeviceError::Lost)),
+        ],
+    ] {
+        let calls = [Operation::SetFansAuto(Ok(())), Operation::SetFanDuty(duty, Ok(()))];
+        let (mut svc, replay) = scripted(dir.path(), &gpu, calls.into_iter().chain(readback));
+        let reports = apply(&mut svc, profile("[fan]\nmode = \"fixed\"\nduty = 60\n"));
+        assert_eq!(svc.gpu_loss(&gpu.info().id), Some(LossStage::Verification));
+        assert!(
+            matches!(&reports[0].items[0].outcome, Outcome::Failed { error } if error.contains("unknown"))
+        );
+        replay.finish().unwrap();
+    }
+}
+
+#[test]
+fn unverified_fan_write_requires_handback_on_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::SetFanDuty(Percent::clamped(30.0), Ok(())),
+            Operation::FanTargets(Err(DeviceError::Lost)),
+            Operation::SetFansAuto(Ok(())),
+        ],
+    );
+    let reports = apply(&mut svc, profile("[fan]\nmode = \"fixed\"\nduty = 30\n"));
+    assert!(!reports[0].all_applied());
+    svc.shutdown();
+    replay.finish().unwrap();
+}
+
+#[test]
+fn loss_on_a_fanless_gpu_does_not_schedule_a_fan_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig { fan_count: 0, ..SimConfig::default() });
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [Operation::Telemetry(Err(DeviceError::Lost)), Operation::Telemetry(gpu.telemetry())],
+    );
+    svc.tick(SEC);
+    svc.tick(SEC);
+    assert_eq!(svc.gpu_loss(&gpu.info().id), Some(LossStage::Read));
+    svc.shutdown();
+    replay.finish().unwrap();
+}
+
+#[test]
+fn interrupted_reset_retires_the_curve_and_retries_only_handback() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::SetPowerLimit(sol_core::Milliwatts(320_000), Err(DeviceError::Lost)),
+            // Only the interrupted reset can have scheduled the handback.
+            Operation::Telemetry(Err(DeviceError::NoPermission)),
+            Operation::Telemetry(gpu.telemetry()),
+            Operation::SetFansAuto(Err(DeviceError::NoPermission)),
+            Operation::Telemetry(gpu.telemetry()),
+            Operation::SetFansAuto(Ok(())),
+            Operation::Telemetry(gpu.telemetry()),
+        ],
+    );
+    assert!(apply(&mut svc, profile(CURVE))[0].all_applied());
+    svc.handle(Request::Reset { device: None });
+    for _ in 0..4 {
+        svc.tick(SEC);
+    }
+    assert_eq!(svc.gpu_loss(&gpu.info().id), Some(LossStage::Write));
+    assert_eq!(fan_mode(&mut svc), FanModeView::Firmware);
+    svc.shutdown();
+    replay.finish().unwrap();
+}
+
+#[test]
+fn lost_power_verification_does_not_report_a_curve_as_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::SetPowerLimit(sol_core::Milliwatts(288_000), Ok(())),
+            Operation::TuningState(Err(DeviceError::Lost)),
+        ],
+    );
+    let reports = apply(&mut svc, profile(&format!("[power]\npercent = 90\n{CURVE}")));
+    assert_eq!(svc.gpu_loss(&gpu.info().id), Some(LossStage::Verification));
+    assert_eq!(reports[0].items.len(), 1);
+    assert!(matches!(reports[0].items[0].outcome, Outcome::Failed { .. }));
+    assert_eq!(fan_mode(&mut svc), FanModeView::Firmware);
+    replay.finish().unwrap();
+}
+
+#[test]
+fn reset_preserves_confirmed_items_and_the_stage_of_loss() {
+    use sol_core::{ClockDomain, Milliwatts};
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    for stage in [LossStage::Write, LossStage::Verification] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut calls = vec![
+            Operation::SetFansAuto(Ok(())),
+            Operation::SetPowerLimit(Milliwatts(320_000), Ok(())),
+            Operation::TuningState(gpu.tuning_state()),
+        ];
+        let result = if stage == LossStage::Write { Err(DeviceError::Lost) } else { Ok(()) };
+        calls.push(Operation::SetClockOffset(ClockDomain::Core, MhzOffset(0), result));
+        if stage == LossStage::Verification {
+            calls.push(Operation::TuningState(Err(DeviceError::Lost)));
+        }
+        let (mut svc, replay) = scripted(dir.path(), &gpu, calls);
+        let Response::Applied { reports } = svc.handle(Request::Reset { device: None }) else {
+            panic!("expected reset reports");
+        };
+        assert_eq!(svc.gpu_loss(&gpu.info().id), Some(stage));
+        let items = &reports[0].items;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].outcome, Outcome::Applied);
+        assert!(matches!(items[1].outcome, Outcome::Failed { .. }));
+        replay.finish().unwrap();
+    }
+}
+
+#[test]
+fn automatic_fan_operations_surface_loss_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let id = &gpu.info().id;
+    let lost = Operation::SetFansAuto(Err(DeviceError::Lost));
+    let (svc, replay) = scripted(dir.path(), &gpu, [lost.clone()]);
+    assert_eq!(svc.gpu_loss(id), Some(LossStage::Write));
+    replay.finish().unwrap();
+
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::Telemetry(gpu.telemetry()),
+            Operation::SetFanDuty(Percent::clamped(50.0), Err(DeviceError::Lost)),
+        ],
+    );
+    let curve = profile("[fan]\nmode = \"curve\"\npoints = [[20, 50], [90, 50]]");
+    assert!(apply(&mut svc, curve)[0].all_applied());
+    svc.tick(SEC);
+    assert_eq!(svc.gpu_loss(id), Some(LossStage::Write));
+    replay.finish().unwrap();
+
+    let (mut svc, replay) = scripted(dir.path(), &gpu, [Operation::SetFansAuto(Ok(())), lost]);
+    assert!(apply(&mut svc, profile(CURVE))[0].all_applied());
+    svc.shutdown();
+    assert_eq!(svc.gpu_loss(id), Some(LossStage::Write));
+    replay.finish().unwrap();
+}
+
+#[test]
+fn service_distinguishes_gpu_loss_on_reads_from_a_missing_sensor() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let id = &gpu.info().id;
+    let (mut ordinary, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::Telemetry(Err(DeviceError::Other(DeviceError::Lost.to_string()))),
+        ],
+    );
+    ordinary.tick(SEC);
+    assert_eq!(ordinary.gpu_loss(id), None);
+    replay.finish().unwrap();
+    let mut svc = service(dir.path(), &gpu);
+    gpu.with_faults(|f| f.temp_sensor_fails = true);
+    svc.tick(SEC);
+    assert_eq!(svc.gpu_loss(id), None);
+    gpu.with_faults(|f| f.device_lost = true);
+    svc.tick(SEC);
+    assert_eq!(svc.gpu_loss(id), Some(LossStage::Read));
+    // A new service encounters loss on the capability read before the first tick.
+    assert_eq!(service(dir.path(), &gpu).gpu_loss(id), Some(LossStage::Read));
+}
 
 #[test]
 fn fan_curve_keeps_a_loaded_gpu_out_of_thermal_slowdown() {
