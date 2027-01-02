@@ -420,6 +420,9 @@ kept) and, when they are installed, `config.toml` (the service config) and
   monitors, but refuses every write except a return to stock, and each GPU's notices say why
   (ADR 0003). The service log keeps the diagnostic. Clients get a fixed explanation for
   the rejection category, including when the startup profile is skipped.
+- The CLI and GUI use `StatusPolicy::summary` in `sol-ipc` for the same two lines of
+  effective settings. The GUI remembers the last rejection cause separately from the
+  connection. Only a valid healthy policy clears it. This history grants no permission.
 - `Service::write_policy` reports the startup settings even before device discovery. It
   distinguishes defaults, an installed copy, a console file and a rejected copy. It records
   an explicit `--allow-unverified` independently of the file's value. Rejection makes caps

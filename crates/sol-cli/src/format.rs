@@ -3,9 +3,10 @@
 use sol_core::device::{Capabilities, DeviceInfo, Telemetry};
 use sol_core::tuner::{ApplyReport, Outcome};
 use sol_ipc::{
-    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, PolicyCaps,
-    StartupProfileStatus,
+    BackendState, BackendStatus, DeviceStatus, FanModeView, NextStartupProfile, StartupProfileStatus,
 };
+#[cfg(test)]
+use sol_ipc::{PolicyCaps, policy::policy_caps_line};
 use std::fmt::Display;
 
 fn opt<T: Display>(v: Option<T>) -> String {
@@ -42,49 +43,16 @@ pub fn next_startup_profile_line(
 }
 
 pub fn policy_summary(policy: &sol_ipc::StatusPolicy) -> String {
-    use sol_ipc::{PolicyOrigin, UnverifiedRule};
-    let p = &policy.write_policy;
-    let origin = match p.origin {
-        PolicyOrigin::Defaults => "defaults",
-        PolicyOrigin::Installed => "installed",
-        PolicyOrigin::Console => "console",
-        PolicyOrigin::Rejected => "rejected",
-    };
-    let overrides = if p.overrides.is_empty() { "none" } else { "allow_unverified" };
-    let rule = match p.unverified {
-        UnverifiedRule::RequiresOptIn => "requires opt-in",
-        UnverifiedRule::AllowedByDefault => "allowed by default",
-        UnverifiedRule::Blocked => "blocked",
-    };
-    let mut summary = format!("write policy: {origin}, overrides: {overrides}, unverified: {rule}\n");
-    if let Some(caps) = policy.policy_caps {
-        summary += &policy_caps_line(&caps);
-    } else if let Some(r) = &p.rejection {
+    let mut summary = policy.summary();
+    if let Some(r) = &policy.write_policy.rejection {
         summary += &format!(
-            "policy caps: unavailable\nTuning blocked because {}. \
+            "\nTuning blocked because {}. \
             Use `sol reset` or `sol fan auto` for recovery. Ask an administrator to correct \
             the service config and reinstall with `sol-service install --config <file>`.",
             r.reason
         );
     }
     summary
-}
-
-/// The policy caps in force, each or "uncapped", or "none" when nothing is capped.
-pub fn policy_caps_line(c: &PolicyCaps) -> String {
-    if *c == PolicyCaps::default() {
-        return "policy caps: none".into();
-    }
-    fn cap<T>(v: Option<T>, show: impl Fn(T) -> String) -> String {
-        v.map_or_else(|| "uncapped".into(), show)
-    }
-    let offset = |m| format!("±{m} MHz");
-    format!(
-        "policy caps: power {}, core offset {}, memory offset {}",
-        cap(c.max_power_percent, |p| format!("{p}%")),
-        cap(c.max_core_offset_mhz, offset),
-        cap(c.max_memory_offset_mhz, offset),
-    )
 }
 
 /// What the service is waiting for, or why it has no GPU. `None` when there is nothing to say.

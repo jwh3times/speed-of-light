@@ -118,6 +118,7 @@ mod app {
     /// *Automatic switching* is ticked.
     #[derive(PartialEq)]
     struct TrayMenu {
+        warning: Option<String>,
         profiles: Vec<TrayProfile>,
         can_apply: bool,
         switching: bool,
@@ -469,6 +470,7 @@ mod app {
             let tuning = core.tuning();
             // From the same listing of the folder as the window's.
             let shown = TrayMenu {
+                warning: view.tray_warning.clone(),
                 profiles: tuning.manager.tray_profiles(),
                 can_apply: tuning.can_apply,
                 switching: tuning.manager.apps.switching,
@@ -492,7 +494,11 @@ mod app {
     /// The tray's menu: Open, *Apply profile ▸* with the saved profiles, Return to stock,
     /// *Automatic switching* (ticked when on), Quit.
     fn tray_menu(app: &AppHandle, shown: &TrayMenu) -> tauri::Result<Menu<Wry>> {
-        let open = MenuItem::with_id(app, "open", "Open Speed of Light", true, None::<&str>)?;
+        let label = shown.warning.as_ref().map_or_else(
+            || "Open Speed of Light".to_string(),
+            |warning| format!("Open Speed of Light — {warning}"),
+        );
+        let open = MenuItem::with_id(app, "open", label, true, None::<&str>)?;
         let apply = Submenu::with_id(app, "apply", "Apply profile", shown.can_apply)?;
         if shown.profiles.is_empty() {
             apply.append(&MenuItem::with_id(
@@ -690,7 +696,7 @@ mod app {
                 // The first poll fills in the saved profiles and the switching setting.
                 let menu = tray_menu(
                     app.handle(),
-                    &TrayMenu { profiles: vec![], can_apply: false, switching: true },
+                    &TrayMenu { warning: None, profiles: vec![], can_apply: false, switching: true },
                 )?;
                 let shared = Arc::clone(&gui);
                 let mut tray = TrayIconBuilder::with_id(TRAY)

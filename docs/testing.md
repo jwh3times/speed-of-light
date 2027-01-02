@@ -763,6 +763,41 @@ debugger (the Chrome DevTools Protocol), as #64's, #67's and #69's checks were (
 - The tray menu, UAC prompts, the `Run` key at login and Narrator stay on the manual checklist.
   The debugger can't reach them.
 
+### Windows write policy walkthrough (#284)
+
+Ran the debug GUI on Windows with two simulated GPUs, a private pipe and a scratch
+profile folder. The console service ran with `--simulate 2 --allow-unverified` and a
+console service config. A local pipe adapter forwarded requests to that simulator and
+scripted the rejection, guard and missing-policy fields in Status replies. No installed
+service or GPU hardware was involved. The service tests cover actual config rejection.
+
+1. **Healthy.** The Dashboard showed console origin, the explicit override, unverified
+   writes allowed by default, 95% power, ±100 MHz core and uncapped memory. An app
+   rule matching the running GUI applied a saved profile to `sim:0` once, including
+   fixed fan duty at 75%.
+2. **Rejected with a tripped guard.** The Dashboard showed blocked writes and
+   unavailable caps. The policy warning stayed above the guard across all four tabs.
+   The tray tooltip and native Open command named both warnings. Shift+F10 opened
+   the menu. Apply profile was disabled, Return to stock and Automatic switching
+   remained available, and Open returned to the window. Clearing the guard left
+   the rejection and its recovery and administrator instructions visible.
+3. **Recovery.** Return fans to firmware sent only `SetFan` with `auto` for `sim:0`.
+   The result reported unchanged power and clocks. Return to stock sent a separate
+   reset to the same GPU and restored 320 W and firmware control. The simulator
+   test `rejected_config_allows_selected_fans_and_separate_stock_recovery` also
+   compares tuning state before and after each operation.
+4. **Invalid then healthy.** Omitting the policy showed an invalid response and
+   identified the rejection as last known. Restoring the healthy response cleared
+   both warnings and reenabled tray Apply profile. The manual reset stood with
+   the matched executable still running. No extra writes arrived. Tray Quit
+   exited successfully and the debugging port closed.
+5. **Access.** Tab moved from the GPU picker through both recovery controls to the
+   active tab. Right Arrow cycled the tabs. WebView2's accessibility tree exposed
+   named policy, warning and crash guard regions and distinct button descriptions.
+   The live region announced both warnings together without repeating the pause
+   reason. This checked screen-reader input. Narrator speech and native contrast
+   themes remain manual checks in the pass below.
+
 ### GUI accessibility pass (manual, GUI-5)
 
 Every part of the GUI can be used with only a keyboard, with Narrator, and in high contrast. A

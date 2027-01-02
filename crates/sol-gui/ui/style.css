@@ -159,6 +159,12 @@ h4 {
   display: none !important;
 }
 
+#policy-summary {
+  margin: 0;
+  white-space: pre-line;
+  user-select: text;
+}
+
 .banner {
   display: block;
   margin: 16px 0 0;

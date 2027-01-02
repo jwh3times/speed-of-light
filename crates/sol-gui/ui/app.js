@@ -3,7 +3,7 @@
 // it found, so the window never waits on the pipe. A control's `command` event runs one core
 // command, and the view it returns is shown at once.
 
-import { focusTrail, restoreFocus } from "./components.js";
+import { focusTrail, restoreFocus, setText } from "./components.js";
 import "./tuning.js";
 import "./profiles.js";
 import "./history.js";
@@ -14,6 +14,8 @@ const POLL_MS = 1000;
 const $ = (selector) => document.querySelector(selector);
 const announcer = $("#announce");
 const serviceBanner = $("sol-service-banner");
+const policyWarning = $("#policy-warning");
+const policySummary = $("#policy-summary");
 const guardBanner = $("sol-guard-banner");
 const startupProfile = $("sol-startup-profile");
 const backends = $("sol-backends");
@@ -62,8 +64,8 @@ function say(text) {
 
 function announce(view) {
   if (view.status_line === lastStatusLine) return;
-  // Not on the first view: the page itself says that much.
-  if (lastStatusLine !== null) say(view.status_line);
+  // Announce warnings even when the first poll already found them.
+  if (lastStatusLine !== null || view.policy_warning || view.guard) say(view.status_line);
   lastStatusLine = view.status_line;
 }
 
@@ -93,6 +95,9 @@ function render(view) {
   const connected = view.service.state === "connected";
   setVersion(connected ? `Service ${view.service.service_version}` : "");
   serviceBanner.update(view.service);
+  setText(policySummary, view.policy_summary);
+  policyWarning.hidden = !view.policy_warning;
+  setText(policyWarning.querySelector(".banner-fix"), view.policy_warning ?? "");
   guardBanner.update(view.guard, view.controls_enabled);
   renderGpus(view.devices, connected);
   startupProfile.update(view.startup_profile);
