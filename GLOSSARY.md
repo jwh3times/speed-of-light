@@ -84,6 +84,24 @@ else, in case an earlier instance died while driving them.
 
 ## Profiles and safety
 
+The next three terms describe the recovery design in
+[ADR 0014](docs/adr/0014-require-explicit-clearance-after-gpu-loss.md).
+The **Service** [cannot yet recover a GPU lost while running](docs/safety.md#known-gaps).
+
+**GPU loss**:
+An explicit report from the **Backend** that the **Service** has lost access to a GPU it
+previously managed. A failed sensor reading alone does not establish GPU loss.
+
+**Recovering GPU**:
+A GPU the **Service** is trying to manage again after **GPU loss**. Recovery requires the
+same GPU to return, its capabilities to be checked again and **Firmware control** to be
+confirmed for every fan it has.
+
+**Recovery hold**:
+A block on manual and automatic tuning for one GPU after **GPU loss** or when the
+**Service** cannot rule out a loss. It survives restarts until the user clears it for
+that GPU, independently of the **Crash guard**.
+
 **Profile**:
 A named set of power, clock and fan settings to apply to a GPU.
 _Avoid_: preset, config
@@ -140,16 +158,16 @@ The card's default power limit, zero clock offsets and firmware control.
 _Avoid_: default, factory settings
 
 **Crash guard**:
-The record that a profile changing power or clocks is still on trial. If it is still present
-when the service next starts, that profile is not applied again.
+The shared safeguard that prevents a **Profile** changing power or clocks from being applied
+at startup after an interrupted trial.
 _Avoid_: sentinel, safe mode
 
 **Stability window**:
 How long a profile must run before the crash guard counts it as having survived.
 
 **Graceful stop**:
-The service ending because it was asked to (a stop request, system shutdown, Ctrl+C): fans go
-back to firmware control and the crash guard is cleared. Power and clock settings stay applied.
+The **Service** ending on request and attempting to return reachable fans to **Firmware control**
+while leaving power and clock settings applied. A graceful stop normally clears the **Crash guard**.
 _Avoid_: shutdown (on its own), exit
 
 **Killed**:
