@@ -154,6 +154,72 @@ fn lost_fan_readback_is_uncertain_and_never_retried() {
 }
 
 #[test]
+fn unverified_fan_write_requires_handback_on_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::SetFanDuty(Percent::clamped(30.0), Ok(())),
+            Operation::FanTargets(Err(DeviceError::Lost)),
+            Operation::SetFansAuto(Ok(())),
+        ],
+    );
+    let reports = apply(&mut svc, profile("[fan]\nmode = \"fixed\"\nduty = 30\n"));
+    assert!(!reports[0].all_applied());
+    svc.shutdown();
+    replay.finish().unwrap();
+}
+
+#[test]
+fn loss_on_a_fanless_gpu_does_not_schedule_a_fan_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig { fan_count: 0, ..SimConfig::default() });
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [Operation::Telemetry(Err(DeviceError::Lost)), Operation::Telemetry(gpu.telemetry())],
+    );
+    svc.tick(SEC);
+    svc.tick(SEC);
+    assert_eq!(svc.gpu_loss(&gpu.info().id), Some(LossStage::Read));
+    svc.shutdown();
+    replay.finish().unwrap();
+}
+
+#[test]
+fn interrupted_reset_retires_the_curve_and_retries_only_handback() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = SimulatedGpu::new(SimConfig::default());
+    let (mut svc, replay) = scripted(
+        dir.path(),
+        &gpu,
+        [
+            Operation::SetFansAuto(Ok(())),
+            Operation::SetPowerLimit(sol_core::Milliwatts(320_000), Err(DeviceError::Lost)),
+            // Only the interrupted reset can have scheduled the handback.
+            Operation::Telemetry(Err(DeviceError::NoPermission)),
+            Operation::Telemetry(gpu.telemetry()),
+            Operation::SetFansAuto(Err(DeviceError::NoPermission)),
+            Operation::Telemetry(gpu.telemetry()),
+            Operation::SetFansAuto(Ok(())),
+            Operation::Telemetry(gpu.telemetry()),
+        ],
+    );
+    assert!(apply(&mut svc, profile(CURVE))[0].all_applied());
+    svc.handle(Request::Reset { device: None });
+    for _ in 0..4 {
+        svc.tick(SEC);
+    }
+    assert_eq!(svc.gpu_loss(&gpu.info().id), Some(LossStage::Write));
+    assert_eq!(fan_mode(&mut svc), FanModeView::Firmware);
+    svc.shutdown();
+    replay.finish().unwrap();
+}
+
+#[test]
 fn lost_power_verification_does_not_report_a_curve_as_applied() {
     let dir = tempfile::tempdir().unwrap();
     let gpu = SimulatedGpu::new(SimConfig::default());

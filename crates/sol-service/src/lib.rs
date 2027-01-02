@@ -152,6 +152,8 @@ enum FanMode {
 struct Managed {
     dev: Box<dyn GpuDevice>,
     loss: Option<LossStage>,
+    // The last known fan mode cannot tell us whether a partial write took effect.
+    handback_pending: bool,
     caps: Option<Capabilities>,
     telemetry: Option<Telemetry>,
     telemetry_error: Option<String>,
@@ -161,6 +163,14 @@ struct Managed {
 }
 
 impl Managed {
+    fn record_loss(&mut self, stage: LossStage) {
+        self.loss.get_or_insert(stage);
+        if !self.handback_pending && self.caps.as_ref().is_some_and(|c| c.fans.is_some()) {
+            self.handback_pending = true;
+            self.notice("GPU lost, fan control unknown until firmware handback succeeds");
+        }
+    }
+
     fn notice(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
         tracing::warn!(device = %self.dev.info().id, "{msg}");
@@ -181,11 +191,14 @@ impl Managed {
     fn fans_to_firmware(&mut self, why: &str) {
         if let Err(e) = self.dev.set_fans_auto() {
             if e == DeviceError::Lost {
-                self.loss.get_or_insert(LossStage::Write);
+                self.record_loss(LossStage::Write);
             }
             self.notice(format!("{why}; returning fans to firmware FAILED: {e}"));
-        } else if !why.is_empty() {
-            self.notice(format!("{why}; fans returned to firmware control"));
+        } else {
+            self.handback_pending = false;
+            if !why.is_empty() {
+                self.notice(format!("{why}; fans returned to firmware control"));
+            }
         }
         self.fan = FanMode::Firmware;
     }
@@ -362,6 +375,7 @@ impl Service {
             let mut m = Managed {
                 dev,
                 loss,
+                handback_pending: false,
                 caps,
                 telemetry: None,
                 telemetry_error: None,
@@ -376,7 +390,7 @@ impl Service {
             {
                 tracing::debug!(device = %m.dev.info().id, error = %e, "could not reset fans at startup");
                 if e == DeviceError::Lost {
-                    m.loss.get_or_insert(LossStage::Write);
+                    m.record_loss(LossStage::Write);
                 }
             }
             // Tools seen while waiting for the driver (they start at login) concern this GPU too.
@@ -553,7 +567,7 @@ impl Service {
             let (report, loss) =
                 tuner::execute_with_loss(m.dev.as_mut(), &profile.name, &plan, &self.matrix, &policy);
             if let Some(stage) = loss {
-                m.loss.get_or_insert(stage);
+                m.record_loss(stage);
                 reports.push(report);
                 continue;
             }
@@ -579,7 +593,10 @@ impl Service {
                         m.fan = FanMode::Fixed(*duty);
                     }
                 }
-                (Some(FanSetting::Auto), _) if fan_ok("fans auto") => m.fan = FanMode::Firmware,
+                (Some(FanSetting::Auto), _) if fan_ok("fans auto") => {
+                    m.fan = FanMode::Firmware;
+                    m.handback_pending = false;
+                }
                 _ => {}
             }
             m.profile = Some(profile.name.clone());
@@ -593,9 +610,12 @@ impl Service {
         for m in self.devices.iter_mut().filter(|m| device.is_none_or(|id| *id == m.dev.info().id)) {
             let Some(caps) = m.caps.clone() else { continue };
             let (report, loss) = tuner::reset_with_loss(m.dev.as_mut(), &caps);
+            if report.items.iter().any(|i| i.feature == Feature::FanControl && i.outcome.is_success()) {
+                m.handback_pending = false;
+            }
             reports.push(report);
             if let Some(stage) = loss {
-                m.loss.get_or_insert(stage);
+                m.record_loss(stage);
                 continue;
             }
             m.fan = FanMode::Firmware;
@@ -625,10 +645,16 @@ impl Service {
                 Err(e) => {
                     m.telemetry_error = Some(e.to_string());
                     if e == DeviceError::Lost {
-                        m.loss.get_or_insert(LossStage::Read);
+                        m.record_loss(LossStage::Read);
                         m.telemetry = None;
                     }
                 }
+            }
+            if m.handback_pending {
+                if m.telemetry_error.is_none() {
+                    m.fans_to_firmware("GPU loss interrupted fan control");
+                }
+                continue;
             }
             let temp = if m.telemetry_error.is_none() {
                 m.telemetry.as_ref().and_then(|t| t.gpu_temp)
@@ -663,10 +689,8 @@ impl Service {
                                     *last_written = Some(duty);
                                     *failures = 0;
                                 }
+                                Err(DeviceError::Lost) => m.record_loss(LossStage::Write),
                                 Err(e) => {
-                                    if e == DeviceError::Lost {
-                                        m.loss.get_or_insert(LossStage::Write);
-                                    }
                                     *failures += 1;
                                     if *failures >= MAX_FAN_WRITE_FAILURES {
                                         m.fans_to_firmware(&format!(
@@ -727,7 +751,7 @@ impl Service {
     /// Power and clock settings stay applied; only [`reset_to_stock`] (uninstall) removes them.
     pub fn shutdown(&mut self) {
         for m in &mut self.devices {
-            if !matches!(m.fan, FanMode::Firmware) {
+            if m.handback_pending || !matches!(m.fan, FanMode::Firmware) {
                 m.fans_to_firmware("service stopping");
             }
         }

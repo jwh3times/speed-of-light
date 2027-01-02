@@ -40,6 +40,7 @@ Change an invariant only alongside its test.
 
 | Invariant | Where | Guarded by |
 | --- | --- | --- |
+| After GPU loss, a previous curve cannot resume and an uncertain fan write still requires firmware handback on the next successful sample or shutdown | `Managed::record_loss`, `Service::tick`, `Service::shutdown` | `service::unverified_fan_write_requires_handback_on_shutdown`, `service::interrupted_reset_retires_the_curve_and_retries_only_handback` |
 | NVIDIA handback attempts every fan and preserves loss alongside other failures. The service records explicit loss immediately, including during automatic fan operations | `hand_back_fans`, `Service::gpu_loss` | `tests::handback_reports_loss_even_after_an_earlier_error_and_attempts_every_fan`, `service::automatic_fan_operations_surface_loss_immediately` |
 | Duty is always in 0..=100; a non-finite value becomes 100 % | `units::Percent` | `units::tests::*` |
 | Curves must be monotonic (duty never falls as temperature rises) | `FanCurve::new` | `fan::tests::rejects_bad_curves` |
