@@ -199,7 +199,7 @@ class AppRules extends HTMLElement {
     const help = el(
       "p",
       "quiet",
-      "While Speed of Light runs in the tray, an application with a rule gets its profile when it starts, and the GPUs go back to what they had when it exits. Applying a profile or returning to stock by hand ends a switch. Nothing switches while the tray isn't running.",
+      "While Speed of Light runs in the tray, each rule applies a profile on launch. On exit, the GUI restores the previous settings only if the switch still applies and the service allows it. Applying a profile by hand or using either recovery button ends a switch.",
     );
 
     const toggle = el("div", "set-row");

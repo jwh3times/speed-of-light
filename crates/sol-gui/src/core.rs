@@ -54,7 +54,7 @@ pub struct GuiCore<C: Connector> {
     /// The app rules (#19), beside the profile folder.
     rules: RulesFile,
     switcher: Switcher,
-    /// How many connections the GUI has opened: a switch remembers the one it was applied over.
+    /// A manual override stands for the lifetime of the connection that observed it.
     connections: u64,
 }
 
@@ -754,6 +754,10 @@ impl<C: Connector> GuiCore<C> {
                 Some(format!("Automatic switching is off: {why}")),
             ),
         };
+        // A reconnect can outlast an application. Observe launches and exits
+        // after the status request, including while switching is paused.
+        let off = !rules.switching && self.switcher.switch.is_none();
+        let devices = if off { None } else { self.switching_devices().await };
         let exes = match self.platform.running_executables() {
             Ok(e) => e,
             Err(why) => {
@@ -763,65 +767,24 @@ impl<C: Connector> GuiCore<C> {
             }
         };
         self.switcher.observe(&rules, &exes);
-        // Off with nothing to switch back from: nothing to send.
-        if !rules.switching && self.switcher.switch.is_none() {
+        if off {
             self.switcher.paused = off_because;
             return;
         }
-        let devices = match self.read_status().await {
-            Ok(Response::Status { devices, guard: None, .. }) => devices,
-            Ok(Response::Status { guard: Some(g), .. }) => {
-                self.switcher.paused = Some(format!(
-                    "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
-                    g.profile
-                ));
-                return;
-            }
-            Ok(other) => {
-                self.switcher.paused =
-                    Some(format!("Automatic switching is waiting: {}", unexpected(&other)));
-                return;
-            }
-            Err(why) => {
-                self.switcher.paused = Some(format!("Automatic switching is waiting: {}", why.title()));
-                return;
-            }
-        };
-        self.switcher.paused = None;
-        // Turned off (or the file broke) during a switch: back, as an exit would.
+        let Some(devices) = devices else { return };
         if !rules.switching {
             self.switcher.paused = off_because;
             self.switch_back().await;
             return;
         }
-        self.switcher.connected(self.connections);
 
-        // Is the switch still what the service has? A change on the same connection was made by
-        // someone else, and stands. Across a new one (a reconnect, a service restart), the switch
-        // is applied again.
-        let mut again = false;
-        if let Some(s) = &mut self.switcher.switch {
-            let holds = s.devices.iter().all(|id| {
-                devices
-                    .iter()
-                    .any(|d| d.info.id == *id && d.active_profile.as_deref() == Some(s.profile.as_str()))
-            });
-            if s.connection == self.connections && !holds {
-                self.switcher.step_aside("the profile was changed by hand", self.connections);
-            } else if holds {
-                s.connection = self.connections;
-            } else {
-                again = true;
-            }
+        if self.switcher.reconciled(self.connections, &devices) {
+            return;
         }
-
         let wanted = self.switcher.wanted(&rules).cloned();
         match (self.switcher.switch.clone(), wanted) {
             (None, None) => {}
             (None, Some(rule)) => self.switch_to(rule, None, &devices).await,
-            // Across a service restart, what it put back (its startup profile) is what the switch
-            // returns to.
-            (Some(_), Some(rule)) if again => self.switch_to(rule, None, &devices).await,
             (Some(s), Some(rule)) if s.profile != rule.profile => {
                 self.switch_to(rule, Some(s.before), &devices).await;
             }
@@ -832,6 +795,43 @@ impl<C: Connector> GuiCore<C> {
             }
             (Some(_), None) => self.switch_back().await,
         }
+    }
+
+    /// Even shutdown needs a current policy, a clear guard and ownership of the switch.
+    async fn switching_devices(&mut self) -> Option<Vec<DeviceStatus>> {
+        let devices = match self.read_status().await {
+            Ok(Response::Status { devices, guard: None, policy, .. }) => {
+                if let Err(reason) = StatusPolicy::tuning_caps(policy.as_ref()) {
+                    self.switcher.paused = Some(format!("Automatic switching is paused: {reason}."));
+                    return None;
+                }
+                devices
+            }
+            Ok(Response::Status { guard: Some(g), .. }) => {
+                self.switcher.paused = Some(format!(
+                    "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
+                    g.profile
+                ));
+                return None;
+            }
+            Ok(other) => {
+                self.switcher.paused =
+                    Some(format!("Automatic switching is waiting: {}", unexpected(&other)));
+                return None;
+            }
+            Err(why) => {
+                self.switcher.paused = Some(format!("Automatic switching is waiting: {}", why.title()));
+                return None;
+            }
+        };
+        self.switcher.paused = None;
+        self.switcher.connected(self.connections);
+        if let Some(s) = &self.switcher.switch
+            && !s.still_active(&devices)
+        {
+            self.switcher.step_aside("the profile was changed by hand", self.connections);
+        }
+        Some(devices)
     }
 
     /// Apply `rule`'s profile. `before` is what a switch already in effect returns to; a first
@@ -864,7 +864,6 @@ impl<C: Connector> GuiCore<C> {
                     profile: profile.name,
                     before,
                     devices: reports.into_iter().map(|r| r.device).collect(),
-                    connection: self.connections,
                     partial,
                 });
             }
@@ -899,18 +898,29 @@ impl<C: Connector> GuiCore<C> {
                 Err(why) => Some(why),
             },
         };
+        // A reset is one request per GPU. Keep only the outstanding targets
+        // under the same checks as a live switch between requests.
+        self.switcher.switch = Some(s);
         let mut failed = None;
-        for id in &s.devices {
-            match self.write_once(&Request::Reset { device: Some(id.clone()) }).await {
+        while let Some(active) = self.switcher.switch.as_mut() {
+            let Some(id) = active.devices.pop() else { break };
+            match self.write_once(&Request::Reset { device: Some(id) }).await {
                 Ok(Response::Applied { .. }) => {}
                 Ok(Response::Error { message }) => failed = Some(message),
                 Ok(other) => failed = Some(unexpected(&other)),
                 Err(why) => {
+                    self.switcher.switch = None;
                     self.switcher.message = Some(why);
                     return;
                 }
             }
+            if self.switcher.switch.as_ref().is_some_and(|s| !s.devices.is_empty())
+                && self.switching_devices().await.is_none()
+            {
+                return;
+            }
         }
+        let Some(s) = self.switcher.switch.take() else { return };
         self.switcher.message = match (failed, stock_because) {
             (Some(why), _) => Some(format!("The GPUs didn't return to stock after {}: {why}", s.app)),
             (None, Some(why)) => Some(format!("Back to stock after {}: {why}.", s.app)),
@@ -958,10 +968,12 @@ impl<C: Connector> GuiCore<C> {
         }
     }
 
-    /// Switch back before the GUI quits, so quitting leaves no application's profile applied.
+    /// Restore only a current switch that the service still allows us to end.
     pub async fn end_switch(&mut self) {
         self.switcher.ended = true;
-        self.switch_back().await;
+        if self.switcher.switch.is_some() && self.switching_devices().await.is_some() {
+            self.switch_back().await;
+        }
     }
 
     /// *Automatic switching*: off ends the switch in effect; on switches at once for an
@@ -1342,12 +1354,16 @@ impl<C: Connector> GuiCore<C> {
                     if previous != c.policy {
                         self.tuning.discard_write_consent();
                     }
+                    if previous != c.policy || matches!(response, Response::Status { guard: Some(_), .. }) {
+                        self.switcher.interrupt(self.connections);
+                    }
                     return Ok(response);
                 }
                 Err(_) => self.connection = None,
             }
         }
         self.tuning.discard_write_consent();
+        self.switcher.interrupt(self.connections);
         let mut c = self.connect().await?;
         self.connections += 1;
         let response =
@@ -1373,6 +1389,7 @@ impl<C: Connector> GuiCore<C> {
             _ => {}
         }
         self.connection = None;
+        self.switcher.lost_reply();
         self.poll().await;
         self.tuning.show(ApplyResult { number: 0, what: What::Unknown, devices: Vec::new(), error: None });
         Err("Write outcome unknown. Check the current status before trying again.".into())
