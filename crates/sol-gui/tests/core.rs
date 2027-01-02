@@ -497,6 +497,9 @@ async fn rejection_outlasts_guard_clear_and_disconnect_until_a_healthy_status() 
     assert!(both.status_line.contains("could not be trusted"));
     assert!(both.status_line.contains("crash guard"));
     assert!(!both.status_line.contains("until it is cleared"));
+    let pause = client.tuning().manager.apps.line.unwrap();
+    assert!(pause.contains("could not be trusted"), "{pause}");
+    assert!(!pause.contains("Clear it to switch again"));
     assert!(both.policy_summary.contains("unverified: blocked\npolicy caps: unavailable"));
     client.clear_guard().await.unwrap();
     client.check_apps().await;

@@ -800,19 +800,19 @@ impl<C: Connector> GuiCore<C> {
     /// Even shutdown needs a current policy, a clear guard and ownership of the switch.
     async fn switching_devices(&mut self) -> Option<Vec<DeviceStatus>> {
         let devices = match self.read_status().await {
-            Ok(Response::Status { devices, guard: None, policy, .. }) => {
+            Ok(Response::Status { devices, guard, policy, .. }) => {
                 if let Err(reason) = StatusPolicy::tuning_caps(policy.as_ref()) {
                     self.switcher.paused = Some(format!("Automatic switching is paused: {reason}."));
                     return None;
                 }
+                if let Some(g) = guard {
+                    self.switcher.paused = Some(format!(
+                        "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
+                        g.profile
+                    ));
+                    return None;
+                }
                 devices
-            }
-            Ok(Response::Status { guard: Some(g), .. }) => {
-                self.switcher.paused = Some(format!(
-                    "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
-                    g.profile
-                ));
-                return None;
             }
             Ok(other) => {
                 self.switcher.paused =

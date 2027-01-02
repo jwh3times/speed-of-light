@@ -795,8 +795,10 @@ service or GPU hardware was involved. The service tests cover actual config reje
    active tab. Right Arrow cycled the tabs. WebView2's accessibility tree exposed
    named policy, warning and crash guard regions and distinct button descriptions.
    The live region announced both warnings together without repeating the pause
-   reason. This checked screen-reader input. Narrator speech and native contrast
-   themes remain manual checks in the pass below.
+   reason. This checked screen-reader input. [#292](https://github.com/jwh3times/speed-of-light/issues/292)
+   tracks Narrator speech and native contrast themes. A second Windows run with its
+   zero-GPU simulator confirmed that Profiles reports the policy block while both
+   warnings are present and that clearing the guard leaves rejection visible.
 
 ### GUI accessibility pass (manual, GUI-5)
 

@@ -28,7 +28,7 @@ impl StatusPolicy {
 }
 
 /// The policy caps in force, each or "uncapped", or "none" when nothing is capped.
-pub fn policy_caps_line(c: &PolicyCaps) -> String {
+fn policy_caps_line(c: &PolicyCaps) -> String {
     if *c == PolicyCaps::default() {
         return "policy caps: none".into();
     }
@@ -42,4 +42,41 @@ pub fn policy_caps_line(c: &PolicyCaps) -> String {
         cap(c.max_core_offset_mhz, offset),
         cap(c.max_memory_offset_mhz, offset),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_policy_caps_line_shows_each_cap_or_that_there_are_none() {
+        assert_eq!(policy_caps_line(&PolicyCaps::default()), "policy caps: none");
+        let caps = PolicyCaps {
+            max_power_percent: Some(95.0),
+            max_core_offset_mhz: None,
+            max_memory_offset_mhz: Some(400),
+        };
+        assert_eq!(
+            policy_caps_line(&caps),
+            "policy caps: power 95%, core offset uncapped, memory offset ±400 MHz"
+        );
+        // Any one cap alone is still shown: none of them is the one "none" depends on.
+        let none = PolicyCaps::default();
+        for (one_cap, line) in [
+            (
+                PolicyCaps { max_power_percent: Some(90.0), ..none },
+                "policy caps: power 90%, core offset uncapped, memory offset uncapped",
+            ),
+            (
+                PolicyCaps { max_core_offset_mhz: Some(100), ..none },
+                "policy caps: power uncapped, core offset ±100 MHz, memory offset uncapped",
+            ),
+            (
+                PolicyCaps { max_memory_offset_mhz: Some(400), ..none },
+                "policy caps: power uncapped, core offset uncapped, memory offset ±400 MHz",
+            ),
+        ] {
+            assert_eq!(policy_caps_line(&one_cap), line);
+        }
+    }
 }
