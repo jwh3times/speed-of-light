@@ -84,6 +84,10 @@ else, in case an earlier instance died while driving them.
 
 ## Profiles and safety
 
+The next three terms describe the recovery design in
+[ADR 0014](docs/adr/0014-require-explicit-clearance-after-gpu-loss.md).
+The **Service** [cannot yet recover a GPU lost while running](docs/safety.md#known-gaps).
+
 **GPU loss**:
 An explicit report from the **Backend** that the **Service** has lost access to a GPU it
 previously managed. A failed sensor reading alone does not establish GPU loss.
@@ -155,8 +159,7 @@ _Avoid_: default, factory settings
 
 **Crash guard**:
 The shared safeguard that prevents a **Profile** changing power or clocks from being applied
-at startup after an interrupted trial. **GPU loss** on any card during the **Stability window**
-trips the guard until the user clears it.
+at startup after an interrupted trial.
 _Avoid_: sentinel, safe mode
 
 **Stability window**:
@@ -164,8 +167,7 @@ How long a profile must run before the crash guard counts it as having survived.
 
 **Graceful stop**:
 The **Service** ending on request and attempting to return reachable fans to **Firmware control**
-while leaving power and clock settings applied. A **Crash guard** tripped by **GPU loss**
-survives a graceful stop.
+while leaving power and clock settings applied. A graceful stop normally clears the **Crash guard**.
 _Avoid_: shutdown (on its own), exit
 
 **Killed**:
