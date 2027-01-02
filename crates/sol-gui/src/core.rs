@@ -36,6 +36,8 @@ pub struct GuiCore<C: Connector> {
     connection: Option<Connection<C::Stream>>,
     /// The latest `Status`, while the service answers.
     snapshot: Option<Snapshot>,
+    /// A disconnect or malformed status cannot confirm a rejected config was fixed.
+    last_rejection: Option<sol_ipc::RejectCause>,
     /// Why the last poll couldn't reach the service, when it couldn't.
     last_unreachable: Option<Unreachable>,
     /// The last hour of every poll, for the history graphs (MON-6).
@@ -119,6 +121,7 @@ impl<C: Connector> GuiCore<C> {
             connector,
             connection: None,
             snapshot: None,
+            last_rejection: None,
             last_unreachable: None,
             history: History::default(),
             profiles: ProfileStore::new(profiles),
@@ -141,7 +144,7 @@ impl<C: Connector> GuiCore<C> {
                 let snapshot = Snapshot { devices, guard, backends, startup_profile, next_startup_profile };
                 // A request that succeeded left its connection open.
                 let view = match &self.connection {
-                    Some(c) => (View::connected(&c.service_version, &snapshot), None),
+                    Some(c) => (View::connected(&c.service_version, &snapshot, c.policy.as_ref()), None),
                     None => {
                         let why = Unreachable::Other { detail: "the connection closed".into() };
                         (View::unreachable(&why), Some(why))
@@ -171,11 +174,13 @@ impl<C: Connector> GuiCore<C> {
             s.name_file(f.file);
         }
         self.keep_selection();
-        // What switching is doing: on the status line, unless the crash guard has it, and second in
-        // the tooltip, where Windows' length limit can't cut it off.
+        // The policy warning already explains the pause. Don't announce it twice
+        // or suggest that clearing the guard alone will resume switching.
+        view.show_warning(self.last_rejection, self.connection.as_ref().is_some_and(|c| c.policy.is_some()));
         view.switching = self.switcher.line();
         if let Some(line) = &view.switching
             && view.controls_enabled
+            && view.policy_warning.is_none()
         {
             if view.guard.is_none() {
                 view.status_line = line.clone();
@@ -184,11 +189,6 @@ impl<C: Connector> GuiCore<C> {
                 view.status_line += " Automatic switching is paused until it is cleared.";
             }
             view.tooltip = crate::view::with_second_line(&view.tooltip, line);
-        }
-        if view.controls_enabled
-            && let Err(reason) = self.policy()
-        {
-            view.status_line += &format!(" Tuning blocked: {reason}.");
         }
         view
     }
@@ -800,19 +800,19 @@ impl<C: Connector> GuiCore<C> {
     /// Even shutdown needs a current policy, a clear guard and ownership of the switch.
     async fn switching_devices(&mut self) -> Option<Vec<DeviceStatus>> {
         let devices = match self.read_status().await {
-            Ok(Response::Status { devices, guard: None, policy, .. }) => {
+            Ok(Response::Status { devices, guard, policy, .. }) => {
                 if let Err(reason) = StatusPolicy::tuning_caps(policy.as_ref()) {
                     self.switcher.paused = Some(format!("Automatic switching is paused: {reason}."));
                     return None;
                 }
+                if let Some(g) = guard {
+                    self.switcher.paused = Some(format!(
+                        "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
+                        g.profile
+                    ));
+                    return None;
+                }
                 devices
-            }
-            Ok(Response::Status { guard: Some(g), .. }) => {
-                self.switcher.paused = Some(format!(
-                    "Automatic switching is paused: the crash guard tripped on \"{}\". Clear it to switch again.",
-                    g.profile
-                ));
-                return None;
             }
             Ok(other) => {
                 self.switcher.paused =
@@ -1347,6 +1347,14 @@ impl<C: Connector> GuiCore<C> {
 
     /// Only reads retry on a new connection. A lost reply cannot tell us whether a write ran.
     async fn read_status(&mut self) -> Result<Response, Unreachable> {
+        let response = self.fetch_status().await?;
+        if let Response::Status { policy: Some(policy), .. } = &response {
+            self.last_rejection = policy.write_policy.rejection.as_ref().map(|r| r.cause);
+        }
+        Ok(response)
+    }
+
+    async fn fetch_status(&mut self) -> Result<Response, Unreachable> {
         if let Some(c) = &mut self.connection {
             let previous = c.policy.take();
             match c.call(&Request::Status).await {

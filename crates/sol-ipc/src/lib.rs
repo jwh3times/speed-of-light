@@ -9,6 +9,7 @@ pub mod framing;
 pub mod identity;
 #[cfg(windows)]
 pub mod pipe;
+mod policy;
 pub mod protocol;
 
 pub use protocol::{

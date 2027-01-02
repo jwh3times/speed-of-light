@@ -459,6 +459,129 @@ async fn reconnect_requires_a_fresh_policy_before_tuning() {
 }
 
 #[tokio::test]
+async fn dashboard_shows_the_service_policy_even_without_gpus() {
+    use sol_service::config::{ConfigOrigin, PolicyInputs};
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path());
+    opts.policy_inputs = PolicyInputs { origin: ConfigOrigin::Console, allow_unverified_override: true };
+    opts.policy.max_power_percent = Some(95.5);
+    opts.policy.max_core_offset_mhz = Some(0);
+    let service = Service::with_devices(vec![], opts, CompatMatrix::default());
+    let (mut client, _) = gui(&Running::with(service, vec![]));
+    let view = client.poll().await;
+    assert!(view.devices.is_empty());
+    assert_eq!(
+        view.policy_summary,
+        "write policy: console, overrides: allow_unverified, unverified: allowed by default\npolicy caps: power 95.5%, core offset ±0 MHz, memory offset uncapped"
+    );
+}
+
+#[tokio::test]
+async fn rejection_outlasts_guard_clear_and_disconnect_until_a_healthy_status() {
+    use sol_service::config::ConfigOrigin;
+    let dir = tempfile::tempdir().unwrap();
+    drop(after_a_crash(dir.path()));
+    let mut opts = options(dir.path());
+    opts.policy_inputs = ConfigOrigin::Rejected(RejectCause::Untrusted).into();
+    let mut svc = Service::with_devices(vec![], opts, CompatMatrix::default());
+    svc.startup().unwrap();
+    let running = Running::with(svc, vec![]);
+    let (mut client, link) = gui_with_profiles(&running, &dir.path().join("profiles"));
+    client.check_apps().await;
+    let both = client.poll().await;
+    assert!(both.guard.is_some());
+    assert!(both.tooltip.contains("crash guard tripped"));
+    assert!(both.tooltip.contains("Service config rejected"));
+    let menu = both.tray_warning.unwrap();
+    assert!(menu.contains("Service config rejected") && menu.contains("crash guard tripped"));
+    assert!(both.status_line.contains("could not be trusted"));
+    assert!(both.status_line.contains("crash guard"));
+    assert!(!both.status_line.contains("until it is cleared"));
+    let pause = client.tuning().manager.apps.line.unwrap();
+    assert!(pause.contains("could not be trusted"), "{pause}");
+    assert!(!pause.contains("Clear it to switch again"));
+    assert!(both.policy_summary.contains("unverified: blocked\npolicy caps: unavailable"));
+    client.clear_guard().await.unwrap();
+    client.check_apps().await;
+    let blocked = client.poll().await;
+    assert_eq!(blocked.status_line.matches("could not be trusted").count(), 1);
+    assert!(blocked.guard.is_none());
+    assert!(!client.tuning().can_apply);
+    let warning = blocked.policy_warning.unwrap();
+    for words in [
+        "could not be trusted",
+        "Return fans to firmware",
+        "Return to stock",
+        "administrator",
+        "sol-service install --config <file>",
+        "automatic switching",
+    ] {
+        assert!(warning.contains(words), "{warning}");
+    }
+    assert!(blocked.tooltip.contains("Service config rejected"));
+    assert_eq!(blocked.tray_warning.as_deref(), Some("Service config rejected"));
+    link.take_down(Unreachable::Stopped);
+    let offline = client.poll().await;
+    assert!(!offline.controls_enabled);
+    assert!(!offline.status_line.contains("invalid write policy"));
+    assert!(offline.tooltip.contains("Service config rejected"));
+    assert!(offline.policy_warning.unwrap().contains("Last known"));
+    *running.service.lock().unwrap() =
+        Service::with_devices(vec![], options(dir.path()), CompatMatrix::default());
+    link.bring_up();
+    let restored = client.poll().await;
+    assert!(restored.policy_warning.is_none());
+    assert!(restored.tray_warning.is_none());
+    assert!(!restored.tooltip.contains("rejected"));
+    assert_eq!(
+        restored.policy_summary,
+        "write policy: installed, overrides: none, unverified: allowed by default\npolicy caps: none"
+    );
+}
+
+#[tokio::test]
+async fn invalid_status_is_distinct_from_a_rejection_and_cannot_clear_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path());
+    opts.policy_inputs = sol_service::config::ConfigOrigin::Rejected(RejectCause::Invalid).into();
+    let rejected = Running::with(Service::with_devices(vec![], opts, CompatMatrix::default()), vec![]);
+    let service = service_reporting(vec![]);
+    let phase = AtomicUsize::new(0);
+    let link = Duplex::to(Arc::new(move |req| {
+        if matches!(req, Request::Status) {
+            match phase.fetch_add(1, Ordering::SeqCst) {
+                0 | 2 => {
+                    let mut invalid = service(req);
+                    if let Response::Status { policy, .. } = &mut invalid {
+                        *policy = None;
+                    }
+                    return invalid;
+                }
+                1 => return rejected.handler()(req),
+                _ => {}
+            }
+        }
+        service(req)
+    }));
+    let mut client = GuiCore::new(link, no_profiles(), no_platform());
+    let invalid = client.poll().await;
+    assert!(invalid.policy_warning.unwrap().contains("invalid write policy"));
+    assert!(invalid.tooltip.contains("invalid write policy"));
+    assert!(!invalid.tooltip.contains("rejected"));
+    assert!(client.poll().await.policy_warning.unwrap().contains("settings are invalid"));
+    let stale = client.poll().await;
+    assert!(stale.status_line.contains("invalid write policy"));
+    assert!(stale.tooltip.contains("Service config rejected"));
+    assert!(stale.policy_warning.unwrap().contains("Last known"));
+    let healthy = client.poll().await;
+    assert!(healthy.policy_warning.is_none());
+    assert_eq!(
+        healthy.policy_summary,
+        "write policy: defaults, overrides: none, unverified: requires opt-in\npolicy caps: none"
+    );
+}
+
+#[tokio::test]
 async fn bad_policy_keeps_readings_and_blocks_tuning_even_after_a_healthy_poll() {
     let dir = tempfile::tempdir().unwrap();
     let running = Running::new(dir.path(), 1);

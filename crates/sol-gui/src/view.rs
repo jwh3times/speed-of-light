@@ -26,6 +26,9 @@ pub(crate) struct Snapshot {
 /// Everything the window and the tray show, after one poll.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct View {
+    pub policy_summary: String,
+    pub policy_warning: Option<String>,
+    pub tray_warning: Option<String>,
     pub service: ServiceView,
     /// The one line that sums up the state: why the service can't be reached, a tripped crash
     /// guard, or that all is well. The window announces it to a screen reader when it changes,
@@ -116,6 +119,9 @@ impl View {
     pub(crate) fn unreachable(why: &Unreachable) -> Self {
         let title = why.title();
         View {
+            policy_summary: "Write policy unavailable while disconnected.".into(),
+            policy_warning: None,
+            tray_warning: None,
             tooltip: truncate(format!("Speed of Light\n{title}"), TOOLTIP_MAX),
             switching: None,
             status_line: title.clone(),
@@ -132,7 +138,11 @@ impl View {
         }
     }
 
-    pub(crate) fn connected(service_version: &str, status: &Snapshot) -> Self {
+    pub(crate) fn connected(
+        service_version: &str,
+        status: &Snapshot,
+        policy: Option<&sol_ipc::StatusPolicy>,
+    ) -> Self {
         let devices = &status.devices;
         let guard = status.guard.as_ref().map(|g| GuardView {
             profile: g.profile.clone(),
@@ -150,6 +160,10 @@ impl View {
             tooltip += &format!("\n{}: {temp}, {}", d.info.name, fan_mode(&d.fan_mode));
         }
         View {
+            policy_warning: None,
+            tray_warning: guard.as_ref().map(|_| "crash guard tripped".into()),
+            policy_summary: policy
+                .map_or_else(|| sol_ipc::StatusPolicy::INVALID.into(), sol_ipc::StatusPolicy::summary),
             service: ServiceView::Connected { service_version: service_version.into() },
             status_line: guard
                 .as_ref()
@@ -165,6 +179,42 @@ impl View {
             tooltip: truncate(tooltip, TOOLTIP_MAX),
             switching: None,
         }
+    }
+
+    /// Put policy ahead of switching and telemetry, within the Windows tooltip limit.
+    pub(crate) fn show_warning(&mut self, rejected: Option<sol_ipc::RejectCause>, valid: bool) {
+        let invalid = self.controls_enabled && !valid;
+        let mut title = String::new();
+        if invalid {
+            title.push_str(sol_ipc::StatusPolicy::INVALID);
+        }
+        if rejected.is_some() {
+            if invalid {
+                title.push_str(". ");
+            }
+            if !valid {
+                title.push_str("Last known policy: ");
+            }
+            title.push_str("Service config rejected");
+        }
+        if title.is_empty() {
+            return;
+        }
+        let mut warning = title.clone();
+        if let Some(cause) = rejected {
+            warning += &format!(" because {}", cause.config_reason());
+        }
+        warning += ". Tuning and automatic switching are paused. With a connected GPU, use Return fans to firmware or Return to stock.";
+        if rejected.is_some() {
+            warning += " Ask an administrator to correct the service config and reinstall it with sol-service install --config <file>.";
+        }
+        self.status_line += &format!(" {warning}");
+        self.tooltip = with_second_line(&self.tooltip, &title);
+        if let Some(guard) = &self.tray_warning {
+            title += &format!(", {guard}");
+        }
+        self.tray_warning = Some(title);
+        self.policy_warning = Some(warning);
     }
 }
 

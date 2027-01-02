@@ -49,12 +49,20 @@
     <div id="announce" class="visually-hidden" role="status" aria-live="polite"></div>
 
     <sol-service-banner></sol-service-banner>
+    <section id="policy-warning" class="banner banner-error" aria-label="Write policy warning" hidden>
+      <p class="banner-title">Tuning blocked</p>
+      <p class="banner-fix"></p>
+    </section>
     <sol-guard-banner></sol-guard-banner>
     <sol-notice></sol-notice>
     <p id="error" class="error" role="alert" hidden></p>
     <sol-result></sol-result>
 
     <section id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+      <section aria-labelledby="policy-heading">
+        <h2 id="policy-heading">Effective write policy</h2>
+        <p id="policy-summary"></p>
+      </section>
       <section aria-labelledby="gpus-heading">
         <h2 id="gpus-heading">GPUs</h2>
         <p id="no-gpus" class="quiet" hidden>The service has no GPU to show.</p>

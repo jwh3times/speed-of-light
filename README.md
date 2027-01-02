@@ -258,6 +258,13 @@ than one GPU asks before it applies. If the service rejects its config or sends 
 write policy, you can still monitor the GPU and edit and save profiles locally. The sliders
 show driver limits while policy limits are unavailable. Applying a profile is disabled.
 
+The Dashboard shows the **Effective write policy** from the running service, even without
+a GPU. It lists the service config origin, console overrides, unverified write rule and
+policy caps. A rejected service config leaves a warning on every tab and in the tray.
+Clearing the crash guard does not clear that warning. If the connection drops or the
+policy becomes unreadable, the GUI marks the rejection as last known until the service
+reports a healthy policy.
+
 Two recovery buttons at the top of every screen work on the selected GPU even when tuning
 is blocked. **Return fans to firmware** leaves power and clocks alone. **Return to stock**
 also restores the default power limit and clears clock offsets. If the service connection
