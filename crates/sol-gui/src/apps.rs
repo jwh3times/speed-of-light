@@ -200,11 +200,33 @@ pub(crate) struct Switch {
     pub partial: bool,
 }
 
+fn still_active(
+    ids: &[sol_core::device::DeviceId],
+    profile: &str,
+    devices: &[sol_ipc::DeviceStatus],
+) -> bool {
+    ids.iter()
+        .all(|id| devices.iter().any(|d| d.info.id == *id && d.active_profile.as_deref() == Some(profile)))
+}
+
 impl Switch {
+    pub fn still_active(&self, devices: &[sol_ipc::DeviceStatus]) -> bool {
+        still_active(&self.devices, &self.profile, devices)
+    }
+
     fn line(&self) -> String {
         let partly = if self.partial { " (partly applied)" } else { "" };
         format!("{} → {}: {}{partly}", self.before.label(), self.app, self.profile)
     }
+}
+
+/// Evidence for detecting a manual change after a pause. There is no restoration
+/// here, even if the same application is still running.
+#[derive(Debug)]
+struct Observation {
+    rule: AppRule,
+    devices: Vec<sol_core::device::DeviceId>,
+    connection: u64,
 }
 
 /// What switching remembers between checks.
@@ -215,6 +237,7 @@ pub(crate) struct Switcher {
     /// Applications present when a write lost its reply. A reconnect, unlike a
     /// fresh launch, cannot authorize another attempt.
     uncertain: Vec<String>,
+    observed: Option<Observation>,
     pub switch: Option<Switch>,
     /// A change by hand ended the last switch: nothing switches again until another matched
     /// application starts, every one of them has exited, or the GUI reconnects.
@@ -254,9 +277,39 @@ impl Switcher {
         if launched || self.running.is_empty() {
             self.quiet = false;
         }
+        if !rules.switching || self.observed.as_ref().is_some_and(|o| self.wanted(rules) != Some(&o.rule)) {
+            self.observed = None;
+        }
+    }
+
+    pub fn interrupt(&mut self, connection: u64) {
+        if let Some(s) = self.switch.take() {
+            self.observed = Some(Observation {
+                rule: AppRule { app: s.app, profile: s.profile },
+                devices: s.devices,
+                connection,
+            });
+        }
+    }
+
+    /// Only the interrupted launch can already be satisfied. A new launch
+    /// uses the saved file even if a startup profile has the same name.
+    pub fn reconciled(&mut self, connection: u64, devices: &[sol_ipc::DeviceStatus]) -> bool {
+        let Some(o) = &mut self.observed else { return false };
+        if still_active(&o.devices, &o.rule.profile, devices) {
+            o.connection = connection;
+            return true;
+        }
+        let manual = o.connection == connection;
+        self.observed = None;
+        if manual {
+            self.step_aside("the profile was changed by hand", connection);
+        }
+        manual
     }
 
     pub fn lost_reply(&mut self) {
+        self.observed = None;
         self.switch = None;
         if !self.running.is_empty() {
             self.uncertain.clone_from(&self.running);

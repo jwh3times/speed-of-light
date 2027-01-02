@@ -288,7 +288,7 @@ writes. When it exits, the GUI normally restores the previous profile (or stock 
 is gone or the GPUs had different ones). Turning off **Automatic switching** or quitting the GUI
 also tries to restore it. Applying a profile by hand or using either recovery button ends a switch.
 
-The status line explains when switching pauses. A rejected config, invalid policy or tripped
+The status line explains when switching pauses. A rejected service config, invalid policy or tripped
 crash guard blocks automatic changes, including restoration. The rules stay saved. After a
 disconnect or policy change, the GUI discards the previous restoration and checks which
 applications are still running once the service allows tuning again. If a write loses its

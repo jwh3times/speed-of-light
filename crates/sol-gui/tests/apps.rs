@@ -349,6 +349,54 @@ async fn a_manual_reset_while_paused_stands_when_policy_recovers() {
 }
 
 #[tokio::test]
+async fn another_clients_reset_during_a_pause_stands_after_recovery() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+    *s.fault.lock().unwrap() = StatusFault::InvalidPolicy;
+    s.gui.check_apps().await;
+    assert_eq!(s.take_writes().len(), 1);
+    let reply = s.running.service.lock().unwrap().handle(Request::Reset { device: None });
+    assert!(matches!(reply, Response::Applied { .. }));
+    assert_eq!(s.power(0), STOCK);
+    *s.fault.lock().unwrap() = StatusFault::None;
+    s.gui.check_apps().await;
+    // The override must outlast the first healthy poll.
+    s.gui.check_apps().await;
+    assert!(s.line().unwrap().contains("stepped aside"));
+    s.exit(GAME).await;
+    assert!(s.take_writes().is_empty());
+    assert_eq!(s.power(0), STOCK);
+}
+
+#[tokio::test]
+async fn a_new_launch_applies_the_saved_profile_even_when_startup_has_the_same_name() {
+    let mut s = Setup::new(1).await;
+    s.save("gaming", &power_profile("gaming", 80));
+    s.restart(Some("gaming"));
+    assert_eq!(s.power(0), QUIET);
+    s.save("gaming", &power_profile("gaming", 105));
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
+async fn a_game_that_exited_and_restarted_while_disabled_gets_a_fresh_switch() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    s.gui.reset_all().await.unwrap();
+    s.gui.set_switching(false).await.unwrap();
+    s.exit(GAME).await;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), STOCK);
+    s.gui.set_switching(true).await.unwrap();
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
 async fn a_reconnect_checks_from_scratch_even_after_a_change_by_hand() {
     let mut s = Setup::new(1).await;
     s.rule(GAME, "gaming").await;
@@ -737,7 +785,8 @@ async fn invalid_policy_prevents_automatic_reset_and_restoration_even_at_shutdow
             match action {
                 "exit" => s.exit(GAME).await,
                 "disable" => s.gui.set_switching(false).await.unwrap(),
-                _ => s.gui.end_switch().await,
+                "quit" => s.gui.end_switch().await,
+                _ => panic!("unknown action {action}"),
             }
             assert!(s.take_writes().is_empty(), "{action}, earlier={earlier}");
             assert!(!s.apps().rules[0].active);

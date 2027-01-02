@@ -754,14 +754,10 @@ impl<C: Connector> GuiCore<C> {
                 Some(format!("Automatic switching is off: {why}")),
             ),
         };
-        // Off with nothing to switch back from: nothing to send.
-        if !rules.switching && self.switcher.switch.is_none() {
-            self.switcher.paused = off_because;
-            return;
-        }
         // A reconnect can outlast an application. Observe launches and exits
         // after the status request, including while switching is paused.
-        let devices = self.switching_devices().await;
+        let off = !rules.switching && self.switcher.switch.is_none();
+        let devices = if off { None } else { self.switching_devices().await };
         let exes = match self.platform.running_executables() {
             Ok(e) => e,
             Err(why) => {
@@ -771,6 +767,10 @@ impl<C: Connector> GuiCore<C> {
             }
         };
         self.switcher.observe(&rules, &exes);
+        if off {
+            self.switcher.paused = off_because;
+            return;
+        }
         let Some(devices) = devices else { return };
         if !rules.switching {
             self.switcher.paused = off_because;
@@ -778,6 +778,9 @@ impl<C: Connector> GuiCore<C> {
             return;
         }
 
+        if self.switcher.reconciled(self.connections, &devices) {
+            return;
+        }
         let wanted = self.switcher.wanted(&rules).cloned();
         match (self.switcher.switch.clone(), wanted) {
             (None, None) => {}
@@ -823,13 +826,10 @@ impl<C: Connector> GuiCore<C> {
         };
         self.switcher.paused = None;
         self.switcher.connected(self.connections);
-        if let Some(s) = &self.switcher.switch {
-            let holds = s.devices.iter().all(|id| {
-                devices.iter().any(|d| d.info.id == *id && d.active_profile.as_ref() == Some(&s.profile))
-            });
-            if !holds {
-                self.switcher.step_aside("the profile was changed by hand", self.connections);
-            }
+        if let Some(s) = &self.switcher.switch
+            && !s.still_active(&devices)
+        {
+            self.switcher.step_aside("the profile was changed by hand", self.connections);
         }
         Some(devices)
     }
@@ -849,11 +849,6 @@ impl<C: Connector> GuiCore<C> {
         if reached.is_empty() {
             self.switcher.message =
                 Some(skipped("it applies to none of the GPUs the service manages".into()));
-            return;
-        }
-        // A matching profile already in effect belongs to the current session, with
-        // no earlier state that this switch could safely restore.
-        if before.is_none() && reached.iter().all(|d| d.active_profile.as_ref() == Some(&profile.name)) {
             return;
         }
         let before = before.unwrap_or_else(|| {
@@ -1358,10 +1353,9 @@ impl<C: Connector> GuiCore<C> {
                 Ok(response) => {
                     if previous != c.policy {
                         self.tuning.discard_write_consent();
-                        self.switcher.switch = None;
                     }
-                    if matches!(response, Response::Status { guard: Some(_), .. }) {
-                        self.switcher.switch = None;
+                    if previous != c.policy || matches!(response, Response::Status { guard: Some(_), .. }) {
+                        self.switcher.interrupt(self.connections);
                     }
                     return Ok(response);
                 }
@@ -1369,7 +1363,7 @@ impl<C: Connector> GuiCore<C> {
             }
         }
         self.tuning.discard_write_consent();
-        self.switcher.switch = None;
+        self.switcher.interrupt(self.connections);
         let mut c = self.connect().await?;
         self.connections += 1;
         let response =
