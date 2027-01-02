@@ -155,16 +155,18 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     impostor is named by its process and account, with nothing it says shown. A service that answers
     the handshake with another protocol version gets nothing else. In every unreachable state
     the GUI shows what is wrong and the exact fix, shows no GPU, and disables its controls.
-  - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
-    mode, and second the app rules' switch when there is one; its menu Open, *Apply profile*
-    with each saved profile, rebuilt when the list or tuning permission changes, Return to stock for every GPU,
-    *Automatic switching*, and Quit, which asks first while a draft is unsaved and tries to switch back
-    before it exits, waiting at most 2 s), one window, which `--background` (autostart's flag)
-    doesn't open at start, single-instance handover, and the commands the window calls: `view`,
-    `tuning` and `history` to read, and one per core method (`apply`, `reset`, `save`, `answer`
-    and so on) that returns the panel's new view. It polls `Status` once a second from start to
-    quit, window open or not, and has the core check the app rules every 2 s; nothing is
-    streamed. Each poll goes into the core's history (`history`): the last hour of every
+  - **The shell** (`main.rs`) shows policy and crash guard warnings in the tray tooltip and
+    on the menu's *Open Speed of Light* command. The tooltip gives policy warnings priority
+    over the app rules' status, followed by GPU temperatures and fan modes as space permits.
+    The menu also offers *Apply profile* with each saved profile, *Return to stock* for every GPU,
+    *Automatic switching* and *Quit*. Quit asks first while a draft is unsaved and tries to
+    switch back before exiting, waiting at most 2 s. The shell handles single-instance handover
+    and one window, which `--background` (autostart's flag) leaves closed at start.
+    The window reads `view`, `tuning` and `history`. Commands such as `apply`, `reset`, `save`
+    and `answer` call the corresponding core methods and return the panel's new view.
+    The shell polls `Status` once a second from start to quit, even with the window closed,
+    and has the core check the app rules every 2 s. Each poll goes into the core's history
+    (`history`): the last hour of every
     GPU's readings, one slot per poll on a clock that only moves forward, in memory only, with a
     missing reading, a failed read or an unreachable poll kept as a gap. The window reads the
     latest views from the shell, so its polling never waits on the pipe. Closing the window
@@ -175,9 +177,9 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     no build step, embedded at compile time ([ADR 0005](adr/0005-the-gui-frontend-has-no-build-step.md)).
     It only presents. Its one stylesheet takes the brand kit's colours as tokens, light or dark
     with the system, and forced colours replace each token with a system colour; the kit's icons
-    are SVG symbols in `ui/index.html`, always beside their text. It
-    announces only changes to the service's state, the crash guard and apply results, never
-    the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
+    are SVG symbols in `ui/index.html`, always beside their text. It announces policy and
+    crash guard warnings even on the first poll, then status changes and apply results,
+    never the readings. It has four screens, Dashboard, History (`ui/history.js`, the selected GPU's
     last hour as graphs drawn with uPlot, vendored in `ui/vendor/`, with each line's summary in
     words for a screen reader), Tuning and Profiles (`ui/profiles.js`, with the *App rules*
     section), under a header that holds the GPU picker, Return fans to firmware

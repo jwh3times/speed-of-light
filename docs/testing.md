@@ -647,7 +647,9 @@ stops mid-session and comes back, one that speaks another protocol version, whic
 nothing but the handshake, and an impostor on the pipe, named with no install offered, the GUI
 connecting once it is gone. The tests also check that reconnecting requires a fresh policy
 before tuning and that invalid policy blocks applying profiles while readings, history,
-local edits and saving remain available.
+local edits and saving remain available. With no GPUs, they check the Dashboard policy
+summary and both tray warnings, including a rejection that survives guard clearance,
+disconnection and malformed status until a healthy response arrives.
 `crates/sol-gui/tests/recovery.rs` checks fan recovery separately from full reset on two
 simulated GPUs, checks that write confirmations expire, and drops replies after the service
 handles writes to verify that the GUI refreshes status without replaying the command.
@@ -852,8 +854,9 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
     to 109 %: the driver's range"), each curve point as "Point 2 of 4: 60 °C, 45 %", each radio
     with its group ("Unit", "Who drives the fans"), and the fan editor's live line in whole
     numbers ("now: 65 °C, fans at 81 %").
-11. Each GPU card, *Startup profile* and *Backends* is a region read by its heading, and each
-    reading as its label and value.
+11. *Effective write policy*, each GPU card, *Startup profile* and *Backends* are regions
+    read by their headings. Check the policy summary even with no GPUs, and listen for each
+    sensor reading's label and value when GPUs are present.
 12. History: each graph's canvas is skipped, and its heading and each line's summary ("GPU: now
     65 °C; over the last hour 42 to 65 °C") are read instead.
 13. An apply's result is announced once when it comes, and a second apply's even when it reads the
@@ -861,7 +864,9 @@ WebView2's remote debugger; Narrator itself, real high contrast and the tray nee
     explains that *Return fans to firmware* leaves power and clocks unchanged.
 14. The service's state is announced when it changes: stop the console service and hear "Nothing
     is serving …", then start it again and hear "Connected to the service."
-15. A tripped crash guard is announced, and so is *Clear*'s reply.
+15. A tripped crash guard is announced, and so is *Clear*'s reply. With a rejected service
+    config, check that Narrator also reads the reason and recovery instructions. Clearing
+    the guard should leave the policy warning on every tab and in the tray.
 16. A dialog is read as its title and its question when it opens.
 
 **Appearance**, on every screen:
