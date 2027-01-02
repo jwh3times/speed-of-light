@@ -21,7 +21,7 @@ pub mod winsvc;
 
 use backends::Opened;
 use conflicts::Conflict;
-use sol_core::backend::{DeviceError, GpuDevice};
+use sol_core::backend::{DeviceError, GpuDevice, LossStage};
 use sol_core::compat::{CompatMatrix, Feature};
 use sol_core::crashguard::{CrashGuard, Sentinel};
 use sol_core::device::{Capabilities, DeviceId, Telemetry};
@@ -151,6 +151,7 @@ enum FanMode {
 
 struct Managed {
     dev: Box<dyn GpuDevice>,
+    loss: Option<LossStage>,
     caps: Option<Capabilities>,
     telemetry: Option<Telemetry>,
     telemetry_error: Option<String>,
@@ -179,6 +180,9 @@ impl Managed {
 
     fn fans_to_firmware(&mut self, why: &str) {
         if let Err(e) = self.dev.set_fans_auto() {
+            if e == DeviceError::Lost {
+                self.loss.get_or_insert(LossStage::Write);
+            }
             self.notice(format!("{why}; returning fans to firmware FAILED: {e}"));
         } else if !why.is_empty() {
             self.notice(format!("{why}; fans returned to firmware control"));
@@ -344,15 +348,20 @@ impl Service {
 
     fn adopt(&mut self, devices: Vec<Box<dyn GpuDevice>>) {
         for dev in devices {
+            let mut loss = None;
             let caps = match dev.capabilities() {
                 Ok(c) => Some(c),
                 Err(e) => {
                     tracing::warn!(device = %dev.info().id, error = %e, "capabilities unavailable");
+                    if e == DeviceError::Lost {
+                        loss = Some(LossStage::Read);
+                    }
                     None
                 }
             };
             let mut m = Managed {
                 dev,
+                loss,
                 caps,
                 telemetry: None,
                 telemetry_error: None,
@@ -366,6 +375,9 @@ impl Service {
                 && let Err(e) = m.dev.set_fans_auto()
             {
                 tracing::debug!(device = %m.dev.info().id, error = %e, "could not reset fans at startup");
+                if e == DeviceError::Lost {
+                    m.loss.get_or_insert(LossStage::Write);
+                }
             }
             // Tools seen while waiting for the driver (they start at login) concern this GPU too.
             for c in &self.running_conflicts {
@@ -373,6 +385,11 @@ impl Service {
             }
             self.devices.push(m);
         }
+    }
+
+    /// First explicit loss for this device handle, independent of the last telemetry sample.
+    pub fn gpu_loss(&self, id: &DeviceId) -> Option<LossStage> {
+        self.devices.iter().find(|m| &m.dev.info().id == id)?.loss
     }
 
     pub fn tripped(&self) -> Option<&Sentinel> {
@@ -533,7 +550,13 @@ impl Service {
                 continue;
             };
             let plan = tuner::plan(profile, &caps, &policy);
-            let report = tuner::execute(m.dev.as_mut(), &profile.name, &plan, &self.matrix, &policy);
+            let (report, loss) =
+                tuner::execute_with_loss(m.dev.as_mut(), &profile.name, &plan, &self.matrix, &policy);
+            if let Some(stage) = loss {
+                m.loss.get_or_insert(stage);
+                reports.push(report);
+                continue;
+            }
 
             let fan_ok = |item: &str| {
                 report.items.iter().any(|i| {
@@ -569,7 +592,12 @@ impl Service {
         let mut reports = Vec::new();
         for m in self.devices.iter_mut().filter(|m| device.is_none_or(|id| *id == m.dev.info().id)) {
             let Some(caps) = m.caps.clone() else { continue };
-            reports.push(tuner::reset(m.dev.as_mut(), &caps));
+            let (report, loss) = tuner::reset_with_loss(m.dev.as_mut(), &caps);
+            reports.push(report);
+            if let Some(stage) = loss {
+                m.loss.get_or_insert(stage);
+                continue;
+            }
             m.fan = FanMode::Firmware;
             m.profile = None;
         }
@@ -597,6 +625,7 @@ impl Service {
                 Err(e) => {
                     m.telemetry_error = Some(e.to_string());
                     if e == DeviceError::Lost {
+                        m.loss.get_or_insert(LossStage::Read);
                         m.telemetry = None;
                     }
                 }
@@ -635,6 +664,9 @@ impl Service {
                                     *failures = 0;
                                 }
                                 Err(e) => {
+                                    if e == DeviceError::Lost {
+                                        m.loss.get_or_insert(LossStage::Write);
+                                    }
                                     *failures += 1;
                                     if *failures >= MAX_FAN_WRITE_FAILURES {
                                         m.fans_to_firmware(&format!(

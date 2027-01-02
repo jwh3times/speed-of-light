@@ -105,6 +105,14 @@ fn map_err(e: NvmlError) -> DeviceError {
     }
 }
 
+// Only a lookup for a device we already enumerated establishes loss on NotFound.
+fn uuid_error(e: NvmlError) -> DeviceError {
+    match e {
+        NvmlError::NotFound => DeviceError::Lost,
+        other => map_err(other),
+    }
+}
+
 /// Telemetry read: absent sensors become `None`; a lost GPU is still an error.
 fn opt<T>(r: Result<T, NvmlError>) -> DeviceResult<Option<T>> {
     match r {
@@ -174,7 +182,7 @@ fn nvml_clock(domain: ClockDomain) -> Clock {
 
 impl NvidiaDevice {
     fn with<T>(&self, f: impl FnOnce(&nvml_wrapper::Device<'_>) -> DeviceResult<T>) -> DeviceResult<T> {
-        let d = self.nvml.device_by_uuid(self.uuid.as_str()).map_err(map_err)?;
+        let d = self.nvml.device_by_uuid(self.uuid.as_str()).map_err(uuid_error)?;
         f(&d)
     }
 
@@ -182,7 +190,7 @@ impl NvidiaDevice {
         &self,
         f: impl FnOnce(&mut nvml_wrapper::Device<'_>) -> DeviceResult<T>,
     ) -> DeviceResult<T> {
-        let mut d = self.nvml.device_by_uuid(self.uuid.as_str()).map_err(map_err)?;
+        let mut d = self.nvml.device_by_uuid(self.uuid.as_str()).map_err(uuid_error)?;
         f(&mut d)
     }
 
@@ -315,17 +323,22 @@ impl GpuDevice for NvidiaDevice {
     fn set_fans_auto(&mut self) -> DeviceResult<()> {
         self.with_mut(|d| {
             let count = d.num_fans().map_err(map_err)?;
-            // Try every fan even if one fails: leaving some fans under software control is
-            // worse than reporting a partial failure.
-            let mut first_err = None;
-            for fan in 0..count {
-                if let Err(e) = d.set_default_fan_speed(fan) {
-                    first_err.get_or_insert(map_err(e));
-                }
-            }
-            first_err.map_or(Ok(()), Err)
+            hand_back_fans(count, |fan| d.set_default_fan_speed(fan))
         })
     }
+}
+
+// Try every fan for cooling. A prior error must never hide a lost device.
+fn hand_back_fans(count: u32, mut restore: impl FnMut(u32) -> Result<(), NvmlError>) -> DeviceResult<()> {
+    let mut result = Ok(());
+    for fan in 0..count {
+        if let Err(error) = restore(fan).map_err(map_err)
+            && (result.is_ok() || error == DeviceError::Lost)
+        {
+            result = Err(error);
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -337,6 +350,35 @@ mod tests {
         let l = limiters(ThrottleReasons::SW_POWER_CAP | ThrottleReasons::HW_THERMAL_SLOWDOWN);
         assert_eq!(l, vec![PerfLimiter::Power, PerfLimiter::Thermal]);
         assert!(limiters(ThrottleReasons::NONE).is_empty());
+    }
+
+    #[test]
+    fn only_a_missing_known_uuid_turns_not_found_into_loss() {
+        assert_eq!(uuid_error(NvmlError::NotFound), DeviceError::Lost);
+        assert_eq!(uuid_error(NvmlError::NoPermission), DeviceError::NoPermission);
+        assert_eq!(opt::<u32>(Err(NvmlError::NotFound)), Ok(None));
+        assert_eq!(opt::<u32>(Err(NvmlError::ResetRequired)), Err(DeviceError::Lost));
+    }
+
+    #[test]
+    fn handback_reports_loss_even_after_an_earlier_error_and_attempts_every_fan() {
+        let mut attempted = Vec::new();
+        let result = hand_back_fans(4, |fan| {
+            attempted.push(fan);
+            match fan {
+                0 => Err(NvmlError::NoPermission),
+                1 => Err(NvmlError::GpuLost),
+                2 => Err(NvmlError::NotSupported),
+                _ => Ok(()),
+            }
+        });
+        assert_eq!(attempted, [0, 1, 2, 3]);
+        assert_eq!(result, Err(DeviceError::Lost));
+        let ordinary = hand_back_fans(2, |fan| {
+            if fan == 0 { Err(NvmlError::NoPermission) } else { Err(NvmlError::NotSupported) }
+        });
+        assert_eq!(ordinary, Err(DeviceError::NoPermission));
+        assert_eq!(hand_back_fans(2, |_| Ok(())), Ok(()));
     }
 
     #[test]

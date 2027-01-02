@@ -8,6 +8,8 @@ Change an invariant only alongside its test.
 
 | Invariant | Where | Guarded by |
 | --- | --- | --- |
+| The service distinguishes explicit GPU loss from unavailable sensors, even when the error text matches | NVIDIA UUID lookup and `Service::gpu_loss` | `tests::only_a_missing_known_uuid_turns_not_found_into_loss`, `service::service_distinguishes_gpu_loss_on_reads_from_a_missing_sensor` |
+| GPU loss interrupts the current tuning or reset plan. Earlier confirmed results stand, and a write interrupted during verification stays uncertain without a retry | `tuner::execute_with_loss`, `tuner::reset_with_loss` | `service::lost_fan_readback_is_uncertain_and_never_retried`, `service::reset_preserves_confirmed_items_and_the_stage_of_loss` |
 | Fan recovery targets only the selected GPU and preserves power and clocks, even with rejected config | `GuiCore::return_fans` | `recovery::rejected_config_allows_selected_fans_and_separate_stock_recovery` |
 | A lost reply to a manual write triggers a status refresh without resending the write | `GuiCore::write_once` | `recovery::a_lost_write_reply_refreshes_status_without_repeating_the_write` |
 | A delayed window action cannot answer a replacement question or recover a different GPU | `GuiCore::answer_shown`, `GuiCore::displayed_gpu` | `recovery::a_delayed_confirmation_cannot_authorize_a_new_tray_question`, `recovery::recovery_rejects_a_click_for_a_gpu_that_disappeared` |
@@ -38,6 +40,7 @@ Change an invariant only alongside its test.
 
 | Invariant | Where | Guarded by |
 | --- | --- | --- |
+| NVIDIA handback attempts every fan and preserves loss alongside other failures. The service records explicit loss immediately, including during automatic fan operations | `hand_back_fans`, `Service::gpu_loss` | `tests::handback_reports_loss_even_after_an_earlier_error_and_attempts_every_fan`, `service::automatic_fan_operations_surface_loss_immediately` |
 | Duty is always in 0..=100; a non-finite value becomes 100 % | `units::Percent` | `units::tests::*` |
 | Curves must be monotonic (duty never falls as temperature rises) | `FanCurve::new` | `fan::tests::rejects_bad_curves` |
 | Output is never below the curve at the current temperature | `FanController::update` | property test `output_in_range_and_never_below_curve` |

@@ -12,7 +12,7 @@
 //! Fan *curves* aren't applied here. They need a control loop, so the plan hands the curve to
 //! the service. Fixed duty and firmware-auto are applied here.
 
-use crate::backend::{DeviceError, GpuDevice};
+use crate::backend::{DeviceError, GpuDevice, LossStage};
 use crate::compat::{CompatMatrix, Feature, Verdict};
 use crate::device::{Capabilities, ClockDomain, DeviceInfo};
 use crate::fan::{FanCurve, FanTuning};
@@ -299,6 +299,18 @@ pub fn compat_gate(
 /// Write one action and read it back. Public for `sol selftest`, which exercises each control
 /// to produce compatibility evidence. Everything else should go through [`execute`].
 pub fn write_and_verify(device: &mut dyn GpuDevice, action: &Action) -> Outcome {
+    perform(device, action).unwrap_or_else(loss_outcome)
+}
+
+fn loss_outcome(stage: LossStage) -> Outcome {
+    let error = match stage {
+        LossStage::Verification => "device lost during read-back; write outcome unknown",
+        _ => "device lost during write",
+    };
+    Outcome::Failed { error: error.into() }
+}
+
+fn perform(device: &mut dyn GpuDevice, action: &Action) -> Result<Outcome, LossStage> {
     let result = match action {
         Action::SetPowerLimit { limit } => device.set_power_limit(*limit),
         Action::SetClockOffset { domain, offset } => device.set_clock_offset(*domain, *offset),
@@ -306,17 +318,20 @@ pub fn write_and_verify(device: &mut dyn GpuDevice, action: &Action) -> Outcome 
         Action::FansAuto => device.set_fans_auto(),
     };
     if let Err(e) = result {
-        return Outcome::Failed { error: e.to_string() };
+        if e == DeviceError::Lost {
+            return Err(LossStage::Write);
+        }
+        return Ok(Outcome::Failed { error: e.to_string() });
     }
 
-    match action {
+    Ok(match action {
         Action::SetPowerLimit { limit } => match device.tuning_state().map(|s| s.power_limit) {
             Ok(Some(actual)) if actual == *limit => Outcome::Applied,
             Ok(Some(actual)) => {
                 Outcome::NotEnforced { expected: limit.to_string(), actual: actual.to_string() }
             }
             Ok(None) | Err(DeviceError::NotSupported) => unreadable(),
-            Err(e) => Outcome::Failed { error: format!("read-back failed: {e}") },
+            Err(e) => return readback_error(e),
         },
         Action::SetClockOffset { domain, offset } => match device.tuning_state().map(|s| s.offset(*domain)) {
             Ok(Some(actual)) if actual == *offset => Outcome::Applied,
@@ -324,11 +339,18 @@ pub fn write_and_verify(device: &mut dyn GpuDevice, action: &Action) -> Outcome 
                 Outcome::NotEnforced { expected: offset.to_string(), actual: actual.to_string() }
             }
             Ok(None) | Err(DeviceError::NotSupported) => unreadable(),
-            Err(e) => Outcome::Failed { error: format!("read-back failed: {e}") },
+            Err(e) => return readback_error(e),
         },
-        Action::SetFanDuty { duty } => verify_fan_duty(device, *duty),
+        Action::SetFanDuty { duty } => return verify_fan_duty(device, *duty),
         // Firmware-auto has no target to compare against.
         Action::FansAuto => Outcome::Applied,
+    })
+}
+
+fn readback_error(error: DeviceError) -> Result<Outcome, LossStage> {
+    match error {
+        DeviceError::Lost => Err(LossStage::Verification),
+        e => Ok(Outcome::Failed { error: format!("read-back failed: {e}") }),
     }
 }
 
@@ -336,16 +358,17 @@ pub fn write_and_verify(device: &mut dyn GpuDevice, action: &Action) -> Outcome 
 /// to spin up or down, so their duty right after a write is still on its way, and comparing it
 /// reports a working write as not enforced (#95). A driver that ignores the write keeps its own
 /// target, so that is still caught. Without targets, the fans' duty now is the only evidence.
-fn verify_fan_duty(device: &dyn GpuDevice, duty: Percent) -> Outcome {
+fn verify_fan_duty(device: &dyn GpuDevice, duty: Percent) -> Result<Outcome, LossStage> {
     let (readings, what) = match device.fan_targets() {
+        Err(DeviceError::Lost) => return Err(LossStage::Verification),
         Ok(targets) if targets.iter().any(Option::is_some) => (targets, "the driver's target"),
         _ => match device.telemetry() {
             Ok(t) => (t.fans.iter().map(|f| f.duty).collect(), "fan speed now"),
-            Err(e) => return Outcome::Failed { error: format!("read-back failed: {e}") },
+            Err(e) => return readback_error(e),
         },
     };
     if readings.iter().all(Option::is_none) {
-        return unreadable();
+        return Ok(unreadable());
     }
     let off: Vec<String> = readings
         .iter()
@@ -353,11 +376,11 @@ fn verify_fan_duty(device: &dyn GpuDevice, duty: Percent) -> Outcome {
         .filter(|d| (d.get() - duty.get()).abs() > FAN_TOLERANCE)
         .map(ToString::to_string)
         .collect();
-    if off.is_empty() {
+    Ok(if off.is_empty() {
         Outcome::Applied
     } else {
         Outcome::NotEnforced { expected: duty.to_string(), actual: format!("{} ({what})", off.join(", ")) }
-    }
+    })
 }
 
 fn unreadable() -> Outcome {
@@ -376,6 +399,17 @@ pub fn execute(
     matrix: &CompatMatrix,
     policy: &SafetyPolicy,
 ) -> ApplyReport {
+    execute_with_loss(device, profile_name, plan, matrix, policy).0
+}
+
+/// Keep the typed interruption alongside the existing wire report.
+pub fn execute_with_loss(
+    device: &mut dyn GpuDevice,
+    profile_name: &str,
+    plan: &Plan,
+    matrix: &CompatMatrix,
+    policy: &SafetyPolicy,
+) -> (ApplyReport, Option<LossStage>) {
     let info = device.info().clone();
     execute_with(device, profile_name, plan, |feature| compat_gate(&info, feature, matrix, policy))
 }
@@ -400,6 +434,11 @@ pub fn reset_plan(caps: &Capabilities) -> Plan {
 /// Apply [`reset_plan`]. Not gated by the matrix: returning to stock must always be possible,
 /// even on a driver where tuning is known broken.
 pub fn reset(device: &mut dyn GpuDevice, caps: &Capabilities) -> ApplyReport {
+    reset_with_loss(device, caps).0
+}
+
+/// As [`reset`], retaining the operation interrupted by GPU loss.
+pub fn reset_with_loss(device: &mut dyn GpuDevice, caps: &Capabilities) -> (ApplyReport, Option<LossStage>) {
     execute_with(device, "stock", &reset_plan(caps), |_| Ok(()))
 }
 
@@ -408,8 +447,9 @@ fn execute_with(
     profile_name: &str,
     plan: &Plan,
     gate: impl Fn(Feature) -> Result<(), (BlockCause, String)>,
-) -> ApplyReport {
+) -> (ApplyReport, Option<LossStage>) {
     let info = device.info().clone();
+    let mut loss = None;
     let mut items = plan.rejected.clone();
     for action in &plan.actions {
         let feature = action.feature();
@@ -417,12 +457,18 @@ fn execute_with(
         let gated = if *action == Action::FansAuto { Ok(()) } else { gate(feature) };
         let outcome = match gated {
             Err((cause, reason)) => Outcome::Blocked { cause, reason },
-            Ok(()) => write_and_verify(device, action),
+            Ok(()) => perform(device, action).unwrap_or_else(|stage| {
+                loss = Some(stage);
+                loss_outcome(stage)
+            }),
         };
         tracing::info!(device = %info.id, %action, ?outcome, "apply");
         items.push(ItemReport { item: action.to_string(), feature, outcome });
+        if loss.is_some() {
+            break;
+        }
     }
-    if plan.fan_curve.is_some() {
+    if loss.is_none() && plan.fan_curve.is_some() {
         let outcome = match gate(Feature::FanControl) {
             Err((cause, reason)) => Outcome::Blocked { cause, reason },
             // The service starts the curve; it reports failures from the loop.
@@ -430,7 +476,7 @@ fn execute_with(
         };
         items.push(ItemReport { item: "fan curve".into(), feature: Feature::FanControl, outcome });
     }
-    ApplyReport { device: info.id, profile: profile_name.to_string(), items }
+    (ApplyReport { device: info.id, profile: profile_name.to_string(), items }, loss)
 }
 
 #[cfg(test)]
