@@ -204,12 +204,21 @@ entry for that tag before writing a separate HTML file. Release replaces the run
    `SafetyPolicy` (the service config's policy caps). Out-of-range items are `Rejected`. It's
    pure, so nothing is written.
 3. `Service::apply` arms the crash guard if power or clocks are involved.
-4. `tuner::execute` checks each action against the compat matrix (`Blocked`, with a `cause` of
+4. `tuner::execute_with_loss` checks each action against the compat matrix (`Blocked`, with a `cause` of
    `unverified` or `broken`, if it fails),
    writes it, and reads it back (`Applied`, `NotEnforced`, or `Failed`). Handing the fans back
-   to firmware skips the matrix check: a return to stock is never blocked.
-5. A fan curve, if present and allowed, becomes a `FanController` run by `Service::tick`.
-6. The client gets one `ApplyReport` per device, with a line per item.
+   to firmware skips the matrix check and has no target to read back.
+5. If the plan completes without GPU loss, an allowed fan curve becomes a `FanController`
+   run by `Service::tick`.
+6. The client gets one `ApplyReport` per device. On GPU loss during apply or reset, the
+   report keeps earlier results and ends with the interrupted action marked `Failed`.
+   The service continues with the other selected GPUs.
+
+`Service::gpu_loss` retains the first loss stage for each device handle in memory. A read
+can fail during capability discovery or polling. A write can fail in the driver, or the
+driver can accept it and the GPU disappear during verification. In that last case the
+effect is unknown. The service never repeats that write automatically. See the
+[fan handback rules](safety.md#fans) for how the control loop responds.
 
 ## Single-GPU snapshots
 

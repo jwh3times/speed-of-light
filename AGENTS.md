@@ -122,7 +122,8 @@ Once a PR is open, read [docs/agents/merging.md](docs/agents/merging.md).
 
 ## Rules for every change
 
-1. **All hardware writes go through `sol_core::tuner`** (`execute` or `reset`). The service's
+1. **All hardware writes go through `sol_core::tuner`** (`execute` or `reset`, including their
+   `_with_loss` variants). The service's
    fan loop is the one exception: it writes duties computed by `FanController` and clamped by
    `FanCaps`. `sol selftest` uses `tuner::write_and_verify` directly because it *produces* the
    matrix evidence, and it must always restore. Don't add another write path.
