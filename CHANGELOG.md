@@ -15,6 +15,13 @@ released in 0.1.0._
 
 No unreleased changes.
 
+## [0.27.2] - 2027-01-02
+
+### Added
+
+- ADR 0014 explains the planned response to GPU loss. Monitoring will resume
+  automatically after recovery, while tuning will require explicit clearance.
+
 ## [0.27.1] - 2027-01-02
 
 ### Changed
