@@ -112,11 +112,14 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     with `allow_unverified`: to the most recent matched launch's profile, and back to what the
     service reported before the first switch once none is left (the installed startup profile's
     own copy when that was it, which Users may read; stock when it can't be found). That copy is
-    the one file of the service's the GUI reads; otherwise it never does. A change by hand from
-    any client, seen on the same connection, ends a switch until a reconnect, which checks from
-    scratch. The core reads status before checking which applications still run. Rejection,
-    invalid policy and a tripped guard pause switching. A disconnect, changed policy or
-    tripped guard discards the previous switch and its restoration. Turning switching off,
+    the one file of the service's the GUI reads. Before switching, the core reads status
+    and then checks which applications still run. Rejection, invalid policy and a tripped
+    guard pause switching. A disconnect, changed policy or tripped guard discards the
+    restoration. For the interrupted launch, the core remembers the rule, GPU IDs and
+    connection so it can recognize an unchanged profile or a manual override by another
+    client on the same connection. A reconnect reevaluates the running applications.
+    A fresh launch uses the saved profile even if the startup profile shares its name.
+    The core tracks exits even while switching is off. Turning switching off,
     an unreadable rules file and shutdown can restore only a switch that still holds.
     Each automatic reset needs fresh status. A lost write reply holds switching until
     the matched applications have exited ([ADR 0013](adr/0013-never-replay-writes-after-reconnect.md)).

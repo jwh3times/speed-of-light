@@ -686,6 +686,9 @@ last reading is an hour old; setting the clock back keeps the times in order; pe
 the real `Service`: every poll fills it with no window open, and a poll while the service is
 down is a gap. `crates/sol-gui/tests/apps.rs` captures automatic requests across policy
 changes, shutdown, a guard trip between GPU resets and a game exiting during a status read.
+It checks that a reset by another client during a pause survives successive healthy polls,
+that a game can restart while switching is off and that a new launch uses the saved profile
+even when the startup profile has the same name.
 `tests/recovery.rs` drops a switch reply after the service processes the request and checks
 that a manual reset stays in effect until a new launch. The app-rule tests also cover #19, with the
 fake per-OS module's process list edited to launch and exit applications: switching to a
@@ -701,7 +704,7 @@ file breaking during a switch, an apply by hand the service refuses, a rule that
 from the switch in effect, quitting during a switch with nothing switching again on the way
 out, adding, removing and changing a rule, *Add* offering the running executables without a
 rule, and a rename or delete carrying the rules along. The rules file's own parsing has unit
-tests in `crates/sol-gui/src/apps.rs`. All six files share `tests/common`. The Windows per-OS
+tests in `crates/sol-gui/src/apps.rs`. The GUI integration tests share `tests/common`. The Windows per-OS
 module's command-line quoting has unit tests in `crates/sol-gui/src/windows.rs`, and the Windows
 connector's choice of what to show for a pipe it couldn't open or refused has them in
 `crates/sol-gui/src/pipe.rs`. The Tauri shell, the rest of the Windows connector, the rest of
