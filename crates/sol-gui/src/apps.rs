@@ -196,8 +196,6 @@ pub(crate) struct Switch {
     pub before: Before,
     /// The GPUs the apply reached.
     pub devices: Vec<sol_core::device::DeviceId>,
-    /// The connection it was applied over: a change seen on the same one was made by someone else.
-    pub connection: u64,
     /// Some of it was refused, by a policy cap or an unverified driver.
     pub partial: bool,
 }
@@ -214,6 +212,9 @@ impl Switch {
 pub(crate) struct Switcher {
     /// The matched applications running, by their rule's name in lower case, oldest launch first.
     running: Vec<String>,
+    /// Applications present when a write lost its reply. A reconnect, unlike a
+    /// fresh launch, cannot authorize another attempt.
+    uncertain: Vec<String>,
     pub switch: Option<Switch>,
     /// A change by hand ended the last switch: nothing switches again until another matched
     /// application starts, every one of them has exited, or the GUI reconnects.
@@ -232,6 +233,7 @@ pub(crate) struct Switcher {
 impl Switcher {
     /// Note which applications with rules run now, in the order they were first seen.
     pub fn observe(&mut self, rules: &AppRules, exes: &[String]) {
+        self.uncertain.retain(|app| exes.iter().any(|exe| same_app(app, exe)));
         let mut now: Vec<String> = Vec::new();
         for exe in exes {
             if let Some(r) = rules.rule_for(exe) {
@@ -254,6 +256,13 @@ impl Switcher {
         }
     }
 
+    pub fn lost_reply(&mut self) {
+        self.switch = None;
+        if !self.running.is_empty() {
+            self.uncertain.clone_from(&self.running);
+        }
+    }
+
     /// A new connection: a change by hand seen on an earlier one no longer stands.
     pub fn connected(&mut self, connection: u64) {
         if self.quiet_on != connection {
@@ -264,7 +273,7 @@ impl Switcher {
     /// The rule that should hold the switch now: the most recent launch's, unless a change by
     /// hand is standing.
     pub fn wanted<'r>(&self, rules: &'r AppRules) -> Option<&'r AppRule> {
-        if self.quiet {
+        if self.quiet || !self.uncertain.is_empty() {
             return None;
         }
         self.running.iter().rev().find_map(|a| rules.rule_for(a))
@@ -272,11 +281,14 @@ impl Switcher {
 
     /// A change by hand ends the switch, and the application's exit then changes nothing.
     pub fn step_aside(&mut self, how: &str, connection: u64) {
-        if let Some(s) = self.switch.take() {
+        // A paused switch has already discarded its restoration. A manual reset
+        // during the pause still takes precedence over the running application.
+        let app = self.switch.take().map(|s| s.app).or_else(|| self.running.last().cloned());
+        if let Some(app) = app {
             self.quiet = true;
             self.quiet_on = connection;
             self.message =
-                Some(format!("Automatic switching stepped aside: {how}, so it stays when {} exits.", s.app));
+                Some(format!("Automatic switching stepped aside: {how}, so it stays when {app} exits."));
         }
     }
 
@@ -285,6 +297,9 @@ impl Switcher {
     pub fn line(&self) -> Option<String> {
         if let Some(p) = &self.paused {
             return Some(p.clone());
+        }
+        if !self.uncertain.is_empty() {
+            return Some("Automatic switching is paused because the write outcome is unknown. Close the matched applications before switching again.".into());
         }
         match (&self.message, &self.switch) {
             (Some(m), Some(s)) => Some(format!("{m} (still in effect: {})", s.line())),

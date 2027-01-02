@@ -202,6 +202,48 @@ impl Connector for LoseReplies {
 }
 
 #[tokio::test]
+async fn a_lost_automatic_apply_is_not_replayed_even_if_status_shows_stock() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = Running::new(dir.path(), 1);
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let link = LoseReplies { handle: running.handler(), received: received.clone() };
+    let platform = Arc::new(FakePlatform::default());
+    let mut gui = GuiCore::new(link, dir.path().join("profiles"), platform.clone());
+    gui.poll().await;
+    gui.new_draft("gaming").unwrap();
+    gui.set_power(Some(90.0)).unwrap();
+    gui.save().unwrap();
+    gui.add_app_rule("game.exe", "gaming").await.unwrap();
+    let writes = || {
+        received
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| !matches!(r, Request::Hello { .. } | Request::Status))
+            .count()
+    };
+    platform.launch("game.exe");
+    gui.check_apps().await;
+    assert_eq!(writes(), 1);
+    assert_eq!(running.gpus[0].tuning_state().unwrap().power_limit, Some(Milliwatts(288_000)));
+    assert_eq!(gui.tuning().result.unwrap().title, "Write outcome unknown");
+
+    // A reset by a different client after the reply was lost cannot authorize a retry.
+    running.handler()(Request::Reset { device: None });
+    gui.poll().await;
+    gui.check_apps().await;
+    gui.check_apps().await;
+    assert_eq!(writes(), 1);
+    assert!(gui.tuning().manager.apps.line.unwrap().contains("unknown"));
+    platform.exit("game.exe");
+    gui.check_apps().await;
+    assert_eq!(writes(), 1, "no restoration for an uncertain switch");
+    platform.launch("game.exe");
+    gui.check_apps().await;
+    assert_eq!(writes(), 2, "a fresh launch can switch");
+}
+
+#[tokio::test]
 async fn a_lost_write_reply_refreshes_status_without_repeating_the_write() {
     let dir = tempfile::tempdir().unwrap();
     let running = Running::new(dir.path(), 1);

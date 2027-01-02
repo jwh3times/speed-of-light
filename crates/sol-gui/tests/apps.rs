@@ -15,7 +15,8 @@ use sol_gui::{Answer, AppsView, GuiCore, Unreachable};
 use sol_ipc::{Request, Response};
 use sol_service::{Service, ServiceOptions, StartupProfile};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
 use tempfile::TempDir;
 
 mod common;
@@ -39,11 +40,23 @@ fn parsed(text: &str) -> Profile {
     Profile::from_toml(text).unwrap()
 }
 
+#[derive(Clone, Copy, Default)]
+enum StatusFault {
+    #[default]
+    None,
+    InvalidPolicy,
+    ExitDuringStatus,
+    GuardAfterReset,
+    Guard,
+}
+
 struct Setup {
     running: Running,
     gui: GuiCore<Duplex>,
     link: Duplex,
     platform: Arc<FakePlatform>,
+    writes: Arc<Mutex<Vec<Request>>>,
+    fault: Arc<Mutex<StatusFault>>,
     root: TempDir,
     state: TempDir,
 }
@@ -61,13 +74,48 @@ impl Setup {
         let running = running(state.path());
         running.run(1);
         let platform = Arc::new(FakePlatform::default());
-        let (gui, link) = gui_with_platform(&running, &root.path().join("profiles"), Arc::clone(&platform));
-        let mut s = Setup { running, gui, link, platform, root, state };
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let sent = writes.clone();
+        let fault = Arc::new(Mutex::new(StatusFault::None));
+        let scripted = fault.clone();
+        let processes = platform.clone();
+        let handle = running.handler();
+        let link = Duplex::to(Arc::new(move |req| {
+            let mut fault = scripted.lock().unwrap();
+            if matches!(req, Request::Reset { .. }) && matches!(*fault, StatusFault::GuardAfterReset) {
+                *fault = StatusFault::Guard;
+            }
+            if matches!(req, Request::ApplyProfile { .. } | Request::Reset { .. } | Request::SetFan { .. }) {
+                sent.lock().unwrap().push(req.clone());
+            }
+            let mut response = handle(req);
+            if let Response::Status { policy, guard, .. } = &mut response {
+                match *fault {
+                    StatusFault::ExitDuringStatus => processes.exit(GAME),
+                    StatusFault::InvalidPolicy => *policy = None,
+                    StatusFault::Guard => {
+                        *guard = Some(sol_core::crashguard::Sentinel {
+                            profile: "gaming".into(),
+                            armed_at_unix: 1,
+                            pid: 1,
+                        })
+                    }
+                    _ => {}
+                }
+            }
+            response
+        }));
+        let gui = GuiCore::new(link.clone(), root.path().join("profiles"), platform.clone());
+        let mut s = Setup { running, gui, link, platform, writes, fault, root, state };
         s.save("gaming", &power_profile("gaming", 105));
         s.save("bench", &power_profile("bench", 90));
         s.save("quiet", &power_profile("quiet", 80));
         s.gui.poll().await;
         s
+    }
+
+    fn take_writes(&self) -> Vec<Request> {
+        std::mem::take(&mut *self.writes.lock().unwrap())
     }
 
     fn gpu(&self, i: usize) -> &SimulatedGpu {
@@ -264,6 +312,43 @@ async fn applying_a_profile_or_returning_to_stock_by_hand_ends_the_switch_and_th
 }
 
 #[tokio::test]
+async fn recovery_checks_which_apps_are_still_running_after_status_arrives() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    *s.fault.lock().unwrap() = StatusFault::InvalidPolicy;
+    s.launch(GAME).await;
+    assert!(s.take_writes().is_empty());
+    assert!(s.line().unwrap().contains("invalid write policy"));
+    *s.fault.lock().unwrap() = StatusFault::ExitDuringStatus;
+    s.gui.check_apps().await;
+    assert!(s.take_writes().is_empty(), "the game exited during the status request");
+    assert_eq!(s.power(0), STOCK);
+    *s.fault.lock().unwrap() = StatusFault::None;
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
+async fn a_manual_reset_while_paused_stands_when_policy_recovers() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    *s.fault.lock().unwrap() = StatusFault::InvalidPolicy;
+    s.gui.check_apps().await;
+    assert!(!s.apps().rules[0].active);
+    s.gui.reset_all().await.unwrap();
+    assert_eq!(s.power(0), STOCK);
+    s.take_writes();
+    *s.fault.lock().unwrap() = StatusFault::None;
+    s.gui.check_apps().await;
+    s.exit(GAME).await;
+    assert!(s.take_writes().is_empty());
+    assert_eq!(s.power(0), STOCK);
+    s.launch(GAME).await;
+    assert_eq!(s.power(0), GAMING);
+}
+
+#[tokio::test]
 async fn a_reconnect_checks_from_scratch_even_after_a_change_by_hand() {
     let mut s = Setup::new(1).await;
     s.rule(GAME, "gaming").await;
@@ -367,6 +452,33 @@ fn after_gaming_crashed(dir: &Path) -> Running {
 }
 
 #[tokio::test]
+async fn clearing_the_guard_does_not_resume_rejected_rules_and_only_live_apps_resume() {
+    let mut s = Setup::new(1).await;
+    s.rule(GAME, "gaming").await;
+    s.rule(BENCHMARK, "bench").await;
+    s.launch(GAME).await;
+    assert_eq!(s.take_writes().len(), 1);
+    // Restart without disarming the guard. This service also rejects its config.
+    s.block_writes();
+    assert!(s.gui.poll().await.guard.is_some());
+    assert!(!s.apps().rules[0].active);
+    s.gui.clear_guard().await.unwrap();
+    s.exit(GAME).await;
+    s.launch(BENCHMARK).await;
+    assert!(s.line().unwrap().contains("settings are invalid"));
+    assert!(s.take_writes().is_empty());
+    assert_eq!(s.apps().rules.len(), 2);
+    s.restart(Some("quiet"));
+    s.gui.check_apps().await;
+    assert_eq!(s.power(0), BENCH);
+    assert!(
+        matches!(&s.take_writes()[..], [Request::ApplyProfile { profile, .. }] if profile.name == "bench")
+    );
+    s.exit(BENCHMARK).await;
+    assert_eq!(s.power(0), QUIET);
+}
+
+#[tokio::test]
 async fn switching_pauses_while_the_crash_guard_is_tripped_and_resumes_once_it_is_cleared() {
     let mut s = Setup::with(after_gaming_crashed).await;
     s.rule(GAME, "gaming").await;
@@ -446,6 +558,22 @@ async fn a_rules_file_that_doesnt_read_turns_switching_off_and_is_never_saved_ov
     );
     assert!(s.gui.set_switching(false).await.is_err());
     assert_eq!(std::fs::read_to_string(s.rules_path()).unwrap(), broken);
+}
+
+#[tokio::test]
+async fn a_guard_between_gpu_resets_stops_the_rest_of_the_restoration() {
+    let mut s = Setup::new(2).await;
+    s.rule(GAME, "gaming").await;
+    s.launch(GAME).await;
+    s.take_writes();
+    *s.fault.lock().unwrap() = StatusFault::GuardAfterReset;
+    s.exit(GAME).await;
+    assert!(matches!(&s.take_writes()[..], [Request::Reset { device: Some(_) }]));
+    assert!(s.line().unwrap().contains("crash guard"));
+    *s.fault.lock().unwrap() = StatusFault::None;
+    s.gui.check_apps().await;
+    s.gui.end_switch().await;
+    assert!(s.take_writes().is_empty(), "no queued second reset");
 }
 
 #[tokio::test]
@@ -548,13 +676,15 @@ async fn nothing_switches_while_the_service_cant_be_reached_and_it_catches_up_on
     s.link.bring_up();
     s.gui.check_apps().await;
     assert_eq!(s.power(0), GAMING);
-    // A reconnect that finds the switch still in place changes nothing.
+    // The matching profile is already active. The old restoration no longer belongs to us.
+    assert_eq!(s.take_writes().len(), 1);
     s.link.take_down(Unreachable::Stopped);
     s.link.bring_up();
     s.gui.check_apps().await;
-    assert_eq!(s.line().as_deref(), Some("stock → Cyberpunk2077.exe: gaming"));
+    assert!(!s.apps().rules[0].active);
     s.exit(GAME).await;
-    assert_eq!(s.power(0), STOCK);
+    assert!(s.take_writes().is_empty());
+    assert_eq!(s.power(0), GAMING);
 }
 
 #[tokio::test]
@@ -592,6 +722,35 @@ async fn turning_switching_off_returns_to_the_earlier_profile_and_on_switches_ag
 }
 
 #[tokio::test]
+async fn invalid_policy_prevents_automatic_reset_and_restoration_even_at_shutdown() {
+    for earlier in [false, true] {
+        for action in ["exit", "disable", "quit"] {
+            let mut s = Setup::new(1).await;
+            if earlier {
+                s.gui.apply_profile("quiet.toml").await.unwrap();
+            }
+            s.rule(GAME, "gaming").await;
+            s.launch(GAME).await;
+            assert_eq!(s.power(0), GAMING);
+            s.take_writes();
+            *s.fault.lock().unwrap() = StatusFault::InvalidPolicy;
+            match action {
+                "exit" => s.exit(GAME).await,
+                "disable" => s.gui.set_switching(false).await.unwrap(),
+                _ => s.gui.end_switch().await,
+            }
+            assert!(s.take_writes().is_empty(), "{action}, earlier={earlier}");
+            assert!(!s.apps().rules[0].active);
+            assert!(s.line().unwrap().contains("invalid write policy"));
+            *s.fault.lock().unwrap() = StatusFault::None;
+            s.gui.check_apps().await;
+            s.gui.end_switch().await;
+            assert!(s.take_writes().is_empty(), "stale restoration after {action}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn quitting_during_a_switch_switches_back_first() {
     let mut s = Setup::new(1).await;
     s.gui.apply_profile("quiet.toml").await.unwrap();
@@ -606,7 +765,7 @@ async fn quitting_during_a_switch_switches_back_first() {
 }
 
 #[tokio::test]
-async fn turning_switching_off_while_the_service_cant_be_reached_switches_back_once_it_can() {
+async fn disabling_offline_discards_the_restoration_instead_of_replaying_it_on_reconnect() {
     let mut s = Setup::new(1).await;
     s.gui.apply_profile("quiet.toml").await.unwrap();
     s.rule(GAME, "gaming").await;
@@ -619,7 +778,9 @@ async fn turning_switching_off_while_the_service_cant_be_reached_switches_back_o
 
     s.link.bring_up();
     s.gui.check_apps().await;
-    assert_eq!(s.power(0), QUIET, "the switch wasn't forgotten while the service was away");
+    assert_eq!(s.power(0), GAMING, "no queued restoration");
+    assert!(!s.apps().rules[0].active);
+    assert!(!s.apps().switching);
 }
 
 #[tokio::test]

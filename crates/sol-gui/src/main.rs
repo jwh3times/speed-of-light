@@ -548,7 +548,7 @@ mod app {
     /// How long quitting waits to switch back before it exits anyway.
     const SWITCH_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-    /// Quit: switch back first, so no application's profile stays applied, waiting at most
+    /// Quit: try to restore a switch if it still holds and policy permits it, waiting at most
     /// [`SWITCH_BACK_WAIT`]. Fans and settings otherwise carry on under the service.
     async fn quit(app: &AppHandle, gui: &Gui) {
         let _ =

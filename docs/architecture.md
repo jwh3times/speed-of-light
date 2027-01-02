@@ -114,8 +114,13 @@ entry for that tag before writing a separate HTML file. Release replaces the run
     own copy when that was it, which Users may read; stock when it can't be found). That copy is
     the one file of the service's the GUI reads; otherwise it never does. A change by hand from
     any client, seen on the same connection, ends a switch until a reconnect, which checks from
-    scratch; a tripped crash guard pauses switching, and turning switching off or a rules file
-    that doesn't read switches back. Its tests drive it against the real `Service` on simulated
+    scratch. The core reads status before checking which applications still run. Rejection,
+    invalid policy and a tripped guard pause switching. A disconnect, changed policy or
+    tripped guard discards the previous switch and its restoration. Turning switching off,
+    an unreadable rules file and shutdown can restore only a switch that still holds.
+    Each automatic reset needs fresh status. A lost write reply holds switching until
+    the matched applications have exited ([ADR 0013](adr/0013-never-replay-writes-after-reconnect.md)).
+    Tests drive the core against the real `Service` on simulated
     GPUs over in-memory streams served by `serve_connection`, with a temporary profile folder and
     a fake per-OS module.
   - **The per-OS module** (`platform`'s `Platform` trait; `windows` on Windows), everything
@@ -150,7 +155,7 @@ entry for that tag before writing a separate HTML file. Release replaces the run
   - **The shell** (`main.rs`): the tray icon (its tooltip has each GPU's temperature and fan
     mode, and second the app rules' switch when there is one; its menu Open, *Apply profile*
     with each saved profile, rebuilt when the list or tuning permission changes, Return to stock for every GPU,
-    *Automatic switching*, and Quit, which asks first while a draft is unsaved and switches back
+    *Automatic switching*, and Quit, which asks first while a draft is unsaved and tries to switch back
     before it exits, waiting at most 2 s), one window, which `--background` (autostart's flag)
     doesn't open at start, single-instance handover, and the commands the window calls: `view`,
     `tuning` and `history` to read, and one per core method (`apply`, `reset`, `save`, `answer`

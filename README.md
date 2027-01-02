@@ -283,15 +283,19 @@ it is off until you turn it on.
 **App rules**, at the bottom of the Profiles tab, pair an application with a profile: while
 `Cyberpunk2077.exe` runs, apply `gaming`, say. Pick the application from those running now, type
 its executable's name or browse for it; a rule matches the file name, whatever its folder or case.
-When it starts, the GUI applies the profile, as **Apply** would, and when it exits, the GPUs go
-back to what they had before (stock, if that profile is gone or the GPUs had different ones).
-The tray's tooltip and the status line say what has switched. Applying a profile by hand or using
-either recovery button ends a switch. The application's exit then changes nothing until the GUI next
-reconnects to the service, when it looks again from scratch. Switching pauses while the crash
-guard is tripped, never lets an unverified write through, and can be turned off with
-**Automatic switching**. Renaming a profile carries its rules along, and deleting it says which
-rules go with it. It needs the GUI running in the tray: quitting it switches back first, but if
-it is killed, the application's profile stays applied. The rules are in
+When an application starts, the tray GUI applies the profile without opting in to unverified
+writes. When it exits, the GUI normally restores the previous profile (or stock if the profile
+is gone or the GPUs had different ones). Turning off **Automatic switching** or quitting the GUI
+also tries to restore it. Applying a profile by hand or using either recovery button ends a switch.
+
+The status line explains when switching pauses. A rejected config, invalid policy or tripped
+crash guard blocks automatic changes, including restoration. The rules stay saved. After a
+disconnect or policy change, the GUI discards the previous restoration and checks which
+applications are still running once the service allows tuning again. If a write loses its
+reply, check the GPU settings and close the matched applications before switching again.
+
+Renaming a profile carries its rules along, and deleting it says which rules go with it.
+If the GUI is killed, the application's profile stays applied. The rules are in
 `%APPDATA%\SpeedOfLight\app-rules.toml`.
 
 To control a real GPU, install the service from an **elevated** terminal (or with the GUI's

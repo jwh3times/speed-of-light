@@ -684,7 +684,10 @@ first seen later, and a pause in the polls are gaps, never zeros; a GPU that lef
 last reading is an hour old; setting the clock back keeps the times in order; percentages span
 0 to 100; and each line's summary in words. Two of its tests go through the GUI core against
 the real `Service`: every poll fills it with no window open, and a poll while the service is
-down is a gap. `crates/sol-gui/tests/apps.rs` covers the app rules (#19) the same way, with the
+down is a gap. `crates/sol-gui/tests/apps.rs` captures automatic requests across policy
+changes, shutdown, a guard trip between GPU resets and a game exiting during a status read.
+`tests/recovery.rs` drops a switch reply after the service processes the request and checks
+that a manual reset stays in effect until a new launch. The app-rule tests also cover #19, with the
 fake per-OS module's process list edited to launch and exit applications: switching to a
 rule's profile on launch and back on exit, matching ignoring case, the most recent launch
 winning and exits falling back, a change by hand from the GUI or another client ending the
